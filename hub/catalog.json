@@ -12,7 +12,7 @@
       "fileName": "com.totustuusmariae.augustinus-1.0.0.zip",
       "description": "Console rápido (Ctrl+Espaço) com 5 bancos × 9 slots, Meus Presets unificados, importador .prfpset, macros e snapshot com auto-import.",
       "downloadUrl": "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/augustinus-v1.0.0/com.totustuusmariae.augustinus-1.0.0.zip",
-      "sha256": "bbfed382ee3a8559c7bcdeb6fbba4a949b2edee66c8a6a14ad479548722d2b94",
+      "sha256": "898800a0d7deded0cf0e079a77d4fa71f083d9528536acf1fd8afe99c66e4c95",
       "changelog": [
         "Tema padrão Christ is King + Aurum (Preto/Branco/Dourado) + Gothic Relic + Wireframe Low-Fi.",
         "Correções de segurança (importBackup, hotkey, parser .prfpset linear O(N), UNC misto).",

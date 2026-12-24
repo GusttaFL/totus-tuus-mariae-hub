@@ -205,10 +205,63 @@
           </div>
         </div>
 
-        <div class="p-grid-2">
-          <label class="p-label">Cor customizada (HEX)<input id="th-accent" class="ttm-input" placeholder="#5b9aff" /></label>
-          <label class="p-label">Arte da barra principal<select id="th-bar-art" class="ttm-select">
-            <option value="assets/art-christ.jpg">Jesus (Padrão)</option>
+        <label class="p-label">Cor customizada (HEX)<input id="th-accent" class="ttm-input" placeholder="#5b9aff" /></label>
+
+        <div style="display:flex;flex-direction:column;gap:6px;padding-top:4px;border-top:var(--ttm-border-width) var(--ttm-border-style) var(--ttm-border-soft);">
+          <strong style="font-size:11.5px;">Artes de Fundo por Tela</strong>
+          <div class="p-grid-2">
+            <label class="p-label">Barra (Ctrl+Espaço)<select id="th-bar-art" class="ttm-select">
+              <option value="assets/art-christ.jpg">Jesus (Padrão)</option>
+              <option value="assets/art-augustine.jpg">Santo Agostinho</option>
+              <option value="assets/art-mary.jpg">Nossa Senhora</option>
+              <option value="assets/art-archangel.jpg">Arcanjo</option>
+              <option value="assets/art-calvary.jpg">Calvário</option>
+              <option value="none">Nenhuma</option>
+            </select></label>
+            <label class="p-label">Aba Slots (5×9)<select id="th-art-slots" class="ttm-select">
+              <option value="assets/art-calvary.jpg">Calvário (Padrão)</option>
+              <option value="assets/art-christ.jpg">Jesus</option>
+              <option value="assets/art-augustine.jpg">Santo Agostinho</option>
+              <option value="assets/art-mary.jpg">Nossa Senhora</option>
+              <option value="assets/art-archangel.jpg">Arcanjo</option>
+              <option value="none">Nenhuma</option>
+            </select></label>
+            <label class="p-label">Aba Meus Presets<select id="th-art-presets" class="ttm-select">
+              <option value="assets/art-augustine.jpg">Santo Agostinho (Padrão)</option>
+              <option value="assets/art-christ.jpg">Jesus</option>
+              <option value="assets/art-mary.jpg">Nossa Senhora</option>
+              <option value="assets/art-archangel.jpg">Arcanjo</option>
+              <option value="assets/art-calvary.jpg">Calvário</option>
+              <option value="none">Nenhuma</option>
+            </select></label>
+            <label class="p-label">Aba Config &amp; Temas<select id="th-art-settings" class="ttm-select">
+              <option value="assets/art-mary.jpg">Nossa Senhora (Padrão)</option>
+              <option value="assets/art-christ.jpg">Jesus</option>
+              <option value="assets/art-augustine.jpg">Santo Agostinho</option>
+              <option value="assets/art-archangel.jpg">Arcanjo</option>
+              <option value="assets/art-calvary.jpg">Calvário</option>
+              <option value="none">Nenhuma</option>
+            </select></label>
+            <label class="p-label">Aba Status &amp; Macros<select id="th-art-status" class="ttm-select">
+              <option value="assets/art-archangel.jpg">Arcanjo (Padrão)</option>
+              <option value="assets/art-christ.jpg">Jesus</option>
+              <option value="assets/art-augustine.jpg">Santo Agostinho</option>
+              <option value="assets/art-mary.jpg">Nossa Senhora</option>
+              <option value="assets/art-calvary.jpg">Calvário</option>
+              <option value="none">Nenhuma</option>
+            </select></label>
+            <label class="p-label">HUB (Totus Tuus Mariae)<select id="th-art-hub" class="ttm-select">
+              <option value="assets/art-augustine.jpg">Santo Agostinho (Padrão)</option>
+              <option value="assets/art-christ.jpg">Jesus</option>
+              <option value="assets/art-mary.jpg">Nossa Senhora</option>
+              <option value="assets/art-archangel.jpg">Arcanjo</option>
+              <option value="assets/art-calvary.jpg">Calvário</option>
+              <option value="none">Nenhuma</option>
+            </select></label>
+          </div>
+          <label class="p-label">Textura atrás dos Slots<select id="th-art-tracery" class="ttm-select">
+            <option value="assets/art-tracery.jpg">Textura Gótica (Padrão)</option>
+            <option value="assets/art-christ.jpg">Jesus</option>
             <option value="assets/art-augustine.jpg">Santo Agostinho</option>
             <option value="assets/art-mary.jpg">Nossa Senhora</option>
             <option value="assets/art-archangel.jpg">Arcanjo</option>

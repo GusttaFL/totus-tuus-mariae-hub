@@ -56,8 +56,25 @@
     "screen-art-status": "none",
     "screen-art-hub": "none",
     "bg-size": "cover",
-    "bg-position": "right center"
+    "bg-position": "right 22%"
   };
+
+  var ART_FOCAL_POSITIONS = {
+    "assets/art-christ.jpg": "right 24%",
+    "assets/art-augustine.jpg": "right 16%",
+    "assets/art-mary.jpg": "right 30%",
+    "assets/art-archangel.jpg": "right 24%",
+    "assets/art-calvary.jpg": "right 36%",
+    "assets/art-tracery.jpg": "center center"
+  };
+
+  function getArtFocalPosition(relPath, fallback) {
+    var clean = sanitizeAssetPath(relPath);
+    if (clean && Object.prototype.hasOwnProperty.call(ART_FOCAL_POSITIONS, clean)) {
+      return ART_FOCAL_POSITIONS[clean];
+    }
+    return fallback || "right 22%";
+  }
 
   var IMAGE_TOKEN_KEYS = {
     "btn-bg-image": true,
@@ -160,8 +177,10 @@
       if (IMAGE_TOKEN_KEYS[key]) {
         if (val && val !== "none") {
           root.style.setProperty("--ttm-" + key, buildAssetCssUrl(assetBaseUrl, val));
+          root.style.setProperty("--ttm-" + key + "-pos", getArtFocalPosition(val, tokens["bg-position"]));
         } else {
           root.style.setProperty("--ttm-" + key, "none");
+          root.style.setProperty("--ttm-" + key + "-pos", tokens["bg-position"] || "right 22%");
         }
       } else {
         root.style.setProperty("--ttm-" + key, val);
@@ -212,6 +231,8 @@
   return {
     DEFAULT_THEME_ID: DEFAULT_THEME_ID,
     DEFAULT_TOKENS: DEFAULT_TOKENS,
+    ART_FOCAL_POSITIONS: ART_FOCAL_POSITIONS,
+    getArtFocalPosition: getArtFocalPosition,
     sanitizeThemeId: sanitizeThemeId,
     sanitizeAssetPath: sanitizeAssetPath,
     sanitizeTokenValue: sanitizeTokenValue,

@@ -47,6 +47,7 @@
     "screen-art-presets": "assets/art-augustine.jpg",
     "screen-art-settings": "assets/art-mary.jpg",
     "screen-art-status": "assets/art-archangel.jpg",
-    "screen-art-hub": "assets/art-augustine.jpg"
+    "screen-art-hub": "assets/art-augustine.jpg",
+    "bg-position": "right 22%"
   }
 }

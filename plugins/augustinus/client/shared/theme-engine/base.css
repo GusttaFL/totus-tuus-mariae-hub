@@ -46,7 +46,7 @@
   --ttm-screen-art-status: none;
   --ttm-screen-art-hub: none;
   --ttm-bg-size: cover;
-  --ttm-bg-position: right center;
+  --ttm-bg-position: right 22%;
 }
 
 * { box-sizing: border-box; }
@@ -74,7 +74,7 @@ html, body {
   inset: 0;
   background-image: var(--ttm-active-screen-art, var(--ttm-panel-bg-image));
   background-size: var(--ttm-bg-size);
-  background-position: var(--ttm-bg-position);
+  background-position: var(--ttm-active-screen-pos, var(--ttm-bg-position));
   opacity: var(--ttm-bg-overlay-opacity);
   pointer-events: none;
   z-index: 0;
@@ -116,7 +116,7 @@ html, body {
   inset: 0;
   background-image: var(--ttm-bar-bg-image, var(--ttm-screen-art-bar));
   background-size: var(--ttm-bg-size);
-  background-position: var(--ttm-bg-position);
+  background-position: var(--ttm-bar-bg-image-pos, var(--ttm-screen-art-bar-pos, var(--ttm-bg-position)));
   opacity: var(--ttm-bg-overlay-opacity);
   pointer-events: none;
   z-index: 0;

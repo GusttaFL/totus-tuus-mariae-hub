@@ -66,6 +66,7 @@
   function updateTabArtwork(tabName) {
     var varName = TAB_ART_VAR[tabName] || "--ttm-panel-bg-image";
     document.documentElement.style.setProperty("--ttm-active-screen-art", "var(" + varName + ")");
+    document.documentElement.style.setProperty("--ttm-active-screen-pos", "var(" + varName + "-pos, var(--ttm-bg-position))");
   }
 
   function switchTab(name) {
@@ -315,6 +316,12 @@
         document.getElementById("th-accent").value = ov.accent || "";
         if (ov["accent-2"]) state.accent2Override = ov["accent-2"];
         document.getElementById("th-bar-art").value = ov["bar-bg-image"] || "assets/art-christ.jpg";
+        if (document.getElementById("th-art-slots")) document.getElementById("th-art-slots").value = ov["screen-art-slots"] || "assets/art-calvary.jpg";
+        if (document.getElementById("th-art-presets")) document.getElementById("th-art-presets").value = ov["screen-art-presets"] || "assets/art-augustine.jpg";
+        if (document.getElementById("th-art-settings")) document.getElementById("th-art-settings").value = ov["screen-art-settings"] || "assets/art-mary.jpg";
+        if (document.getElementById("th-art-status")) document.getElementById("th-art-status").value = ov["screen-art-status"] || "assets/art-archangel.jpg";
+        if (document.getElementById("th-art-hub")) document.getElementById("th-art-hub").value = ov["screen-art-hub"] || "assets/art-augustine.jpg";
+        if (document.getElementById("th-art-tracery")) document.getElementById("th-art-tracery").value = ov["slot-bg-image"] || "assets/art-tracery.jpg";
         document.getElementById("th-ornaments").checked = ov.ornaments !== "off";
         document.getElementById("th-animations").checked = ov.animations !== "off";
       }
@@ -520,8 +527,19 @@
       ov.accent = acc;
       ov["accent-2"] = state.accent2Override || "#6b38a3";
     }
-    var barArt = document.getElementById("th-bar-art").value;
-    if (barArt) ov["bar-bg-image"] = barArt;
+    var artFieldMap = [
+      ["th-bar-art", "bar-bg-image"],
+      ["th-art-slots", "screen-art-slots"],
+      ["th-art-presets", "screen-art-presets"],
+      ["th-art-settings", "screen-art-settings"],
+      ["th-art-status", "screen-art-status"],
+      ["th-art-hub", "screen-art-hub"],
+      ["th-art-tracery", "slot-bg-image"]
+    ];
+    for (var ai = 0; ai < artFieldMap.length; ai++) {
+      var artEl = document.getElementById(artFieldMap[ai][0]);
+      if (artEl && artEl.value) ov[artFieldMap[ai][1]] = artEl.value;
+    }
     ov.ornaments = document.getElementById("th-ornaments").checked ? "on" : "off";
     ov.animations = document.getElementById("th-animations").checked ? "on" : "off";
     return ov;
@@ -620,7 +638,10 @@
     previewThemeLive();
   });
   document.getElementById("th-select").addEventListener("change", previewThemeLive);
-  document.getElementById("th-bar-art").addEventListener("change", previewThemeLive);
+  ["th-bar-art", "th-art-slots", "th-art-presets", "th-art-settings", "th-art-status", "th-art-hub", "th-art-tracery"].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (el) el.addEventListener("change", previewThemeLive);
+  });
   document.getElementById("th-ornaments").addEventListener("change", previewThemeLive);
   document.getElementById("th-animations").addEventListener("change", previewThemeLive);
   document.getElementById("th-accent").addEventListener("input", function (e) {

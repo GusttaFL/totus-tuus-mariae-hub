@@ -117,6 +117,14 @@ test("theme-engine: validates all 4 native themes, 6 assets each, and safe paths
   assert.equal(themeEngine.sanitizeAssetPath("\\\\server\\share\\x.png"), null);
   assert.equal(themeEngine.sanitizeAssetPath("assets/script.exe"), null);
   assert.equal(themeEngine.sanitizeTokenValue("accent", "#fff;background:url(http://evil)"), null);
+
+  // Verify head-focused vertical framing for every sacred portrait (never 'center'/'50%')
+  ["assets/art-christ.jpg", "assets/art-augustine.jpg", "assets/art-mary.jpg", "assets/art-archangel.jpg", "assets/art-calvary.jpg"].forEach(function (art) {
+    var pos = themeEngine.getArtFocalPosition(art);
+    assert.ok(pos.indexOf("right ") === 0 && pos.indexOf("center") === -1, "art must focus upper head: " + art + " -> " + pos);
+    var pct = parseInt(pos.split(" ")[1], 10);
+    assert.ok(!isNaN(pct) && pct > 0 && pct <= 36, "vertical focal % out of head range: " + art + " -> " + pos);
+  });
 });
 
 test("hub-bus: registers and lists external plugin commands safely", function () {

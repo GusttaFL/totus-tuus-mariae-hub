@@ -17,7 +17,7 @@
     .hub-hero::before {
       content: ""; position: absolute; inset: 0;
       background-image: var(--ttm-screen-art-hub);
-      background-size: cover; background-position: right center;
+      background-size: cover; background-position: var(--ttm-screen-art-hub-pos, right 16%);
       opacity: var(--ttm-bg-overlay-opacity); pointer-events: none;
     }
     .hub-hero::after {
@@ -158,7 +158,7 @@
         return isLiveServer ? ("/assets/theme-engine/themes/" + id) : ("../../packages/theme-engine/themes/" + id);
       }
 
-      function applyHubTheme(overrideOpacity) {
+      function applyHubTheme(overrideOpacity, extraOverrides) {
         var sel = document.getElementById("hub-theme-select");
         var id = sel.value;
         var theme = themesMap[id] || themesMap["christ-is-king"];
@@ -166,9 +166,10 @@
         var opVal = overrideOpacity !== undefined ? overrideOpacity : (Number(opInput.value) / 100);
         opInput.value = String(Math.round(opVal * 100));
         document.getElementById("hub-op-val").textContent = Math.round(opVal * 100) + "%";
+        var mergedOv = Object.assign({}, extraOverrides || {}, { "bg-overlay-opacity": opVal.toFixed(2) });
         window.TTMThemeEngine.applyThemeToDocument(theme, {
           assetBaseUrl: themeBase(id),
-          overrides: { "bg-overlay-opacity": opVal.toFixed(2) },
+          overrides: mergedOv,
           cssHref: theme.hasCss ? (themeBase(id) + "/theme.css") : null
         });
       }
@@ -207,7 +208,7 @@
           if (resp.body.activeTheme) sel.value = resp.body.activeTheme;
           var ov = resp.body.themeOverrides || {};
           var parsedOp = ov["bg-overlay-opacity"] !== undefined ? parseFloat(ov["bg-overlay-opacity"]) : NaN;
-          applyHubTheme(isNaN(parsedOp) ? undefined : parsedOp);
+          applyHubTheme(isNaN(parsedOp) ? undefined : parsedOp, ov);
 
           var aug = (resp.body.plugins || []).filter(function (p) { return p.id === "com.totustuusmariae.augustinus"; })[0];
           var badge = document.getElementById("aug-status-badge");
