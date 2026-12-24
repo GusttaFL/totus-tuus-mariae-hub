@@ -71,7 +71,7 @@ function validateCommonPath(inputPath, options) {
   if (PROTOCOL_RE.test(trimmed)) {
     return { ok: false, error: "URLs e pseudo-protocolos não são permitidos." };
   }
-  if (trimmed.indexOf("\\\\") === 0 || trimmed.indexOf("//") === 0) {
+  if (/^[\\/]{2}/.test(trimmed)) {
     if (!opts.allowUnc) {
       return { ok: false, error: "Caminhos de rede UNC são bloqueados por padrão." };
     }
@@ -80,6 +80,9 @@ function validateCommonPath(inputPath, options) {
     return { ok: false, error: "Path traversal ('..') não é permitido." };
   }
   var resolved = path.resolve(trimmed);
+  if (!opts.allowUnc && /^[\\/]{2}/.test(resolved)) {
+    return { ok: false, error: "Caminhos de rede UNC são bloqueados por padrão." };
+  }
   if (!path.isAbsolute(resolved)) {
     return { ok: false, error: "Caminho deve ser absoluto." };
   }

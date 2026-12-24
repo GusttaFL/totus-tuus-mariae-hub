@@ -498,155 +498,26 @@
         },
         "POST /api/config": function (ctx) {
           var current = STORAGE.getConfig();
-          var body = ctx.body || {};
-          var allowedKeys = [
-            "hotkey",
-            "onlyWhenPremiereFocused",
-            "positionMode",
-            "overlayWidth",
-            "templatesPrproj",
-            "defaultKeyframeMode",
-            "bakeBezier",
-            "applyToAdjustmentLayer",
-            "transitionDurationFrames"
-          ];
-          var merged = Object.assign({}, current);
-          for (var ak = 0; ak < allowedKeys.length; ak++) {
-            var k = allowedKeys[ak];
-            if (Object.prototype.hasOwnProperty.call(body, k)) {
-              merged[k] = body[k];
-            }
+          var checked = core.validatePluginConfig(ctx.body, current);
+          if (!checked.ok) {
+            var cfgErr = new Error(checked.error);
+            cfgErr.statusCode = 400;
+            throw cfgErr;
           }
-
-          if (Object.prototype.hasOwnProperty.call(body, "overlayWidth")) {
-            var ow = Number(body.overlayWidth);
-            if (isNaN(ow) || !isFinite(ow)) {
-              var owErr = new Error("overlayWidth inválido.");
-              owErr.statusCode = 400;
-              throw owErr;
-            }
-            merged.overlayWidth = Math.max(460, Math.min(960, Math.round(ow)));
-          }
-          if (Object.prototype.hasOwnProperty.call(body, "transitionDurationFrames")) {
-            var tf = Number(body.transitionDurationFrames);
-            if (isNaN(tf) || !isFinite(tf)) {
-              var tfErr = new Error("transitionDurationFrames inválido.");
-              tfErr.statusCode = 400;
-              throw tfErr;
-            }
-            merged.transitionDurationFrames = Math.max(1, Math.min(3600, Math.round(tf)));
-          }
-          if (Object.prototype.hasOwnProperty.call(body, "positionMode")) {
-            var pm = String(body.positionMode || "");
-            if (pm !== "cursor" && pm !== "center" && pm !== "last") {
-              var pmErr = new Error("positionMode inválido.");
-              pmErr.statusCode = 400;
-              throw pmErr;
-            }
-            merged.positionMode = pm;
-          }
-          if (Object.prototype.hasOwnProperty.call(body, "defaultKeyframeMode")) {
-            var km = String(body.defaultKeyframeMode || "");
-            if (km !== "anchor_in" && km !== "anchor_out" && km !== "scale") {
-              var kmErr = new Error("defaultKeyframeMode inválido.");
-              kmErr.statusCode = 400;
-              throw kmErr;
-            }
-            merged.defaultKeyframeMode = km;
-          }
-          if (Object.prototype.hasOwnProperty.call(body, "templatesPrproj")) {
-            var tpl = String(body.templatesPrproj || "").trim();
-            if (tpl) {
-              var tplCheck = core.validateCommonPath(tpl);
-              if (!tplCheck.ok || path.extname(tplCheck.path).toLowerCase() !== ".prproj") {
-                var tplErr = new Error("Caminho de template .prproj inválido.");
-                tplErr.statusCode = 400;
-                throw tplErr;
-              }
-              merged.templatesPrproj = tplCheck.path;
-            } else {
-              merged.templatesPrproj = "";
-            }
-          }
-          if (body.snapshot && typeof body.snapshot === "object" && !Array.isArray(body.snapshot)) {
-            var nextSnap = Object.assign({}, current.snapshot);
-            if (Object.prototype.hasOwnProperty.call(body.snapshot, "autoImport")) {
-              nextSnap.autoImport = Boolean(body.snapshot.autoImport);
-            }
-            if (Object.prototype.hasOwnProperty.call(body.snapshot, "autoCreateBin")) {
-              nextSnap.autoCreateBin = Boolean(body.snapshot.autoCreateBin);
-            }
-            if (Object.prototype.hasOwnProperty.call(body.snapshot, "binName")) {
-              nextSnap.binName = String(body.snapshot.binName || "_Snapshots").trim() || "_Snapshots";
-            }
-            if (Object.prototype.hasOwnProperty.call(body.snapshot, "pattern")) {
-              nextSnap.pattern = String(body.snapshot.pattern || "{Sequencia}_{Timecode}").trim() || "{Sequencia}_{Timecode}";
-            }
-            if (Object.prototype.hasOwnProperty.call(body.snapshot, "format")) {
-              var sfmt = String(body.snapshot.format || "png").toLowerCase();
-              if (sfmt !== "png" && sfmt !== "jpg") {
-                var sfErr = new Error("Formato de snapshot inválido (use png ou jpg).");
-                sfErr.statusCode = 400;
-                throw sfErr;
-              }
-              nextSnap.format = sfmt;
-            }
-            if (Object.prototype.hasOwnProperty.call(body.snapshot, "outputDir")) {
-              var sdir = String(body.snapshot.outputDir || "").trim();
-              if (sdir) {
-                if (sdir.indexOf("{PastaDoProjeto}") !== -1) {
-                  if (sdir.indexOf("..") !== -1 || sdir.indexOf("\0") !== -1 || /^[a-zA-Z][a-zA-Z0-9+.-]{1,}:/.test(sdir) || sdir.indexOf("\\\\") === 0 || sdir.indexOf("//") === 0 || sdir.charAt(0) === "-") {
-                    var sdErr = new Error("Caminho de snapshot inválido.");
-                    sdErr.statusCode = 400;
-                    throw sdErr;
-                  }
-                  nextSnap.outputDir = sdir;
-                } else {
-                  var sDirCheck = core.validateCommonPath(sdir);
-                  if (!sDirCheck.ok) {
-                    var sdErr2 = new Error(sDirCheck.error);
-                    sdErr2.statusCode = 400;
-                    throw sdErr2;
-                  }
-                  nextSnap.outputDir = sDirCheck.path;
-                }
-              } else {
-                nextSnap.outputDir = "";
-              }
-            }
-            merged.snapshot = nextSnap;
-          }
-          STORAGE.saveConfig(merged);
-          return { ok: true, config: merged };
+          STORAGE.saveConfig(checked.value);
+          return { ok: true, config: checked.value };
         },
         "GET /api/slots": function () {
           return { ok: true, slots: STORAGE.getSlots() };
         },
         "POST /api/slots": function (ctx) {
-          if (!Array.isArray(ctx.body.banks) || ctx.body.banks.length !== 5) {
-            return { ok: false, error: "São obrigatórios exatamente 5 bancos." };
+          var checked = core.validateSlots(ctx.body);
+          if (!checked.ok) {
+            var slErr = new Error(checked.error);
+            slErr.statusCode = 400;
+            throw slErr;
           }
-          for (var bi = 0; bi < ctx.body.banks.length; bi++) {
-            var bank = ctx.body.banks[bi];
-            if (!bank || typeof bank !== "object" || !Array.isArray(bank.slots) || bank.slots.length !== 9) {
-              var bErr = new Error("Cada banco deve ser um objeto contendo exatamente 9 slots.");
-              bErr.statusCode = 400;
-              throw bErr;
-            }
-            for (var si = 0; si < bank.slots.length; si++) {
-              var sl = bank.slots[si];
-              if (sl && typeof sl === "object" && sl.bgImage) {
-                var cleanBg = themeEngine.sanitizeAssetPath(String(sl.bgImage));
-                if (!cleanBg) {
-                  var imgErr = new Error("Imagem de fundo inválida no banco " + (bi + 1) + ", slot " + (si + 1) + ".");
-                  imgErr.statusCode = 400;
-                  throw imgErr;
-                }
-                sl.bgImage = cleanBg;
-              }
-            }
-          }
-          STORAGE.saveSlots({ banks: ctx.body.banks });
+          STORAGE.saveSlots(checked.value);
           notifyOverlay("RELOAD");
           return { ok: true, slots: STORAGE.getSlots() };
         },
@@ -842,22 +713,15 @@
         },
         "POST /api/themes/select": function (ctx) {
           var hubCfg = STORAGE.getHubConfig();
-          if (ctx.body.activeTheme) {
-            var safeId = themeEngine.sanitizeThemeId(ctx.body.activeTheme);
-            if (!safeId) {
-              var err = new Error("ID de tema inválido.");
-              err.statusCode = 400;
-              throw err;
-            }
-            hubCfg.activeTheme = safeId;
+          var checked = core.validateHubConfig(ctx.body, hubCfg);
+          if (!checked.ok) {
+            var thErr = new Error(checked.error);
+            thErr.statusCode = 400;
+            throw thErr;
           }
-          if (ctx.body.themeOverrides && typeof ctx.body.themeOverrides === "object" && !Array.isArray(ctx.body.themeOverrides)) {
-            hubCfg.themeOverrides = ctx.body.themeOverrides;
-          }
-          hubCfg.updatedAt = new Date().toISOString();
-          STORAGE.saveHubConfig(hubCfg);
+          STORAGE.saveHubConfig(checked.value);
           notifyOverlay("RELOAD");
-          dispatchCepEvent("com.totustuusmariae.hub.themeChanged", hubCfg);
+          dispatchCepEvent("com.totustuusmariae.hub.themeChanged", checked.value);
           return getThemesPayload();
         },
         "GET /api/hub-commands": function () {
@@ -874,7 +738,13 @@
           return { ok: true, backup: STORAGE.exportBackup() };
         },
         "POST /api/backup": function (ctx) {
-          var restored = STORAGE.importBackup(ctx.body.backup || ctx.body);
+          var restored;
+          try {
+            restored = STORAGE.importBackup(ctx.body.backup || ctx.body);
+          } catch (bkErr) {
+            bkErr.statusCode = 400;
+            throw bkErr;
+          }
           notifyOverlay("RELOAD");
           return { ok: true, backup: restored };
         }

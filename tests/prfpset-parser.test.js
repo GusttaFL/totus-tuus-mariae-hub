@@ -95,3 +95,29 @@ test("prfpset: rejects XXE DOCTYPE, malformed XML, NUL bytes, and oversized inpu
   assert.throws(function () { core.parsePrfpset("<PremiereData/>", { maxBytes: 5 }); });
   assert.throws(function () { core.parsePrfpset(""); });
 });
+
+test("prfpset: linear O(N) performance resists cubic XML DoS and ReDoS attacks", function () {
+  // 76 KB legacy XML bomb (previously ~54 seconds)
+  var legacyBomb = "<PremiereData>" +
+    "<FilterPreset><Name>A</Name></FilterPreset>".repeat(400) +
+    "<VideoFilterComponent><MatchName>AE.ADBE Geometry2</MatchName></VideoFilterComponent>".repeat(400) +
+    "<VideoComponentParam><Name>Scale</Name><CurrentValue>100</CurrentValue></VideoComponentParam>".repeat(400) +
+    "</PremiereData>";
+  assert.ok(Buffer.byteLength(legacyBomb, "utf8") > 50000);
+  var t0 = Date.now();
+  var rLegacy = core.parsePrfpset(legacyBomb);
+  var dtLegacy = Date.now() - t0;
+  assert.ok(rLegacy.length > 0);
+  assert.ok(dtLegacy < 500, "Legacy XML DoS took too long: " + dtLegacy + " ms");
+
+  // ~2.3 MB whitespace/attribute bomb (previously ~67 seconds via regex backtracking)
+  var spaceBomb = "<PremiereData><TreeItem ObjectID=\"1\"><Data " + " ".repeat(2300000) + "x=\"1\"/></TreeItem><FilterPresetItem ObjectID=\"2\"></FilterPresetItem><FilterPreset><Name>Safe</Name></FilterPreset></PremiereData>";
+  var t1 = Date.now();
+  try {
+    core.parsePrfpset(spaceBomb);
+  } catch (_e) {
+    // Either parses fast or rejects fast — must never hang!
+  }
+  var dtSpace = Date.now() - t1;
+  assert.ok(dtSpace < 500, "Whitespace ReDoS took too long: " + dtSpace + " ms");
+});

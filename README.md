@@ -7,7 +7,9 @@ Ecossistema modular de extensões para Adobe Premiere Pro 2026:
 ## Estrutura do Projeto
 
 - `packages/theme-engine/` — Motor de temas unificado (cores, bordas, fontes, ornamentos góticos, animações suaves e imagens de fundo em botões, slots, barra e painel) compartilhado entre o HUB e todos os plugins.
-  - `themes/christ-is-king/` — Tema padrão *Catholic Gothic (Cathedral Nocturne)* com fonte **Poppins**, **Azul de Maria + Roxo Litúrgico**, e 6 artes monocromáticas exclusivas (Jesus, Santo Agostinho, Nossa Senhora, Arcanjo, Calvário e textura Gothic Tracery).
+  - `themes/christ-is-king/` — Tema padrão *Catholic Gothic (Cathedral Nocturne)* com fonte **Poppins**, **Azul de Maria + Roxo Litúrgico**, e 6 artes monocromáticas exclusivas.
+  - `themes/christ-is-king-aurum/` — Variação expressiva em **Preto, Branco Marfim e Dourado Sacro** com as 6 artes sagradas.
+  - `themes/gothic-relic/` — Variação minimalista de gravura **Preto & Branco** com traço seco e destaque sutil apenas ao interagir.
   - `themes/wireframe-lowfi/` — O tema tracejado mostrado no preview inicial.
 - `packages/core-bridge/` — SDK compartilhado (servidor HTTP loopback endurecido, logger com scrub de segredos, armazenamento atômico separado por namespace, parser XML `.prfpset` e barramento HUB Bus).
 - `packages/overlay-host/` — Mini-overlay nativo Windows (WinForms + WebView2) que sobe invisível com o Premiere, responde ao `Ctrl + Espaço` e fecha junto com o Premiere.
@@ -16,7 +18,7 @@ Ecossistema modular de extensões para Adobe Premiere Pro 2026:
   - Painel de recuperação/configuração em `Window > Extensions > Augustinus (Totus Tuus Mariae)`
   - Barra flutuante com busca, ações rápidas e **5 bancos × 9 slots (45 atalhos)** com setas `‹ ›`
   - Captura de presets do clipe, importador `.prfpset`, macros multi-etapa e snapshot com importação automática em Bin separado.
-- `hub/` — Base do instalador/catálogo **Totus Tuus Mariae HUB** com validação SHA-256, bloqueio de zip-slip e limite de descompressão.
+- `hub/` — **Totus Tuus Mariae HUB** com instalador/catálogo (`hub-manager.js`), catálogo oficial (`catalog.json`), interface (`ui/index.html`) e servidor local endurecido (`hub-server.js` + `abrir-hub.ps1`) com validação SHA-256, bloqueio de zip-slip e limite de descompressão.
 - `scripts/` — Sincronização de pacotes compartilhados, empacotamento `.zip` e instalação local sem Admin (`%APPDATA%\Adobe\CEP\extensions\`).
 
 ## Como Personalizar Temas (Cores e Imagens de Botões)
@@ -39,7 +41,8 @@ Caminhos de imagem com `..`, absolutos, UNC ou URLs externas são bloqueados pel
 ```powershell
 npm run sync                 # Sincroniza core-bridge e theme-engine para o plugin
 npm run build:overlay        # Baixa WebView2 (NuGet oficial) e compila AugustinusOverlay.exe
-npm test                     # Roda testes de segurança, parser .prfpset, storage/temas e HUB
+npm run hub                  # Inicia o servidor local do HUB e abre a interface no navegador
+npm test                     # Roda testes de segurança, parser .prfpset, storage/temas, HUB e E2E virtual
 npm run audit                # Checa sintaxe JS, ES3 do PPRO.jsx, privacidade e segredos
 npm run package:augustinus   # Gera dist/com.totustuusmariae.augustinus-1.0.0.zip + SHA-256
 npm run install:augustinus   # Instala em %APPDATA%\Adobe\CEP\extensions e ativa PlayerDebugMode
@@ -53,7 +56,9 @@ npm run install:augustinus   # Instala em %APPDATA%\Adobe\CEP\extensions e ativa
 - Autenticação obrigatória *timing-safe* (`crypto.timingSafeEqual`) via cabeçalho `X-TTM-Token` em todas as rotas; tokens em query string são rejeitados (`401`).
 - Limite de payload em bytes UTF-8 (`413 Payload Too Large` com `Connection: close`, sem destruir o socket abruptamente).
 - Sem rota de execução livre de shell/ExtendScript.
-- Validação estrita de caminhos locais (leitura exige arquivo regular existente; escrita de snapshot permite arquivo novo, bloqueando URLs, UNC, prefixo `-` e `..`).
+- Validação estrita de caminhos locais (leitura exige arquivo regular existente; escrita de snapshot permite arquivo novo, bloqueando URLs, UNC inclusive barras mistas `\/`/`/\`, prefixo `-` e `..`).
+- `importBackup` e `/api/config` validam integralmente todas as seções antes de gravar em disco; atalhos (`hotkey`) exigem `Ctrl` ou `Alt` tanto no Node quanto no `OverlayHost.cs`.
+- Parser XML `.prfpset` estritamente linear `O(N)` sem regex com backtracking e com tetos de profundidade, objetos, presets, componentes e parâmetros.
 - Tokens/segredos removidos do `env` do subprocesso overlay; configuração inicial enviada apenas via `stdin`.
 - Encerramento limpo da árvore do overlay no Windows via `taskkill /PID <pid> /T /F`.
 

@@ -393,12 +393,12 @@ namespace TotusTuusMariae.OverlayHost
             _requireAlt = false;
             _triggerVk = NativeWin32.VK_SPACE;
 
-            if (string.IsNullOrWhiteSpace(hotkey)) return;
+            if (string.IsNullOrWhiteSpace(hotkey) || hotkey.Length > 32) return;
             string[] parts = hotkey.ToLowerInvariant().Split('+');
             bool hasCtrl = false;
             bool hasShift = false;
             bool hasAlt = false;
-            int vk = NativeWin32.VK_SPACE;
+            int vk = 0;
 
             foreach (string raw in parts)
             {
@@ -406,9 +406,21 @@ namespace TotusTuusMariae.OverlayHost
                 if (p == "ctrl" || p == "control") hasCtrl = true;
                 else if (p == "shift") hasShift = true;
                 else if (p == "alt") hasAlt = true;
+                else if (vk != 0) { return; } // invalid: multiple trigger keys -> fallback Ctrl+Space
                 else if (p == "space" || p == "espaco" || p == "espaço") vk = NativeWin32.VK_SPACE;
-                else if (p.Length == 1) vk = (int)char.ToUpperInvariant(p[0]);
+                else if (p.Length == 1 && ((p[0] >= 'a' && p[0] <= 'z') || (p[0] >= '0' && p[0] <= '9'))) vk = (int)char.ToUpperInvariant(p[0]);
+                else if (p.Length >= 2 && p[0] == 'f')
+                {
+                    int fNum;
+                    if (int.TryParse(p.Substring(1), out fNum) && fNum >= 1 && fNum <= 12) vk = 0x70 + (fNum - 1);
+                    else return;
+                }
+                else return;
             }
+
+            // Defense-in-depth: refuse bare keys or Shift-only hotkeys so typing never breaks globally
+            if (vk == 0 || (!hasCtrl && !hasAlt)) return;
+
             _requireCtrl = hasCtrl;
             _requireShift = hasShift;
             _requireAlt = hasAlt;

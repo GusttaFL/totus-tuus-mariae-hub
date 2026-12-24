@@ -1,7 +1,11 @@
 "use strict";
 
-var DEFAULT_MAX_BYTES = 25 * 1024 * 1024; // 25 MB (real Premiere Pro Effect Presets files can reach several MB)
+var DEFAULT_MAX_BYTES = 25 * 1024 * 1024; // 25 MB
 var DEFAULT_MAX_DEPTH = 64;
+var MAX_PRESETS = 2000;
+var MAX_COMPONENTS_PER_PRESET = 64;
+var MAX_PARAMS_PER_COMPONENT = 256;
+var MAX_OBJECTS = 100000;
 var PREMIERE_TICKS_PER_SECOND = 254016000000;
 
 var RELEVANT_OBJECT_TAGS = {
@@ -24,53 +28,147 @@ function decodeXmlEntities(str) {
     .replace(/&amp;/g, "&");
 }
 
-function getTagText(block, tagName) {
-  var re = new RegExp("<" + tagName + "(?:\\s[^>]*)?>([\\s\\S]*?)<\\/" + tagName + ">", "i");
-  var m = re.exec(block);
-  return m ? decodeXmlEntities(m[1].trim()) : "";
+function isTagNameBoundary(ch) {
+  return ch === ">" || ch === "/" || ch === " " || ch === "\t" || ch === "\r" || ch === "\n";
 }
 
+function extractAttrValue(header, attrName) {
+  var needle = attrName + "=\"";
+  var idx = header.indexOf(needle);
+  if (idx !== -1) {
+    var start = idx + needle.length;
+    var end = header.indexOf("\"", start);
+    if (end !== -1) return header.slice(start, end);
+  }
+  var single = attrName + "='";
+  idx = header.indexOf(single);
+  if (idx !== -1) {
+    var sStart = idx + single.length;
+    var sEnd = header.indexOf("'", sStart);
+    if (sEnd !== -1) return header.slice(sStart, sEnd);
+  }
+  return "";
+}
+
+// Strictly linear O(N) search for first <tagName>...</tagName> text (zero regex backtracking)
+function getTagText(block, tagName) {
+  var needle = "<" + tagName;
+  var closeTag = "</" + tagName + ">";
+  var pos = 0;
+  while (pos < block.length) {
+    var idx = block.indexOf(needle, pos);
+    if (idx === -1) return "";
+    var afterIdx = idx + needle.length;
+    if (afterIdx >= block.length || !isTagNameBoundary(block.charAt(afterIdx))) {
+      pos = afterIdx;
+      continue;
+    }
+    var gt = block.indexOf(">", afterIdx);
+    if (gt === -1) return "";
+    // Skip self-closing tags
+    if (block.charAt(gt - 1) === "/") {
+      pos = gt + 1;
+      continue;
+    }
+    var end = block.indexOf(closeTag, gt + 1);
+    if (end === -1) return "";
+    return decodeXmlEntities(block.slice(gt + 1, end).trim());
+  }
+  return "";
+}
+
+// Strictly linear O(N) collector for ObjectRef="..." on <tagName ...>
 function getAllRefs(block, tagName) {
   var out = [];
-  var re = new RegExp("<" + tagName + "(?:\\s+[^>]*)?ObjectRef=\"(\\d+)\"[^>]*/?>", "gi");
-  var m;
-  while ((m = re.exec(block)) !== null) {
-    out.push(m[1]);
+  var needle = "<" + tagName;
+  var pos = 0;
+  while (pos < block.length) {
+    var idx = block.indexOf(needle, pos);
+    if (idx === -1) break;
+    var afterIdx = idx + needle.length;
+    if (afterIdx >= block.length || !isTagNameBoundary(block.charAt(afterIdx))) {
+      pos = afterIdx;
+      continue;
+    }
+    var gt = block.indexOf(">", afterIdx);
+    if (gt === -1) break;
+    var header = block.slice(afterIdx, gt);
+    var ref = extractAttrValue(header, "ObjectRef");
+    if (ref && /^\d+$/.test(ref)) {
+      out.push(ref);
+    }
+    pos = gt + 1;
   }
   return out;
 }
 
-function getAllTagBlocks(xml, tagName) {
+// Strictly linear O(N) collector for <tagName ...>...</tagName>
+function getAllTagBlocks(xml, tagName, maxCount) {
   var out = [];
-  var openRe = new RegExp("<" + tagName + "(?:\\s[^>]*)?>", "gi");
+  var limit = typeof maxCount === "number" ? maxCount : MAX_OBJECTS;
+  var needle = "<" + tagName;
   var closeTag = "</" + tagName + ">";
-  var match;
-  while ((match = openRe.exec(xml)) !== null) {
-    var start = match.index;
-    var end = xml.indexOf(closeTag, openRe.lastIndex);
+  var pos = 0;
+  while (pos < xml.length && out.length < limit) {
+    var idx = xml.indexOf(needle, pos);
+    if (idx === -1) break;
+    var afterIdx = idx + needle.length;
+    if (afterIdx >= xml.length || !isTagNameBoundary(xml.charAt(afterIdx))) {
+      pos = afterIdx;
+      continue;
+    }
+    var gt = xml.indexOf(">", afterIdx);
+    if (gt === -1) break;
+    if (xml.charAt(gt - 1) === "/") {
+      pos = gt + 1;
+      continue;
+    }
+    var end = xml.indexOf(closeTag, gt + 1);
     if (end === -1) break;
-    out.push(xml.slice(start, end + closeTag.length));
-    openRe.lastIndex = end + closeTag.length;
+    out.push(xml.slice(idx, end + closeTag.length));
+    pos = end + closeTag.length;
   }
   return out;
 }
 
+// Strictly linear O(N) XML nesting depth estimator (char-by-char, zero regex backtracking)
 function estimateMaxDepth(xml) {
   var depth = 0;
   var maxDepth = 0;
-  var tagRe = /<\/?([A-Za-z_][\w:.-]*)(?:\s[^>]*)?(\/?)>/g;
-  var m;
-  while ((m = tagRe.exec(xml)) !== null) {
-    var full = m[0];
-    var isClose = full.charAt(1) === "/";
-    var isSelf = m[2] === "/";
-    if (isSelf) continue;
-    if (isClose) {
-      depth = Math.max(0, depth - 1);
-    } else {
+  var len = xml.length;
+  var i = 0;
+  while (i < len) {
+    var lt = xml.indexOf("<", i);
+    if (lt === -1) break;
+    var nextCh = xml.charAt(lt + 1);
+    // Skip XML declarations <?...?> and comments <!--...-->
+    if (nextCh === "?") {
+      var qEnd = xml.indexOf("?>", lt + 2);
+      if (qEnd === -1) break;
+      i = qEnd + 2;
+      continue;
+    }
+    if (nextCh === "!") {
+      if (xml.substr(lt, 4) === "<!--") {
+        var cEnd = xml.indexOf("-->", lt + 4);
+        if (cEnd === -1) break;
+        i = cEnd + 3;
+        continue;
+      }
+      var bEnd = xml.indexOf(">", lt + 2);
+      if (bEnd === -1) break;
+      i = bEnd + 1;
+      continue;
+    }
+    var gt = xml.indexOf(">", lt + 1);
+    if (gt === -1) break;
+    if (nextCh === "/") {
+      if (depth > 0) depth--;
+    } else if (xml.charAt(gt - 1) !== "/") {
       depth++;
       if (depth > maxDepth) maxDepth = depth;
     }
+    i = gt + 1;
   }
   return maxDepth;
 }
@@ -122,23 +220,53 @@ function parseKeyframeString(raw) {
   return frames;
 }
 
+// Strictly linear O(N) ObjectID indexer
 function indexObjectsById(xml) {
   var objects = {};
-  var re = /<([A-Za-z_][\w]*)\s+ObjectID="(\d+)"[^>]*>/g;
-  var match;
-  while ((match = re.exec(xml)) !== null) {
-    var tag = match[1];
-    if (!RELEVANT_OBJECT_TAGS[tag]) continue;
-    var id = match[2];
+  var count = 0;
+  var pos = 0;
+  var len = xml.length;
+  while (pos < len) {
+    var lt = xml.indexOf("<", pos);
+    if (lt === -1) break;
+    var first = xml.charAt(lt + 1);
+    if (first === "/" || first === "?" || first === "!") {
+      pos = lt + 2;
+      continue;
+    }
+    var gt = xml.indexOf(">", lt + 1);
+    if (gt === -1) break;
+    var nameEnd = lt + 1;
+    while (nameEnd < gt && !isTagNameBoundary(xml.charAt(nameEnd))) {
+      nameEnd++;
+    }
+    var tag = xml.slice(lt + 1, nameEnd);
+    if (!RELEVANT_OBJECT_TAGS[tag] || xml.charAt(gt - 1) === "/") {
+      pos = gt + 1;
+      continue;
+    }
+    var header = xml.slice(nameEnd, gt);
+    var id = extractAttrValue(header, "ObjectID");
+    if (!id || !/^\d+$/.test(id)) {
+      pos = gt + 1;
+      continue;
+    }
     var closeTag = "</" + tag + ">";
-    var end = xml.indexOf(closeTag, re.lastIndex);
-    if (end === -1) continue;
+    var end = xml.indexOf(closeTag, gt + 1);
+    if (end === -1) {
+      pos = gt + 1;
+      continue;
+    }
+    if (count >= MAX_OBJECTS) {
+      throw new Error("XML .prfpset excede o limite de objetos permitidos (" + MAX_OBJECTS + ").");
+    }
     objects[id] = {
       id: id,
       tag: tag,
-      body: xml.slice(re.lastIndex, end)
+      body: xml.slice(gt + 1, end)
     };
-    re.lastIndex = end + closeTag.length;
+    count++;
+    pos = end + closeTag.length;
   }
   return objects;
 }
@@ -148,7 +276,7 @@ function parseObjectGraphPresets(xml, sourceLabel) {
   var ids = Object.keys(objects);
   var results = [];
 
-  for (var i = 0; i < ids.length; i++) {
+  for (var i = 0; i < ids.length && results.length < MAX_PRESETS; i++) {
     var obj = objects[ids[i]];
     if (obj.tag !== "TreeItem") continue;
 
@@ -169,7 +297,8 @@ function parseObjectGraphPresets(xml, sourceLabel) {
     var anchorMode = "scale";
     var description = "";
 
-    for (var f = 0; f < fpRefs.length; f++) {
+    var fpCount = Math.min(fpRefs.length, MAX_COMPONENTS_PER_PRESET);
+    for (var f = 0; f < fpCount; f++) {
       var fpObj = objects[fpRefs[f]];
       if (!fpObj || fpObj.tag !== "FilterPreset") continue;
 
@@ -197,7 +326,8 @@ function parseObjectGraphPresets(xml, sourceLabel) {
         if (compMatch) matchName = compMatch;
 
         var paramRefs = getAllRefs(compObj.body, "Param");
-        for (var p = 0; p < paramRefs.length; p++) {
+        var pCount = Math.min(paramRefs.length, MAX_PARAMS_PER_COMPONENT);
+        for (var p = 0; p < pCount; p++) {
           var pObj = objects[paramRefs[p]];
           if (!pObj) continue;
           if (pObj.tag === "ArbVideoComponentParam") {
@@ -273,13 +403,97 @@ function parseObjectGraphPresets(xml, sourceLabel) {
   return results;
 }
 
+function parseParamBlock(pb) {
+  var pName = getTagText(pb, "Name");
+  if (!pName) return null;
+  var startKf = getTagText(pb, "StartKeyframe");
+  var kfsRaw = getTagText(pb, "Keyframes");
+  var keyframes = parseKeyframeString(kfsRaw);
+  var hasBezier = false;
+  for (var j = 0; j < keyframes.length; j++) {
+    if (keyframes[j].interpolation === 5) hasBezier = true;
+  }
+  var staticVal = startKf ? (startKf.split(",")[1] || "") : getTagText(pb, "CurrentValue");
+  return {
+    hasBezier: hasBezier,
+    param: {
+      name: pName,
+      value: parseParamValue(staticVal),
+      keyframes: keyframes
+    }
+  };
+}
+
+function parseComponentBlock(cb, index, globalParamsParsed, globalHasBezier, singleCompFallback) {
+  var matchName = getTagText(cb, "MatchName");
+  var displayName = getTagText(cb, "DisplayName") || matchName || ("Component " + (index + 1));
+  var mediaType = cb.indexOf("<AudioFilterComponent") !== -1 ? "audio" : "video";
+  var hasLumetriOrMask = /lumetri|mask/i.test(matchName);
+  var hasBezier = false;
+  var params = [];
+
+  var scopedRaw = getAllTagBlocks(cb, "VideoComponentParam", MAX_PARAMS_PER_COMPONENT)
+    .concat(getAllTagBlocks(cb, "AudioComponentParam", MAX_PARAMS_PER_COMPONENT));
+
+  if (scopedRaw.length > 0) {
+    var limit = Math.min(scopedRaw.length, MAX_PARAMS_PER_COMPONENT);
+    for (var k = 0; k < limit; k++) {
+      var parsed = parseParamBlock(scopedRaw[k]);
+      if (!parsed) continue;
+      if (parsed.hasBezier) hasBezier = true;
+      params.push(parsed.param);
+    }
+  } else if (singleCompFallback && globalParamsParsed.length > 0) {
+    params = globalParamsParsed.slice(0, MAX_PARAMS_PER_COMPONENT);
+    hasBezier = globalHasBezier;
+  }
+
+  return {
+    hasLumetriOrMask: hasLumetriOrMask,
+    hasBezier: hasBezier,
+    component: {
+      mediaType: mediaType,
+      matchName: matchName,
+      displayName: displayName,
+      params: params
+    }
+  };
+}
+
+// Pre-parses components and params ONCE outside loops — strictly linear O(N) instead of O(P*C*N)
 function parseLegacyStandalonePresets(xmlInput, sourceLabel) {
-  var presetBlocks = getAllTagBlocks(xmlInput, "FilterPreset");
+  var presetBlocks = getAllTagBlocks(xmlInput, "FilterPreset", MAX_PRESETS);
   if (presetBlocks.length === 0) {
     throw new Error("Nenhum <FilterPreset> encontrado neste arquivo .prfpset.");
   }
 
+  var globalCompRaw = getAllTagBlocks(xmlInput, "VideoFilterComponent", MAX_COMPONENTS_PER_PRESET)
+    .concat(getAllTagBlocks(xmlInput, "AudioFilterComponent", MAX_COMPONENTS_PER_PRESET));
+
+  var globalParamRaw = getAllTagBlocks(xmlInput, "VideoComponentParam", MAX_PARAMS_PER_COMPONENT)
+    .concat(getAllTagBlocks(xmlInput, "AudioComponentParam", MAX_PARAMS_PER_COMPONENT));
+  var globalParamsParsed = [];
+  var globalParamsHasBezier = false;
+  for (var gp = 0; gp < globalParamRaw.length && globalParamsParsed.length < MAX_PARAMS_PER_COMPONENT; gp++) {
+    var pp = parseParamBlock(globalParamRaw[gp]);
+    if (!pp) continue;
+    if (pp.hasBezier) globalParamsHasBezier = true;
+    globalParamsParsed.push(pp.param);
+  }
+
+  var singleCompFallback = globalCompRaw.length === 1;
+  var globalComponents = [];
+  var globalHasLumetri = false;
+  var globalHasBezier = false;
+  for (var gc = 0; gc < globalCompRaw.length && globalComponents.length < MAX_COMPONENTS_PER_PRESET; gc++) {
+    var compParsed = parseComponentBlock(globalCompRaw[gc], gc, globalParamsParsed, globalParamsHasBezier, singleCompFallback);
+    if (compParsed.hasLumetriOrMask) globalHasLumetri = true;
+    if (compParsed.hasBezier) globalHasBezier = true;
+    globalComponents.push(compParsed.component);
+  }
+
   var results = [];
+  var ts = Date.now();
   for (var p = 0; p < presetBlocks.length; p++) {
     var block = presetBlocks[p];
     var name = getTagText(block, "Name") || ("Preset " + (p + 1));
@@ -287,59 +501,9 @@ function parseLegacyStandalonePresets(xmlInput, sourceLabel) {
     var rawAnchor = getTagText(block, "AnchorType") || "0";
     var anchorMode = rawAnchor === "1" ? "anchor_in" : (rawAnchor === "2" ? "anchor_out" : "scale");
 
-    var compBlocks = getAllTagBlocks(xmlInput, "VideoFilterComponent")
-      .concat(getAllTagBlocks(xmlInput, "AudioFilterComponent"));
-
-    var components = [];
-    var hasLumetriOrMask = false;
-    var hasBezier = false;
-
-    for (var c = 0; c < compBlocks.length; c++) {
-      var cb = compBlocks[c];
-      var matchName = getTagText(cb, "MatchName");
-      var displayName = getTagText(cb, "DisplayName") || matchName || ("Component " + (c + 1));
-      var mediaType = cb.indexOf("<AudioFilterComponent") !== -1 ? "audio" : "video";
-
-      if (/lumetri|mask/i.test(matchName)) {
-        hasLumetriOrMask = true;
-      }
-
-      var paramBlocks = getAllTagBlocks(xmlInput, "VideoComponentParam")
-        .concat(getAllTagBlocks(xmlInput, "AudioComponentParam"));
-      var scopedParams = getAllTagBlocks(cb, "VideoComponentParam")
-        .concat(getAllTagBlocks(cb, "AudioComponentParam"));
-      var useParams = scopedParams.length > 0 ? scopedParams : (compBlocks.length === 1 ? paramBlocks : []);
-      var params = [];
-
-      for (var k = 0; k < useParams.length; k++) {
-        var pb = useParams[k];
-        var pName = getTagText(pb, "Name");
-        if (!pName) continue;
-        var startKf = getTagText(pb, "StartKeyframe");
-        var kfsRaw = getTagText(pb, "Keyframes");
-        var keyframes = parseKeyframeString(kfsRaw);
-        for (var j = 0; j < keyframes.length; j++) {
-          if (keyframes[j].interpolation === 5) hasBezier = true;
-        }
-        var staticVal = startKf ? (startKf.split(",")[1] || "") : getTagText(pb, "CurrentValue");
-        params.push({
-          name: pName,
-          value: parseParamValue(staticVal),
-          keyframes: keyframes
-        });
-      }
-
-      components.push({
-        mediaType: mediaType,
-        matchName: matchName,
-        displayName: displayName,
-        params: params
-      });
-    }
-
-    if (/lumetri|mask/i.test(block)) {
-      hasLumetriOrMask = true;
-    }
+    var hasLumetriOrMask = globalHasLumetri || /lumetri|mask/i.test(block);
+    var hasBezier = globalHasBezier;
+    var components = globalComponents;
 
     var compatibility = "full";
     var compatibilityNote = "Compatível via script (valores e keyframes lineares).";
@@ -352,7 +516,7 @@ function parseLegacyStandalonePresets(xmlInput, sourceLabel) {
     }
 
     results.push({
-      id: "prfpset-" + Date.now() + "-" + p,
+      id: "prfpset-" + ts + "-" + p,
       source: sourceLabel || "prfpset",
       name: name,
       description: description,
@@ -392,15 +556,12 @@ function parsePrfpset(xmlInput, options) {
     throw new Error("XML inválido: tag <PremiereData> não encontrada.");
   }
 
-  // Only run full depth scan for smaller files; graph files are flat top-level objects
-  if (byteLen < 2 * 1024 * 1024) {
-    var depth = estimateMaxDepth(xmlInput);
-    if (depth > maxDepth) {
-      throw new Error("XML excede a profundidade máxima permitida (" + maxDepth + ").");
-    }
+  // Linear O(N) depth guard runs on ALL files regardless of size
+  var depth = estimateMaxDepth(xmlInput);
+  if (depth > maxDepth) {
+    throw new Error("XML excede a profundidade máxima permitida (" + maxDepth + ").");
   }
 
-  // Real Premiere Pro 2024-2026 ObjectID/ObjectRef graph format
   if (xmlInput.indexOf("<FilterPresetItem ") !== -1 && xmlInput.indexOf("ObjectID=\"") !== -1) {
     var graphPresets = parseObjectGraphPresets(xmlInput, opts.source || "premiere_user");
     if (graphPresets.length > 0) return graphPresets;

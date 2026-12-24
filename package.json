@@ -9,7 +9,8 @@
     "test": "node --test tests/security.test.js tests/prfpset-parser.test.js tests/storage-and-themes.test.js tests/hub-manager.test.js tests/search.test.js tests/virtual-editing-e2e.test.js",
     "audit": "node tests/syntax-and-privacy-audit.js",
     "package:augustinus": "node scripts/package-plugin.js augustinus",
-    "install:augustinus": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-local.ps1"
+    "install:augustinus": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-local.ps1",
+    "hub": "node hub/hub-server.js --open"
   },
   "engines": {
     "node": ">=18.0.0"

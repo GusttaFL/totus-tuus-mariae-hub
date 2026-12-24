@@ -40,20 +40,38 @@ test("storage: 5 banks x 9 slots, dirty-check avoids redundant writes, corrupt r
     // Path traversal ID blocked
     assert.equal(s.sanitizeId("../evil"), null);
     assert.equal(s.sanitizeId("a\\b"), null);
+
+    // Hotkey validation blocks bare keys and Shift-only keys
+    assert.equal(core.validateHotkey("e").ok, false);
+    assert.equal(core.validateHotkey("Shift+e").ok, false);
+    assert.equal(core.validateHotkey("").ok, false);
+    assert.equal(core.validateHotkey("Ctrl+Space").ok, true);
+    assert.equal(core.validateHotkey("Alt+F").ok, true);
+    assert.equal(core.validateHotkey("Ctrl+F12").ok, true);
+
+    // importBackup strictly rejects UNC paths and bare hotkey WITHOUT touching saved config
+    var beforeCfgRaw = fs.readFileSync(cfgPath, "utf8");
+    var badUncBackup = s.exportBackup();
+    badUncBackup.pluginConfig.snapshot.outputDir = "\\/servidor\\pasta";
+    assert.throws(function () { s.importBackup(badUncBackup); }, /UNC/i);
+    assert.equal(fs.readFileSync(cfgPath, "utf8"), beforeCfgRaw);
+
+    var badKeyBackup = s.exportBackup();
+    badKeyBackup.pluginConfig.hotkey = "e";
+    assert.throws(function () { s.importBackup(badKeyBackup); }, /Ctrl ou Alt/i);
+    assert.equal(fs.readFileSync(cfgPath, "utf8"), beforeCfgRaw);
+
+    var badThemeBackup = s.exportBackup();
+    badThemeBackup.hubConfig.themeOverrides = { "accent": "#fff;background:url(http://evil)" };
+    assert.throws(function () { s.importBackup(badThemeBackup); });
+    assert.equal(fs.readFileSync(cfgPath, "utf8"), beforeCfgRaw);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
 
-test("theme-engine: validates Christ is King default theme, all 6 assets, wireframe option, and safe paths", function () {
-  var cikDir = path.join(__dirname, "..", "packages", "theme-engine", "themes", "christ-is-king");
-  var cik = JSON.parse(fs.readFileSync(path.join(cikDir, "theme.json"), "utf8"));
-  var wireframe = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "packages", "theme-engine", "themes", "wireframe-lowfi", "theme.json"), "utf8"));
-  assert.equal(cik.id, "christ-is-king");
-  assert.equal(themeEngine.DEFAULT_THEME_ID, "christ-is-king");
-  assert.equal(wireframe.tokens["border-style"], "dashed");
-
-  // Verify all 6 bespoke Catholic Gothic artworks exist
+test("theme-engine: validates all 4 native themes, 6 assets each, and safe paths", function () {
+  var themesBase = path.join(__dirname, "..", "packages", "theme-engine", "themes");
   var expectedAssets = [
     "art-christ.jpg",
     "art-augustine.jpg",
@@ -62,10 +80,24 @@ test("theme-engine: validates Christ is King default theme, all 6 assets, wirefr
     "art-calvary.jpg",
     "art-tracery.jpg"
   ];
-  expectedAssets.forEach(function (fileName) {
-    var full = path.join(cikDir, "assets", fileName);
-    assert.ok(fs.existsSync(full), "missing theme asset: " + fileName);
+  ["christ-is-king", "christ-is-king-aurum", "gothic-relic"].forEach(function (id) {
+    var dir = path.join(themesBase, id);
+    var json = JSON.parse(fs.readFileSync(path.join(dir, "theme.json"), "utf8"));
+    assert.equal(json.id, id);
+    expectedAssets.forEach(function (fileName) {
+      assert.ok(fs.existsSync(path.join(dir, "assets", fileName)), "missing asset " + fileName + " in " + id);
+    });
   });
+
+  var cik = JSON.parse(fs.readFileSync(path.join(themesBase, "christ-is-king", "theme.json"), "utf8"));
+  var aurum = JSON.parse(fs.readFileSync(path.join(themesBase, "christ-is-king-aurum", "theme.json"), "utf8"));
+  var relic = JSON.parse(fs.readFileSync(path.join(themesBase, "gothic-relic", "theme.json"), "utf8"));
+  var wireframe = JSON.parse(fs.readFileSync(path.join(themesBase, "wireframe-lowfi", "theme.json"), "utf8"));
+  assert.equal(cik.id, "christ-is-king");
+  assert.equal(aurum.tokens.accent, "#e2b857");
+  assert.equal(relic.tokens.accent, "#d8d2c5");
+  assert.equal(themeEngine.DEFAULT_THEME_ID, "christ-is-king");
+  assert.equal(wireframe.tokens["border-style"], "dashed");
 
   // Verify legacy ttm-obsidian migration on storage read
   var tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ttm-mig-test-"));

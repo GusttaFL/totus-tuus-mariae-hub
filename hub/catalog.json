@@ -1,0 +1,23 @@
+{
+  "hub": "Totus Tuus Mariae",
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-24T00:00:00Z",
+  "plugins": [
+    {
+      "id": "com.totustuusmariae.augustinus",
+      "name": "Augustinus",
+      "version": "1.0.0",
+      "kind": "cep-overlay",
+      "minPremiere": "24.0",
+      "fileName": "com.totustuusmariae.augustinus-1.0.0.zip",
+      "description": "Console rápido (Ctrl+Espaço) com 5 bancos × 9 slots, Meus Presets unificados, importador .prfpset, macros e snapshot com auto-import.",
+      "downloadUrl": "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/augustinus-v1.0.0/com.totustuusmariae.augustinus-1.0.0.zip",
+      "sha256": "bbfed382ee3a8559c7bcdeb6fbba4a949b2edee66c8a6a14ad479548722d2b94",
+      "changelog": [
+        "Tema padrão Christ is King + Aurum (Preto/Branco/Dourado) + Gothic Relic + Wireframe Low-Fi.",
+        "Correções de segurança (importBackup, hotkey, parser .prfpset linear O(N), UNC misto).",
+        "Servidor local endurecido do HUB conectado aos botões Instalar/Atualizar e Recuperar."
+      ]
+    }
+  ]
+}

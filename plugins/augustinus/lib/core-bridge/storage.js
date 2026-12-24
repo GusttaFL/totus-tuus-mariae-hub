@@ -3,8 +3,37 @@
 var fs = require("fs");
 var path = require("path");
 var os = require("os");
+var security = require("./security");
 
 var SAFE_ID_RE = /^[a-zA-Z0-9._-]{1,64}$/;
+var ALLOWED_SLOT_TYPES = {
+  EMPTY: true,
+  FX: true,
+  TRANS: true,
+  PREMIERE_PRESET: true,
+  PRESET: true,
+  MACRO: true,
+  HUB: true
+};
+var ALLOWED_IMAGE_EXT = /\.(png|jpe?g|webp|svg)$/i;
+var ALLOWED_OVERRIDE_KEYS = {
+  "bg": true, "surface": true, "card": true, "bar-bg": true, "slot-bg": true, "slot-hover": true,
+  "text": true, "muted": true, "placeholder": true, "accent": true, "accent-2": true,
+  "accent-soft": true, "accent-fg": true, "success": true, "warning": true, "error": true,
+  "border": true, "border-strong": true, "border-soft": true, "ornament": true,
+  "btn-bg": true, "btn-primary-bg": true, "border-style": true, "border-width": true,
+  "radius": true, "slot-radius": true, "shadow": true, "font-sans": true, "font-mono": true,
+  "bg-overlay-opacity": true, "tracery-opacity": true, "ornaments": true, "animations": true,
+  "btn-bg-image": true, "slot-bg-image": true, "panel-bg-image": true, "bar-bg-image": true,
+  "screen-art-bar": true, "screen-art-slots": true, "screen-art-presets": true,
+  "screen-art-settings": true, "screen-art-status": true, "screen-art-hub": true,
+  "bg-size": true, "bg-position": true
+};
+var IMAGE_OVERRIDE_KEYS = {
+  "btn-bg-image": true, "slot-bg-image": true, "panel-bg-image": true, "bar-bg-image": true,
+  "screen-art-bar": true, "screen-art-slots": true, "screen-art-presets": true,
+  "screen-art-settings": true, "screen-art-status": true, "screen-art-hub": true
+};
 
 function sanitizeId(id) {
   if (typeof id !== "string") return null;
@@ -12,6 +41,287 @@ function sanitizeId(id) {
   if (!SAFE_ID_RE.test(trimmed)) return null;
   if (trimmed === "." || trimmed === ".." || trimmed.indexOf("..") !== -1) return null;
   return trimmed;
+}
+
+function sanitizeRelativeAssetPath(relPath) {
+  if (typeof relPath !== "string") return null;
+  var raw = relPath.trim();
+  if (!raw || raw === "none") return null;
+  if (raw.indexOf("\0") !== -1) return null;
+  if (/^[a-zA-Z]+:/.test(raw)) return null;
+  if (raw.charAt(0) === "/" || raw.charAt(0) === "\\") return null;
+  if (raw.indexOf("\\\\") !== -1) return null;
+  var normalized = raw.replace(/\\/g, "/");
+  var segments = normalized.split("/");
+  for (var i = 0; i < segments.length; i++) {
+    var seg = segments[i];
+    if (!seg || seg === "." || seg === "..") return null;
+    if (!/^[a-zA-Z0-9._ -]+$/.test(seg)) return null;
+  }
+  if (!ALLOWED_IMAGE_EXT.test(normalized)) return null;
+  return normalized;
+}
+
+function validateHotkey(raw) {
+  if (typeof raw !== "string") {
+    return { ok: false, error: "Atalho (hotkey) deve ser texto." };
+  }
+  var trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 32) {
+    return { ok: false, error: "Atalho (hotkey) inválido." };
+  }
+  var parts = trimmed.split("+");
+  var hasCtrl = false;
+  var hasAlt = false;
+  var hasShift = false;
+  var trigger = "";
+
+  for (var i = 0; i < parts.length; i++) {
+    var p = parts[i].trim().toLowerCase();
+    if (!p) return { ok: false, error: "Atalho (hotkey) malformado." };
+    if (p === "ctrl" || p === "control") hasCtrl = true;
+    else if (p === "alt") hasAlt = true;
+    else if (p === "shift") hasShift = true;
+    else if (trigger) return { ok: false, error: "Atalho deve conter apenas uma tecla principal." };
+    else if (p === "space" || p === "espaco" || p === "espaço") trigger = "Space";
+    else if (/^[a-z0-9]$/.test(p)) trigger = p.toUpperCase();
+    else if (/^f([1-9]|1[0-2])$/.test(p)) trigger = p.toUpperCase();
+    else return { ok: false, error: "Tecla de atalho não suportada: " + parts[i].trim() };
+  }
+
+  if (!trigger) {
+    return { ok: false, error: "Atalho deve incluir uma tecla principal (ex: Space, A-Z, 0-9, F1-F12)." };
+  }
+  if (!hasCtrl && !hasAlt) {
+    return { ok: false, error: "Atalho deve incluir Ctrl ou Alt para não bloquear teclas comuns no sistema." };
+  }
+
+  var canonical = [];
+  if (hasCtrl) canonical.push("Ctrl");
+  if (hasAlt) canonical.push("Alt");
+  if (hasShift) canonical.push("Shift");
+  canonical.push(trigger);
+  return { ok: true, value: canonical.join("+") };
+}
+
+function validateSnapshotDir(rawDir) {
+  var sdir = String(rawDir || "").trim();
+  if (!sdir) return { ok: true, value: "" };
+  if (sdir.indexOf("{PastaDoProjeto}") !== -1) {
+    if (
+      sdir.indexOf("..") !== -1 ||
+      sdir.indexOf("\0") !== -1 ||
+      /^[a-zA-Z][a-zA-Z0-9+.-]{1,}:/.test(sdir) ||
+      /^[\\/]{2}/.test(sdir) ||
+      sdir.charAt(0) === "-"
+    ) {
+      return { ok: false, error: "Caminho de snapshot inválido." };
+    }
+    return { ok: true, value: sdir };
+  }
+  var check = security.validateCommonPath(sdir);
+  if (!check.ok) return { ok: false, error: check.error };
+  return { ok: true, value: check.path };
+}
+
+function validatePluginConfig(body, currentConfig) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return { ok: false, error: "Configuração do plugin deve ser um objeto." };
+  }
+  var base = currentConfig ? Object.assign({}, currentConfig) : defaultPluginConfig();
+  base.snapshot = Object.assign({}, defaultPluginConfig().snapshot, base.snapshot || {});
+
+  var copyBool = ["onlyWhenPremiereFocused", "bakeBezier", "applyToAdjustmentLayer"];
+  for (var b = 0; b < copyBool.length; b++) {
+    var bk = copyBool[b];
+    if (Object.prototype.hasOwnProperty.call(body, bk)) {
+      if (typeof body[bk] !== "boolean") {
+        return { ok: false, error: bk + " deve ser booleano." };
+      }
+      base[bk] = body[bk];
+    }
+  }
+
+  if (Object.prototype.hasOwnProperty.call(body, "hotkey")) {
+    var hk = validateHotkey(body.hotkey);
+    if (!hk.ok) return hk;
+    base.hotkey = hk.value;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(body, "overlayWidth")) {
+    var ow = Number(body.overlayWidth);
+    if (isNaN(ow) || !isFinite(ow)) {
+      return { ok: false, error: "overlayWidth inválido." };
+    }
+    base.overlayWidth = Math.max(460, Math.min(960, Math.round(ow)));
+  }
+
+  if (Object.prototype.hasOwnProperty.call(body, "transitionDurationFrames")) {
+    var tf = Number(body.transitionDurationFrames);
+    if (isNaN(tf) || !isFinite(tf)) {
+      return { ok: false, error: "transitionDurationFrames inválido." };
+    }
+    base.transitionDurationFrames = Math.max(1, Math.min(3600, Math.round(tf)));
+  }
+
+  if (Object.prototype.hasOwnProperty.call(body, "positionMode")) {
+    var pm = String(body.positionMode || "");
+    if (pm !== "cursor" && pm !== "center" && pm !== "last") {
+      return { ok: false, error: "positionMode inválido." };
+    }
+    base.positionMode = pm;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(body, "defaultKeyframeMode")) {
+    var km = String(body.defaultKeyframeMode || "");
+    if (km !== "anchor_in" && km !== "anchor_out" && km !== "scale") {
+      return { ok: false, error: "defaultKeyframeMode inválido." };
+    }
+    base.defaultKeyframeMode = km;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(body, "templatesPrproj")) {
+    var tpl = String(body.templatesPrproj || "").trim();
+    if (tpl) {
+      var tplCheck = security.validateCommonPath(tpl);
+      if (!tplCheck.ok || path.extname(tplCheck.path).toLowerCase() !== ".prproj") {
+        return { ok: false, error: "Caminho de template .prproj inválido." };
+      }
+      base.templatesPrproj = tplCheck.path;
+    } else {
+      base.templatesPrproj = "";
+    }
+  }
+
+  if (Object.prototype.hasOwnProperty.call(body, "snapshot")) {
+    if (!body.snapshot || typeof body.snapshot !== "object" || Array.isArray(body.snapshot)) {
+      return { ok: false, error: "Seção snapshot inválida." };
+    }
+    var nextSnap = Object.assign({}, base.snapshot);
+    if (Object.prototype.hasOwnProperty.call(body.snapshot, "autoImport")) {
+      nextSnap.autoImport = Boolean(body.snapshot.autoImport);
+    }
+    if (Object.prototype.hasOwnProperty.call(body.snapshot, "autoCreateBin")) {
+      nextSnap.autoCreateBin = Boolean(body.snapshot.autoCreateBin);
+    }
+    if (Object.prototype.hasOwnProperty.call(body.snapshot, "binName")) {
+      nextSnap.binName = String(body.snapshot.binName || "_Snapshots").trim() || "_Snapshots";
+    }
+    if (Object.prototype.hasOwnProperty.call(body.snapshot, "pattern")) {
+      nextSnap.pattern = String(body.snapshot.pattern || "{Sequencia}_{Timecode}").trim() || "{Sequencia}_{Timecode}";
+    }
+    if (Object.prototype.hasOwnProperty.call(body.snapshot, "format")) {
+      var sfmt = String(body.snapshot.format || "png").toLowerCase();
+      if (sfmt !== "png" && sfmt !== "jpg") {
+        return { ok: false, error: "Formato de snapshot inválido (use png ou jpg)." };
+      }
+      nextSnap.format = sfmt;
+    }
+    if (Object.prototype.hasOwnProperty.call(body.snapshot, "outputDir")) {
+      var dirCheck = validateSnapshotDir(body.snapshot.outputDir);
+      if (!dirCheck.ok) return dirCheck;
+      nextSnap.outputDir = dirCheck.value;
+    }
+    base.snapshot = nextSnap;
+  }
+
+  return { ok: true, value: base };
+}
+
+function validateHubConfig(body, currentHubConfig) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return { ok: false, error: "Configuração do HUB deve ser um objeto." };
+  }
+  var base = currentHubConfig ? Object.assign({}, currentHubConfig) : defaultHubConfig();
+  if (Object.prototype.hasOwnProperty.call(body, "activeTheme")) {
+    var safeTheme = sanitizeId(body.activeTheme);
+    if (!safeTheme) {
+      return { ok: false, error: "ID de tema inválido." };
+    }
+    base.activeTheme = safeTheme;
+  }
+  if (Object.prototype.hasOwnProperty.call(body, "themeOverrides")) {
+    if (!body.themeOverrides || typeof body.themeOverrides !== "object" || Array.isArray(body.themeOverrides)) {
+      return { ok: false, error: "themeOverrides deve ser um objeto." };
+    }
+    var cleanOv = {};
+    var keys = Object.keys(body.themeOverrides);
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      if (!ALLOWED_OVERRIDE_KEYS[k]) continue;
+      var raw = body.themeOverrides[k];
+      if (typeof raw !== "string") continue;
+      var v = raw.trim();
+      if (!v || v.length > 260) continue;
+      if (v.indexOf("\0") !== -1 || v.indexOf(";") !== -1 || v.indexOf("{") !== -1 || v.indexOf("}") !== -1) {
+        return { ok: false, error: "Valor de tema inválido para '" + k + "'." };
+      }
+      if (/url\s*\(|expression\s*\(|@import|javascript:/i.test(v)) {
+        return { ok: false, error: "Valor de tema proibido para '" + k + "'." };
+      }
+      if (IMAGE_OVERRIDE_KEYS[k]) {
+        if (v !== "none") {
+          var cleanImg = sanitizeRelativeAssetPath(v);
+          if (!cleanImg) {
+            return { ok: false, error: "Caminho de imagem de tema inválido para '" + k + "'." };
+          }
+          v = cleanImg;
+        }
+      }
+      cleanOv[k] = v;
+    }
+    base.themeOverrides = cleanOv;
+  }
+  base.updatedAt = new Date().toISOString();
+  return { ok: true, value: base };
+}
+
+function validateSlots(slotsObj) {
+  if (!slotsObj || typeof slotsObj !== "object" || Array.isArray(slotsObj)) {
+    return { ok: false, error: "Slots deve ser um objeto." };
+  }
+  if (!Array.isArray(slotsObj.banks) || slotsObj.banks.length !== 5) {
+    return { ok: false, error: "São obrigatórios exatamente 5 bancos." };
+  }
+  var cleanBanks = [];
+  for (var bi = 0; bi < slotsObj.banks.length; bi++) {
+    var bank = slotsObj.banks[bi];
+    if (!bank || typeof bank !== "object" || Array.isArray(bank) || !Array.isArray(bank.slots) || bank.slots.length !== 9) {
+      return { ok: false, error: "Cada banco deve ser um objeto contendo exatamente 9 slots." };
+    }
+    var cleanSlots = [];
+    for (var si = 0; si < bank.slots.length; si++) {
+      var sl = bank.slots[si];
+      if (!sl || typeof sl !== "object" || Array.isArray(sl)) {
+        return { ok: false, error: "Slot inválido no banco " + (bi + 1) + ", posição " + (si + 1) + "." };
+      }
+      var stype = String(sl.type || "EMPTY");
+      if (!ALLOWED_SLOT_TYPES[stype]) {
+        return { ok: false, error: "Tipo de slot inválido: " + stype };
+      }
+      var cleanBg = "";
+      if (sl.bgImage) {
+        var img = sanitizeRelativeAssetPath(String(sl.bgImage));
+        if (!img) {
+          return { ok: false, error: "Imagem de fundo inválida no banco " + (bi + 1) + ", slot " + (si + 1) + "." };
+        }
+        cleanBg = img;
+      }
+      cleanSlots.push({
+        code: String(sl.code || ("SL" + (si + 1))).slice(0, 4),
+        type: stype,
+        mediaType: sl.mediaType === "audio" ? "audio" : "video",
+        targetId: String(sl.targetId || ""),
+        label: String(sl.label || ""),
+        bgImage: cleanBg
+      });
+    }
+    cleanBanks.push({
+      name: String(bank.name || ("Banco " + (bi + 1))).slice(0, 32),
+      slots: cleanSlots
+    });
+  }
+  return { ok: true, value: { banks: cleanBanks } };
 }
 
 function getDefaultHubRoot() {
@@ -154,13 +464,10 @@ function createStorage(options) {
       }
       return parsed;
     } catch (_err) {
-      // Preserve corrupted file as backup before falling back
       try {
         var backupPath = filePath + ".corrupt-" + Date.now() + ".bak";
         fs.copyFileSync(filePath, backupPath);
-      } catch (_backupErr) {
-        // ignore backup failure
-      }
+      } catch (_backupErr) {}
       var recovered = fallbackFactory();
       writeJson(scope, fileName, recovered, true);
       return recovered;
@@ -170,7 +477,6 @@ function createStorage(options) {
   function writeJson(scope, fileName, data, force) {
     var filePath = resolveFile(scope, fileName);
     var serialized = JSON.stringify(data, null, 2);
-    // Dirty-check: avoid redundant disk writes during polling/no-op updates
     if (!force && lastSerialized[filePath] === serialized && fs.existsSync(filePath)) {
       return { written: false, path: filePath };
     }
@@ -195,24 +501,44 @@ function createStorage(options) {
     };
   }
 
+  // Strictly validates ALL sections BEFORE writing a single byte to disk
   function importBackup(bundle) {
     if (!bundle || typeof bundle !== "object" || Array.isArray(bundle)) {
       throw new Error("Backup inválido: esperado objeto JSON.");
     }
-    if (bundle.hubConfig && typeof bundle.hubConfig === "object" && !Array.isArray(bundle.hubConfig)) {
-      writeJson("hub", "config.json", bundle.hubConfig, true);
+    var stagedWrites = [];
+
+    if (bundle.hubConfig !== undefined) {
+      var hcCheck = validateHubConfig(bundle.hubConfig, readJson("hub", "config.json", defaultHubConfig));
+      if (!hcCheck.ok) throw new Error("Backup inválido (hubConfig): " + hcCheck.error);
+      stagedWrites.push({ scope: "hub", file: "config.json", data: hcCheck.value });
     }
-    if (bundle.pluginConfig && typeof bundle.pluginConfig === "object" && !Array.isArray(bundle.pluginConfig)) {
-      writeJson("plugin", "config.json", bundle.pluginConfig, true);
+    if (bundle.pluginConfig !== undefined) {
+      var pcCheck = validatePluginConfig(bundle.pluginConfig, readJson("plugin", "config.json", defaultPluginConfig));
+      if (!pcCheck.ok) throw new Error("Backup inválido (pluginConfig): " + pcCheck.error);
+      stagedWrites.push({ scope: "plugin", file: "config.json", data: pcCheck.value });
     }
-    if (bundle.slots && typeof bundle.slots === "object" && Array.isArray(bundle.slots.banks) && bundle.slots.banks.length === 5) {
-      writeJson("plugin", "slots.json", bundle.slots, true);
+    if (bundle.slots !== undefined) {
+      var slCheck = validateSlots(bundle.slots);
+      if (!slCheck.ok) throw new Error("Backup inválido (slots): " + slCheck.error);
+      stagedWrites.push({ scope: "plugin", file: "slots.json", data: slCheck.value });
     }
-    if (bundle.presets && typeof bundle.presets === "object" && Array.isArray(bundle.presets.items)) {
-      writeJson("plugin", "presets.json", bundle.presets, true);
+    if (bundle.presets !== undefined) {
+      if (!bundle.presets || typeof bundle.presets !== "object" || !Array.isArray(bundle.presets.items)) {
+        throw new Error("Backup inválido (presets): lista 'items' inválida.");
+      }
+      stagedWrites.push({ scope: "plugin", file: "presets.json", data: { items: bundle.presets.items } });
     }
-    if (bundle.macros && typeof bundle.macros === "object" && Array.isArray(bundle.macros.items)) {
-      writeJson("plugin", "macros.json", bundle.macros, true);
+    if (bundle.macros !== undefined) {
+      if (!bundle.macros || typeof bundle.macros !== "object" || !Array.isArray(bundle.macros.items)) {
+        throw new Error("Backup inválido (macros): lista 'items' inválida.");
+      }
+      stagedWrites.push({ scope: "plugin", file: "macros.json", data: { items: bundle.macros.items } });
+    }
+
+    for (var i = 0; i < stagedWrites.length; i++) {
+      var w = stagedWrites[i];
+      writeJson(w.scope, w.file, w.data, true);
     }
     return exportBackup();
   }
@@ -250,6 +576,11 @@ function createStorage(options) {
 module.exports = {
   createStorage: createStorage,
   sanitizeId: sanitizeId,
+  validateHotkey: validateHotkey,
+  validateSnapshotDir: validateSnapshotDir,
+  validatePluginConfig: validatePluginConfig,
+  validateHubConfig: validateHubConfig,
+  validateSlots: validateSlots,
   getDefaultHubRoot: getDefaultHubRoot,
   defaultBanks: defaultBanks,
   defaultPluginConfig: defaultPluginConfig,

@@ -11,7 +11,7 @@
       "minPremiere": "24.0",
       "description": "Console rápido (Ctrl+Espaço) com 5 bancos × 9 slots, presets próprios, importador .prfpset, macros e snapshot automático.",
       "downloadUrl": "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/augustinus-v1.0.0/com.totustuusmariae.augustinus-1.0.0.zip",
-      "sha256": "<PREENCHER-COM-SHA256-GERADO-POR-package:augustinus>",
+      "sha256": "bbfed382ee3a8559c7bcdeb6fbba4a949b2edee66c8a6a14ad479548722d2b94",
       "changelog": [
         "Lançamento inicial V1 com arquitetura preparada para o Totus Tuus Mariae HUB.",
         "Motor de temas compartilhado com suporte a imagens de fundo em botões e slots."

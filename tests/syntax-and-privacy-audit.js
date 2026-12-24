@@ -166,6 +166,22 @@ if (fs.existsSync(bgJsPath)) {
   }
 }
 
+var secJsPath = path.join(ROOT, "packages", "core-bridge", "security.js");
+if (fs.existsSync(secJsPath)) {
+  var secTxt = fs.readFileSync(secJsPath, "utf8");
+  if (secTxt.indexOf("/^[\\\\/]{2}/") === -1) {
+    failures.push("UNC regression: security.js must block mixed-slash UNC prefixes (\\/ and /\\)");
+  }
+}
+
+var storJsPath = path.join(ROOT, "packages", "core-bridge", "storage.js");
+if (fs.existsSync(storJsPath)) {
+  var storTxt = fs.readFileSync(storJsPath, "utf8");
+  if (storTxt.indexOf("function validateHotkey(") === -1 || storTxt.indexOf("stagedWrites") === -1) {
+    failures.push("Backup/Hotkey regression: storage.js must validate hotkeys and stage-validate importBackup before writing");
+  }
+}
+
 console.log("[audit] Scanned " + files.length + " files (" + jsCount + " .js checked, " + jsxCount + " .jsx ES3 checked).");
 if (failures.length > 0) {
   console.error("[audit] FAILED (" + failures.length + " issue(s)):");

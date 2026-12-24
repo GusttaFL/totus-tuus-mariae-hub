@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Totus Tuus Mariae — HUB (Christ is King)</title>
+  <title>Totus Tuus Mariae — HUB</title>
   <link rel="stylesheet" href="../../packages/theme-engine/base.css" />
   <style>
-    .hub-wrap { max-width: 860px; margin: 0 auto; padding: 24px 20px; display: flex; flex-direction: column; gap: 16px; }
+    .hub-wrap { max-width: 880px; margin: 0 auto; padding: 24px 20px; display: flex; flex-direction: column; gap: 16px; }
     .hub-hero {
       position: relative; overflow: hidden; padding: 24px;
       border-radius: var(--ttm-radius);
@@ -27,7 +27,8 @@
     }
     .hub-hero > * { position: relative; z-index: 2; }
     .hub-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
-    .hub-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: 12px; }
+    .hub-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; }
+    .hub-log { font-family: var(--ttm-font-mono); font-size: 11px; color: var(--ttm-muted); background: rgba(8,9,13,0.76); border: var(--ttm-border-width) var(--ttm-border-style) var(--ttm-border-soft); border-radius: var(--ttm-slot-radius); padding: 8px 10px; max-height: 110px; overflow-y: auto; white-space: pre-wrap; }
   </style>
   <script src="../../packages/theme-engine/theme-engine.js"></script>
 </head>
@@ -39,39 +40,50 @@
       <svg class="ttm-corner ttm-bl" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M1 14V4L4 1H14"/><path d="M4 10V6L6 4H10"/><path d="M1 1L5 5"/></svg>
       <svg class="ttm-corner ttm-br" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M1 14V4L4 1H14"/><path d="M4 10V6L6 4H10"/><path d="M1 1L5 5"/></svg>
 
-      <div style="max-width:460px;">
-        <span class="ttm-badge">✠ HUB Oficial • Premiere Pro 2026</span>
-        <h1 style="margin:8px 0 4px;font-size:24px;font-weight:700;letter-spacing:-0.01em;">Totus Tuus Mariae</h1>
-        <p class="ttm-muted" style="margin:0;font-size:12.5px;line-height:1.5;">Catálogo central com tema padrão <strong>Christ is King</strong> (Santo Agostinho), instalação sem admin (%APPDATA%) e barra unificada.</p>
+      <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+        <div style="max-width:500px;">
+          <span class="ttm-badge">✠ HUB Oficial • Premiere Pro 2026</span>
+          <h1 style="margin:8px 0 4px;font-size:24px;font-weight:700;letter-spacing:-0.01em;">Totus Tuus Mariae</h1>
+          <p class="ttm-muted" style="margin:0;font-size:12.5px;line-height:1.5;">Instalador central local e catálogo com validação SHA-256, 4 temas nativos (<strong>Christ is King</strong>, <strong>Aurum</strong>, <strong>Gothic Relic</strong> e <strong>Wireframe</strong>) e instalação sem admin.</p>
+        </div>
+        <span id="hub-mode-badge" class="ttm-badge">Modo Preview</span>
       </div>
     </section>
 
     <div class="ttm-card hub-controls">
-      <label style="display:flex;align-items:center;gap:8px;">
-        <span class="ttm-muted">Tema:</span>
-        <select id="hub-theme-select" class="ttm-select" style="width:auto;">
-          <option value="christ-is-king">Christ is King (Padrão)</option>
-          <option value="wireframe-lowfi">Wireframe Low-Fi (Preview)</option>
-        </select>
-      </label>
-      <label style="display:flex;align-items:center;gap:8px;">
-        <span class="ttm-muted">Arte: <strong id="hub-op-val" style="color:var(--ttm-accent)">22%</strong></span>
-        <input id="hub-op" type="range" min="0" max="45" value="22" style="accent-color:var(--ttm-accent);" />
-      </label>
+      <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;">
+        <label style="display:flex;align-items:center;gap:8px;">
+          <span class="ttm-muted">Tema:</span>
+          <select id="hub-theme-select" class="ttm-select" style="width:auto;">
+            <option value="christ-is-king">Christ is King (Padrão)</option>
+            <option value="christ-is-king-aurum">Christ is King — Aurum (Preto &amp; Dourado)</option>
+            <option value="gothic-relic">Gothic Relic (Gravura P&amp;B)</option>
+            <option value="wireframe-lowfi">Wireframe Low-Fi (Preview)</option>
+          </select>
+        </label>
+        <label style="display:flex;align-items:center;gap:8px;">
+          <span class="ttm-muted">Arte: <strong id="hub-op-val" style="color:var(--ttm-accent)">22%</strong></span>
+          <input id="hub-op" type="range" min="0" max="45" value="22" style="accent-color:var(--ttm-accent);" />
+        </label>
+      </div>
+      <div style="display:flex;gap:8px;">
+        <button id="hub-save-theme" type="button" class="ttm-btn" style="display:none;"><span>Salvar Tema</span></button>
+        <button id="hub-shutdown" type="button" class="ttm-btn" style="display:none;"><span>Encerrar HUB</span></button>
+      </div>
     </div>
 
     <div class="ttm-orn-divider"><span>✦</span></div>
 
-    <div class="hub-grid">
+    <div id="hub-plugins" class="hub-grid">
       <div class="ttm-card" style="display:flex;flex-direction:column;gap:8px;">
         <div style="display:flex;justify-content:space-between;align-items:center;">
           <strong style="font-size:14px;">Augustinus</strong>
-          <span class="ttm-badge">v1.0.0</span>
+          <span id="aug-status-badge" class="ttm-badge">v1.0.0</span>
         </div>
         <p class="ttm-muted" style="margin:0;font-size:12px;">Console Ctrl+Espaço com foco imediato, 5 bancos × 9 slots, Meus Presets unificados, macros e snapshot com auto-import.</p>
         <div style="display:flex;gap:8px;margin-top:4px;">
-          <button type="button" class="ttm-btn ttm-btn-primary"><span>Instalar / Atualizar</span></button>
-          <button type="button" class="ttm-btn"><span>Recuperar</span></button>
+          <button id="btn-install-aug" type="button" class="ttm-btn ttm-btn-primary"><span>Instalar / Atualizar</span></button>
+          <button id="btn-recover-aug" type="button" class="ttm-btn"><span>Recuperar</span></button>
         </div>
       </div>
 
@@ -83,43 +95,193 @@
         <p class="ttm-muted" style="margin:0;font-size:12px;">Basta adicionar a pasta em <code>plugins/</code> com um <code>hub.manifest.json</code> para entrar no catálogo e registrar comandos no Augustinus.</p>
       </div>
     </div>
+
+    <div id="hub-log" class="hub-log">Inicie com "npm run hub" ou "hub/abrir-hub.ps1" para instalar/atualizar direto pelo HUB.</div>
   </div>
 
   <script>
-    var THEMES = {
-      "christ-is-king": {
-        id: "christ-is-king",
-        tokens: Object.assign({}, window.TTMThemeEngine.DEFAULT_TOKENS, {
-          "screen-art-hub": "assets/art-augustine.jpg",
-          "panel-bg-image": "none"
-        })
-      },
-      "wireframe-lowfi": {
-        id: "wireframe-lowfi",
-        tokens: {
-          "bg": "#151618", "surface": "#1c1d21", "card": "#1e2024", "bar-bg": "#18191c",
-          "accent": "#8fb8ff", "border": "#525866", "border-style": "dashed", "radius": "6px",
-          "shadow": "none", "ornaments": "off", "screen-art-hub": "none", "panel-bg-image": "none"
+    (function () {
+      "use strict";
+      var tokenMeta = document.querySelector("meta[name=\"ttm-hub-token\"]");
+      var hubToken = tokenMeta ? tokenMeta.getAttribute("content") : "";
+      var isLiveServer = Boolean(hubToken);
+      var themesMap = {
+        "christ-is-king": {
+          id: "christ-is-king",
+          hasCss: true,
+          tokens: Object.assign({}, window.TTMThemeEngine.DEFAULT_TOKENS, { "screen-art-hub": "assets/art-augustine.jpg", "panel-bg-image": "none" })
+        },
+        "christ-is-king-aurum": {
+          id: "christ-is-king-aurum",
+          hasCss: true,
+          tokens: Object.assign({}, window.TTMThemeEngine.DEFAULT_TOKENS, {
+            "bg": "#08080a", "surface": "#101014", "card": "#141419", "bar-bg": "#0b0b0e",
+            "slot-bg": "#101015", "slot-hover": "#231e14", "text": "#faf8f4", "muted": "#b8b0a0",
+            "accent": "#e2b857", "accent-2": "#a87922", "accent-soft": "rgba(226,184,87,0.18)", "accent-fg": "#0a0906",
+            "border": "rgba(226,184,87,0.30)", "border-strong": "rgba(243,210,122,0.72)", "border-soft": "rgba(226,184,87,0.13)",
+            "ornament": "rgba(235,200,112,0.62)", "btn-bg": "linear-gradient(180deg,#1a1813 0%,#100f0c 100%)",
+            "btn-primary-bg": "linear-gradient(135deg,#e6be60 0%,#9f701d 100%)", "radius": "8px",
+            "bg-overlay-opacity": "0.26", "screen-art-hub": "assets/art-augustine.jpg", "panel-bg-image": "none"
+          })
+        },
+        "gothic-relic": {
+          id: "gothic-relic",
+          hasCss: true,
+          tokens: Object.assign({}, window.TTMThemeEngine.DEFAULT_TOKENS, {
+            "bg": "#0c0c0f", "surface": "#121216", "card": "#141418", "bar-bg": "#0f0f13",
+            "slot-bg": "#121216", "slot-hover": "#1a1f2c", "text": "#eeebe4", "muted": "#9c9890",
+            "accent": "#d8d2c5", "accent-2": "#4d8eff", "accent-soft": "rgba(77,142,255,0.16)", "accent-fg": "#0b0d12",
+            "border": "rgba(230,227,220,0.22)", "border-strong": "rgba(77,142,255,0.68)", "border-soft": "rgba(230,227,220,0.09)",
+            "ornament": "rgba(230,227,220,0.60)", "btn-bg": "linear-gradient(180deg,#1a1a20 0%,#111115 100%)",
+            "btn-primary-bg": "linear-gradient(135deg,#e6e3dc 0%,#c7c1b4 100%)", "radius": "3px",
+            "bg-overlay-opacity": "0.20", "screen-art-hub": "assets/art-augustine.jpg", "panel-bg-image": "none"
+          })
+        },
+        "wireframe-lowfi": {
+          id: "wireframe-lowfi",
+          hasCss: true,
+          tokens: {
+            "bg": "#151618", "surface": "#1c1d21", "card": "#1e2024", "bar-bg": "#18191c",
+            "accent": "#8fb8ff", "border": "#525866", "border-style": "dashed", "radius": "6px",
+            "shadow": "none", "ornaments": "off", "screen-art-hub": "none", "panel-bg-image": "none"
+          }
         }
+      };
+
+      function log(msg) {
+        var el = document.getElementById("hub-log");
+        var ts = new Date().toLocaleTimeString();
+        el.textContent = "[" + ts + "] " + msg + "\n" + el.textContent;
       }
-    };
-    function applyHub() {
-      var id = document.getElementById("hub-theme-select").value;
-      var op = Number(document.getElementById("hub-op").value) / 100;
-      document.getElementById("hub-op-val").textContent = Math.round(op * 100) + "%";
-      window.TTMThemeEngine.applyThemeToDocument(THEMES[id], {
-        assetBaseUrl: "../../packages/theme-engine/themes/" + id,
-        overrides: { "bg-overlay-opacity": op.toFixed(2) },
-        cssHref: "../../packages/theme-engine/themes/" + id + "/theme.css"
+
+      function themeBase(id) {
+        return isLiveServer ? ("/assets/theme-engine/themes/" + id) : ("../../packages/theme-engine/themes/" + id);
+      }
+
+      function applyHubTheme(overrideOpacity) {
+        var sel = document.getElementById("hub-theme-select");
+        var id = sel.value;
+        var theme = themesMap[id] || themesMap["christ-is-king"];
+        var opInput = document.getElementById("hub-op");
+        var opVal = overrideOpacity !== undefined ? overrideOpacity : (Number(opInput.value) / 100);
+        opInput.value = String(Math.round(opVal * 100));
+        document.getElementById("hub-op-val").textContent = Math.round(opVal * 100) + "%";
+        window.TTMThemeEngine.applyThemeToDocument(theme, {
+          assetBaseUrl: themeBase(id),
+          overrides: { "bg-overlay-opacity": opVal.toFixed(2) },
+          cssHref: theme.hasCss ? (themeBase(id) + "/theme.css") : null
+        });
+      }
+
+      function hubApi(method, urlPath, body) {
+        return fetch(urlPath, {
+          method: method,
+          headers: {
+            "Content-Type": "application/json",
+            "X-TTM-Hub-Token": hubToken
+          },
+          body: method === "POST" ? JSON.stringify(body || {}) : undefined
+        }).then(function (res) {
+          return res.json().then(function (data) { return { status: res.status, body: data }; });
+        });
+      }
+
+      function refreshStatus() {
+        if (!isLiveServer) return;
+        hubApi("GET", "/api/hub/status").then(function (resp) {
+          if (!resp.body || !resp.body.ok) {
+            log("Erro ao consultar status: " + ((resp.body && resp.body.error) || resp.status));
+            return;
+          }
+          var sel = document.getElementById("hub-theme-select");
+          if (Array.isArray(resp.body.themes) && resp.body.themes.length) {
+            sel.innerHTML = "";
+            resp.body.themes.forEach(function (t) {
+              themesMap[t.id] = t;
+              var opt = document.createElement("option");
+              opt.value = t.id;
+              opt.textContent = t.name;
+              sel.appendChild(opt);
+            });
+          }
+          if (resp.body.activeTheme) sel.value = resp.body.activeTheme;
+          var ov = resp.body.themeOverrides || {};
+          var parsedOp = ov["bg-overlay-opacity"] !== undefined ? parseFloat(ov["bg-overlay-opacity"]) : NaN;
+          applyHubTheme(isNaN(parsedOp) ? undefined : parsedOp);
+
+          var aug = (resp.body.plugins || []).filter(function (p) { return p.id === "com.totustuusmariae.augustinus"; })[0];
+          var badge = document.getElementById("aug-status-badge");
+          if (aug) {
+            if (aug.status === "installed") {
+              badge.textContent = "Instalado v" + aug.installedVersion;
+              badge.className = "ttm-badge ttm-status-ok";
+            } else if (aug.status === "update_available") {
+              badge.textContent = "Atualização v" + aug.version;
+              badge.className = "ttm-badge ttm-status-warn";
+            } else {
+              badge.textContent = "Disponível v" + aug.version;
+              badge.className = "ttm-badge";
+            }
+          }
+          log("HUB conectado em loopback local.");
+        }).catch(function (err) {
+          log("Falha de conexão com servidor local do HUB: " + err.message);
+        });
+      }
+
+      function runPluginAction(action, label) {
+        if (!isLiveServer) {
+          log("Modo preview: execute 'npm run hub' ou 'hub/abrir-hub.ps1' para usar '" + label + "'.");
+          return;
+        }
+        log(label + " com.totustuusmariae.augustinus...");
+        hubApi("POST", "/api/hub/" + action, { pluginId: "com.totustuusmariae.augustinus" }).then(function (resp) {
+          if (resp.body && resp.body.ok) {
+            var srcLabel = resp.body.source === "local_dist" ? "dist local" : "GitHub Release";
+            log("✓ Concluído (" + srcLabel + ", SHA-256 verificado): " + resp.body.files + " arquivo(s). Reinicie o Premiere Pro.");
+            refreshStatus();
+          } else {
+            log("Erro em " + label + ": " + ((resp.body && resp.body.error) || "falha"));
+          }
+        }).catch(function (err) {
+          log("Erro: " + err.message);
+        });
+      }
+
+      document.getElementById("hub-theme-select").addEventListener("change", function () { applyHubTheme(); });
+      document.getElementById("hub-op").addEventListener("input", function () { applyHubTheme(); });
+      document.getElementById("btn-install-aug").addEventListener("click", function () { runPluginAction("install", "Instalando/Atualizando"); });
+      document.getElementById("btn-recover-aug").addEventListener("click", function () { runPluginAction("recover", "Recuperando"); });
+
+      document.getElementById("hub-save-theme").addEventListener("click", function () {
+        var id = document.getElementById("hub-theme-select").value;
+        var op = (Number(document.getElementById("hub-op").value) / 100).toFixed(2);
+        hubApi("POST", "/api/hub/theme", { activeTheme: id, themeOverrides: { "bg-overlay-opacity": op } }).then(function (resp) {
+          log(resp.body && resp.body.ok ? ("Tema '" + id + "' salvo para todo o ecossistema.") : ("Erro: " + (resp.body && resp.body.error)));
+        });
       });
-    }
-    document.getElementById("hub-theme-select").addEventListener("change", applyHub);
-    document.getElementById("hub-op").addEventListener("input", applyHub);
-    document.addEventListener("click", function (ev) {
-      var btn = ev.target.closest(".ttm-btn");
-      if (btn) window.TTMThemeEngine.spawnRipple(btn, ev);
-    });
-    applyHub();
+
+      document.getElementById("hub-shutdown").addEventListener("click", function () {
+        hubApi("POST", "/api/hub/shutdown", {}).then(function () {
+          log("Servidor local encerrado.");
+        });
+      });
+
+      document.addEventListener("click", function (ev) {
+        var btn = ev.target.closest(".ttm-btn");
+        if (btn) window.TTMThemeEngine.spawnRipple(btn, ev);
+      });
+
+      if (isLiveServer) {
+        document.getElementById("hub-mode-badge").textContent = "Conectado (Local)";
+        document.getElementById("hub-mode-badge").className = "ttm-badge ttm-status-ok";
+        document.getElementById("hub-save-theme").style.display = "";
+        document.getElementById("hub-shutdown").style.display = "";
+        refreshStatus();
+      } else {
+        applyHubTheme();
+      }
+    })();
   </script>
 </body>
 </html>

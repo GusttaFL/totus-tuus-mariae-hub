@@ -84,7 +84,7 @@
       var t = params.get("tab");
       if (t && document.getElementById("tab-" + t)) return t;
     } catch (_e) {}
-    return "recovery";
+    return "slots";
   }
 
   function applyDefaultThemeEarly() {

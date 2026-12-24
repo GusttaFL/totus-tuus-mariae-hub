@@ -6,8 +6,11 @@ var fs = require("fs");
 var path = require("path");
 var os = require("os");
 var zlib = require("zlib");
+var http = require("http");
 
 var hub = require("../hub/hub-manager.js");
+var hubServer = require("../hub/hub-server.js");
+var core = require("../packages/core-bridge");
 
 // Pure-Node helper to build a minimal valid ZIP buffer for testing (supports deflate)
 function buildZip(entries) {
@@ -105,6 +108,105 @@ test("hub-manager: blocks zip-slip path traversal and oversized decompression", 
       });
     });
   } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("hub-server: enforces loopback security headers/token and installs plugin from local dist", async function () {
+  var tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ttm-hubsrv-"));
+  var extDir = path.join(tmpDir, "extensions");
+  var distDir = path.join(tmpDir, "dist");
+  var dataDir = path.join(tmpDir, "appdata");
+  fs.mkdirSync(extDir, { recursive: true });
+  fs.mkdirSync(distDir, { recursive: true });
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  var manifestJson = JSON.stringify({ id: "com.totustuusmariae.augustinus", name: "Augustinus", version: "1.0.0" });
+  var zip = buildZip([{ name: "hub.manifest.json", data: manifestJson }]);
+  var hash = hub.sha256Hex(zip);
+  fs.writeFileSync(path.join(distDir, "com.totustuusmariae.augustinus-1.0.0.zip"), zip);
+
+  var catalogPath = path.join(tmpDir, "catalog.json");
+  fs.writeFileSync(catalogPath, JSON.stringify({
+    plugins: [{
+      id: "com.totustuusmariae.augustinus",
+      name: "Augustinus",
+      version: "1.0.0",
+      fileName: "com.totustuusmariae.augustinus-1.0.0.zip",
+      downloadUrl: "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/augustinus-v1.0.0/com.totustuusmariae.augustinus-1.0.0.zip",
+      sha256: hash
+    }]
+  }));
+
+  var srv = hubServer.createHubServer({
+    catalogPath: catalogPath,
+    extensionsDir: extDir,
+    distDir: distDir,
+    storage: core.createStorage({ baseDir: dataDir, pluginId: "com.totustuusmariae.augustinus" }),
+    skipOverlayKill: true,
+    skipRegistry: true
+  });
+
+  function req(method, p, headers, body) {
+    return new Promise(function (resolve, reject) {
+      var r = http.request({
+        hostname: "127.0.0.1",
+        port: info.port,
+        path: p,
+        method: method,
+        headers: headers || {}
+      }, function (res) {
+        var chunks = [];
+        res.on("data", function (c) { chunks.push(c); });
+        res.on("end", function () {
+          var txt = Buffer.concat(chunks).toString("utf8");
+          var json = null;
+          try { json = JSON.parse(txt); } catch (_e) {}
+          resolve({ status: res.statusCode, headers: res.headers, text: txt, json: json });
+        });
+      });
+      r.on("error", reject);
+      if (body) r.write(body);
+      r.end();
+    });
+  }
+
+  var info = await srv.start(0);
+  try {
+    // Reject bad Host, Origin: null, external Origin, OPTIONS, missing token, query token
+    assert.equal((await req("GET", "/api/hub/status", { Host: "evil.test:" + info.port, "X-TTM-Hub-Token": info.token })).status, 403);
+    assert.equal((await req("GET", "/api/hub/status", { Origin: "null", "X-TTM-Hub-Token": info.token })).status, 403);
+    assert.equal((await req("GET", "/api/hub/status", { Origin: "https://evil.test", "X-TTM-Hub-Token": info.token })).status, 403);
+    assert.equal((await req("OPTIONS", "/api/hub/status", { "X-TTM-Hub-Token": info.token })).status, 403);
+    assert.equal((await req("GET", "/api/hub/status", {})).status, 401);
+    assert.equal((await req("GET", "/api/hub/status?token=" + info.token, { "X-TTM-Hub-Token": info.token })).status, 401);
+
+    // HTML shell injects token via meta tag + CSP headers
+    var home = await req("GET", "/", {});
+    assert.equal(home.status, 200);
+    assert.ok(home.text.indexOf("ttm-hub-token") !== -1);
+    assert.equal(home.headers["x-frame-options"], "DENY");
+
+    // Status + real local dist install
+    var stBefore = await req("GET", "/api/hub/status", { "X-TTM-Hub-Token": info.token });
+    assert.equal(stBefore.status, 200);
+    assert.equal(stBefore.json.plugins[0].status, "available");
+    assert.equal(stBefore.json.themes.length, 4);
+
+    var instBody = JSON.stringify({ pluginId: "com.totustuusmariae.augustinus" });
+    var inst = await req("POST", "/api/hub/install", {
+      "X-TTM-Hub-Token": info.token,
+      "Content-Type": "application/json",
+      "Content-Length": Buffer.byteLength(instBody, "utf8")
+    }, instBody);
+    assert.equal(inst.status, 200);
+    assert.equal(inst.json.ok, true);
+    assert.equal(inst.json.source, "local_dist");
+
+    var stAfter = await req("GET", "/api/hub/status", { "X-TTM-Hub-Token": info.token });
+    assert.equal(stAfter.json.plugins[0].status, "installed");
+  } finally {
+    await srv.stop();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
