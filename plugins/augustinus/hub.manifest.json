@@ -1,0 +1,19 @@
+{
+  "id": "com.totustuusmariae.augustinus",
+  "hub": "Totus Tuus Mariae",
+  "name": "Augustinus",
+  "version": "1.0.0",
+  "kind": "cep-overlay",
+  "minPremiere": "24.0",
+  "hostApps": ["PPRO"],
+  "description": "Console flutuante (Ctrl+Espaço) com 5 bancos de 9 slots rápidos, presets próprios, importação .prfpset, macros e snapshot com importação automática.",
+  "entry": {
+    "cepManifest": "CSXS/manifest.xml",
+    "overlayBinary": "bin/AugustinusOverlay.exe",
+    "backgroundExt": "com.totustuusmariae.augustinus.bg",
+    "panelExt": "com.totustuusmariae.augustinus.panel"
+  },
+  "dataNamespace": "com.totustuusmariae.augustinus",
+  "supportsHubBus": true,
+  "supportsTheming": true
+}

@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Totus Tuus Mariae — HUB (Christ is King)</title>
+  <link rel="stylesheet" href="../../packages/theme-engine/base.css" />
+  <style>
+    .hub-wrap { max-width: 860px; margin: 0 auto; padding: 24px 20px; display: flex; flex-direction: column; gap: 16px; }
+    .hub-hero {
+      position: relative; overflow: hidden; padding: 24px;
+      border-radius: var(--ttm-radius);
+      border: var(--ttm-border-width) var(--ttm-border-style) var(--ttm-border);
+      background: var(--ttm-card);
+      box-shadow: var(--ttm-shadow);
+    }
+    .hub-hero::before {
+      content: ""; position: absolute; inset: 0;
+      background-image: var(--ttm-screen-art-hub);
+      background-size: cover; background-position: right center;
+      opacity: var(--ttm-bg-overlay-opacity); pointer-events: none;
+    }
+    .hub-hero::after {
+      content: ""; position: absolute; inset: 0;
+      background: linear-gradient(90deg, rgba(9,10,14,0.92) 0%, rgba(9,10,14,0.74) 55%, rgba(9,10,14,0.28) 100%);
+      pointer-events: none;
+    }
+    .hub-hero > * { position: relative; z-index: 2; }
+    .hub-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+    .hub-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: 12px; }
+  </style>
+  <script src="../../packages/theme-engine/theme-engine.js"></script>
+</head>
+<body class="ttm-panel-shell">
+  <div class="hub-wrap">
+    <section class="hub-hero">
+      <svg class="ttm-corner ttm-tl" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M1 14V4L4 1H14"/><path d="M4 10V6L6 4H10"/><path d="M1 1L5 5"/></svg>
+      <svg class="ttm-corner ttm-tr" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M1 14V4L4 1H14"/><path d="M4 10V6L6 4H10"/><path d="M1 1L5 5"/></svg>
+      <svg class="ttm-corner ttm-bl" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M1 14V4L4 1H14"/><path d="M4 10V6L6 4H10"/><path d="M1 1L5 5"/></svg>
+      <svg class="ttm-corner ttm-br" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M1 14V4L4 1H14"/><path d="M4 10V6L6 4H10"/><path d="M1 1L5 5"/></svg>
+
+      <div style="max-width:460px;">
+        <span class="ttm-badge">✠ HUB Oficial • Premiere Pro 2026</span>
+        <h1 style="margin:8px 0 4px;font-size:24px;font-weight:700;letter-spacing:-0.01em;">Totus Tuus Mariae</h1>
+        <p class="ttm-muted" style="margin:0;font-size:12.5px;line-height:1.5;">Catálogo central com tema padrão <strong>Christ is King</strong> (Santo Agostinho), instalação sem admin (%APPDATA%) e barra unificada.</p>
+      </div>
+    </section>
+
+    <div class="ttm-card hub-controls">
+      <label style="display:flex;align-items:center;gap:8px;">
+        <span class="ttm-muted">Tema:</span>
+        <select id="hub-theme-select" class="ttm-select" style="width:auto;">
+          <option value="christ-is-king">Christ is King (Padrão)</option>
+          <option value="wireframe-lowfi">Wireframe Low-Fi (Preview)</option>
+        </select>
+      </label>
+      <label style="display:flex;align-items:center;gap:8px;">
+        <span class="ttm-muted">Arte: <strong id="hub-op-val" style="color:var(--ttm-accent)">22%</strong></span>
+        <input id="hub-op" type="range" min="0" max="45" value="22" style="accent-color:var(--ttm-accent);" />
+      </label>
+    </div>
+
+    <div class="ttm-orn-divider"><span>✦</span></div>
+
+    <div class="hub-grid">
+      <div class="ttm-card" style="display:flex;flex-direction:column;gap:8px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong style="font-size:14px;">Augustinus</strong>
+          <span class="ttm-badge">v1.0.0</span>
+        </div>
+        <p class="ttm-muted" style="margin:0;font-size:12px;">Console Ctrl+Espaço com foco imediato, 5 bancos × 9 slots, Meus Presets unificados, macros e snapshot com auto-import.</p>
+        <div style="display:flex;gap:8px;margin-top:4px;">
+          <button type="button" class="ttm-btn ttm-btn-primary"><span>Instalar / Atualizar</span></button>
+          <button type="button" class="ttm-btn"><span>Recuperar</span></button>
+        </div>
+      </div>
+
+      <div class="ttm-card" style="display:flex;flex-direction:column;gap:8px;opacity:0.82;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong style="font-size:14px;">Próximo Plugin</strong>
+          <span class="ttm-badge">Em breve</span>
+        </div>
+        <p class="ttm-muted" style="margin:0;font-size:12px;">Basta adicionar a pasta em <code>plugins/</code> com um <code>hub.manifest.json</code> para entrar no catálogo e registrar comandos no Augustinus.</p>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    var THEMES = {
+      "christ-is-king": {
+        id: "christ-is-king",
+        tokens: Object.assign({}, window.TTMThemeEngine.DEFAULT_TOKENS, {
+          "screen-art-hub": "assets/art-augustine.jpg",
+          "panel-bg-image": "none"
+        })
+      },
+      "wireframe-lowfi": {
+        id: "wireframe-lowfi",
+        tokens: {
+          "bg": "#151618", "surface": "#1c1d21", "card": "#1e2024", "bar-bg": "#18191c",
+          "accent": "#8fb8ff", "border": "#525866", "border-style": "dashed", "radius": "6px",
+          "shadow": "none", "ornaments": "off", "screen-art-hub": "none", "panel-bg-image": "none"
+        }
+      }
+    };
+    function applyHub() {
+      var id = document.getElementById("hub-theme-select").value;
+      var op = Number(document.getElementById("hub-op").value) / 100;
+      document.getElementById("hub-op-val").textContent = Math.round(op * 100) + "%";
+      window.TTMThemeEngine.applyThemeToDocument(THEMES[id], {
+        assetBaseUrl: "../../packages/theme-engine/themes/" + id,
+        overrides: { "bg-overlay-opacity": op.toFixed(2) },
+        cssHref: "../../packages/theme-engine/themes/" + id + "/theme.css"
+      });
+    }
+    document.getElementById("hub-theme-select").addEventListener("change", applyHub);
+    document.getElementById("hub-op").addEventListener("input", applyHub);
+    document.addEventListener("click", function (ev) {
+      var btn = ev.target.closest(".ttm-btn");
+      if (btn) window.TTMThemeEngine.spawnRipple(btn, ev);
+    });
+    applyHub();
+  </script>
+</body>
+</html>

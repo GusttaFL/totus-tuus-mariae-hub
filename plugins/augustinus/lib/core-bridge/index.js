@@ -1,0 +1,29 @@
+"use strict";
+
+var logger = require("./logger");
+var storage = require("./storage");
+var prfpset = require("./prfpset-parser");
+var hubBus = require("./hub-bus");
+var security = require("./security");
+var search = require("./search");
+
+module.exports = {
+  createLogger: logger.createLogger,
+  scrubSecrets: logger.scrubSecrets,
+  createStorage: storage.createStorage,
+  sanitizeId: storage.sanitizeId,
+  getDefaultHubRoot: storage.getDefaultHubRoot,
+  parsePrfpset: prfpset.parsePrfpset,
+  createHubBus: hubBus.createHubBus,
+  generateToken: security.generateToken,
+  timingSafeCompare: security.timingSafeCompare,
+  sanitizeChildEnv: security.sanitizeChildEnv,
+  validateCommonPath: security.validateCommonPath,
+  validateLocalFilePath: security.validateLocalFilePath,
+  validateOutputPath: security.validateOutputPath,
+  createHardenedServer: security.createHardenedServer,
+  normalizeText: search.normalizeText,
+  scoreMatch: search.scoreMatch,
+  searchCatalog: search.searchCatalog,
+  suggestSlotCode: search.suggestSlotCode
+};

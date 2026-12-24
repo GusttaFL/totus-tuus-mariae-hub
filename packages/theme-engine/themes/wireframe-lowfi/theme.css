@@ -1,0 +1,14 @@
+/* Wireframe Low-Fi extra styling */
+[data-ttm-theme="wireframe-lowfi"] .ttm-bar-shell {
+  border-width: 2px;
+}
+
+[data-ttm-theme="wireframe-lowfi"] .ttm-slot-bar {
+  border-top-width: 2px;
+}
+
+[data-ttm-theme="wireframe-lowfi"] body,
+[data-ttm-theme="wireframe-lowfi"] .ttm-btn,
+[data-ttm-theme="wireframe-lowfi"] .ttm-input {
+  font-family: var(--ttm-font-mono);
+}

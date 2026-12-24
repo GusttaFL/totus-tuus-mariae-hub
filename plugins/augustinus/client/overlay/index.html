@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Augustinus — Christ is King</title>
+  <link rel="stylesheet" href="../shared/theme-engine/base.css" />
+  <style>
+    html, body { background: transparent; overflow: hidden; height: 100%; }
+    .aug-wrap { position: relative; padding: 3px; width: 100%; height: 100%; }
+    .aug-bar { display: flex; flex-direction: column; width: 100%; }
+    .aug-search-row {
+      display: flex; align-items: center; gap: clamp(5px, 1vw, 8px);
+      padding: clamp(6px, 1vh, 8px) clamp(8px, 1.4vw, 12px);
+      cursor: grab; user-select: none;
+    }
+    .aug-search-row:active { cursor: grabbing; }
+    .aug-search-icon { font-size: clamp(12px, 2vw, 14px); color: var(--ttm-accent); flex-shrink: 0; }
+    .aug-search-input {
+      flex: 1; min-width: 0; border: none; background: transparent;
+      color: var(--ttm-text); font-size: clamp(12px, 2.05vw, 13.5px);
+      font-family: var(--ttm-font-sans); font-weight: 500; outline: none; cursor: text;
+    }
+    .aug-search-input::placeholder { color: var(--ttm-placeholder); font-weight: 400; }
+    .aug-actions { display: flex; align-items: center; gap: clamp(3px, 0.7vw, 4px); flex-shrink: 0; }
+    .aug-icon-btn {
+      padding: clamp(3px, 0.6vw, 4px) clamp(5px, 0.9vw, 7px);
+      font-size: clamp(11px, 1.7vw, 12px);
+      min-width: clamp(24px, 4vw, 28px);
+    }
+    .aug-results {
+      border-top: var(--ttm-border-width) var(--ttm-border-style) var(--ttm-border-soft);
+      max-height: 260px; overflow-y: auto;
+      background: rgba(6, 7, 10, 0.56);
+    }
+    .aug-group-title {
+      padding: 4px 12px 3px;
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      font-family: var(--ttm-font-sans);
+      color: var(--ttm-muted);
+      background: rgba(14, 16, 23, 0.72);
+      border-bottom: var(--ttm-border-width) var(--ttm-border-style) var(--ttm-border-soft);
+    }
+    .aug-result-item {
+      width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 6px 12px; background: transparent; border: none; color: var(--ttm-text);
+      font-size: clamp(11.5px, 1.9vw, 12.5px); font-family: var(--ttm-font-sans);
+      text-align: left; cursor: pointer;
+      transition: background 0.14s ease, padding-left 0.16s ease;
+    }
+    .aug-result-item:hover, .aug-result-item.is-selected {
+      background: linear-gradient(90deg, var(--ttm-accent-soft), rgba(107, 56, 163, 0.12));
+      padding-left: 16px;
+    }
+    .aug-hl { color: var(--ttm-accent); font-weight: 700; }
+    .aug-slot-bar {
+      position: relative;
+      display: flex; align-items: stretch;
+      border-top: var(--ttm-border-width) var(--ttm-border-style) var(--ttm-border);
+      background: var(--ttm-slot-bg);
+      overflow: hidden;
+    }
+    .aug-slot-bar > *:not(.ttm-tracery-layer) { position: relative; z-index: 2; }
+    .aug-arrow-btn {
+      width: clamp(22px, 4.2vw, 28px); flex-shrink: 0; border: none; background: rgba(0, 0, 0, 0.28);
+      color: var(--ttm-muted); font-size: clamp(14px, 2.4vw, 17px); font-family: var(--ttm-font-sans); cursor: pointer;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+    .aug-arrow-btn:hover { background: var(--ttm-slot-hover); color: var(--ttm-text); }
+    .aug-arrow-left { border-right: var(--ttm-border-width) var(--ttm-border-style) var(--ttm-border-soft); }
+    .aug-arrow-right { border-left: var(--ttm-border-width) var(--ttm-border-style) var(--ttm-border-soft); }
+    .aug-slots-grid { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); }
+    .aug-slots-grid .ttm-slot { padding: clamp(4px, 0.8vh, 6px) 1px; }
+    .aug-slots-grid .ttm-slot-code { font-size: clamp(9.5px, 1.6vw, 11.5px); }
+    .aug-slots-grid .ttm-slot-num { font-size: clamp(9px, 1.35vw, 10px); }
+    .aug-footer {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 4px 10px; font-size: 10.5px; font-family: var(--ttm-font-sans);
+      color: var(--ttm-muted); border-top: var(--ttm-border-width) var(--ttm-border-style) var(--ttm-border-soft);
+      background: rgba(8, 9, 13, 0.78);
+      cursor: grab; user-select: none;
+    }
+    .aug-dots { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
+    .aug-dot {
+      width: 6px; height: 6px; border-radius: 99px; border: none; padding: 0;
+      background: var(--ttm-border); cursor: pointer;
+      transition: background 0.16s ease, transform 0.16s ease;
+    }
+    .aug-dot.is-active { background: var(--ttm-accent); transform: scale(1.25); }
+    /* Invisible corner & edge resize handles */
+    .aug-rz { position: fixed; z-index: 50; background: transparent; }
+    .aug-rz-w { left: 0; top: 8px; bottom: 8px; width: 6px; cursor: ew-resize; }
+    .aug-rz-e { right: 0; top: 8px; bottom: 8px; width: 6px; cursor: ew-resize; }
+    .aug-rz-nw { left: 0; top: 0; width: 10px; height: 10px; cursor: nwse-resize; }
+    .aug-rz-ne { right: 0; top: 0; width: 10px; height: 10px; cursor: nesw-resize; }
+    .aug-rz-sw { left: 0; bottom: 0; width: 10px; height: 10px; cursor: nesw-resize; }
+    .aug-rz-se { right: 0; bottom: 0; width: 10px; height: 10px; cursor: nwse-resize; }
+  </style>
+  <script defer src="../shared/theme-engine/theme-engine.js"></script>
+  <script defer src="../shared/search.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <div class="aug-rz aug-rz-nw" data-resize="nw"></div>
+  <div class="aug-rz aug-rz-ne" data-resize="ne"></div>
+  <div class="aug-rz aug-rz-sw" data-resize="sw"></div>
+  <div class="aug-rz aug-rz-se" data-resize="se"></div>
+  <div class="aug-rz aug-rz-w" data-resize="w"></div>
+  <div class="aug-rz aug-rz-e" data-resize="e"></div>
+
+  <div class="aug-wrap">
+    <div id="bar-shell" class="ttm-bar-shell aug-bar">
+      <!-- Gothic corner ornaments -->
+      <svg class="ttm-corner ttm-tl" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M1 14V4L4 1H14"/><path d="M4 10V6L6 4H10"/><path d="M1 1L5 5"/></svg>
+      <svg class="ttm-corner ttm-tr" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M1 14V4L4 1H14"/><path d="M4 10V6L6 4H10"/><path d="M1 1L5 5"/></svg>
+      <svg class="ttm-corner ttm-bl" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M1 14V4L4 1H14"/><path d="M4 10V6L6 4H10"/><path d="M1 1L5 5"/></svg>
+      <svg class="ttm-corner ttm-br" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M1 14V4L4 1H14"/><path d="M4 10V6L6 4H10"/><path d="M1 1L5 5"/></svg>
+
+      <div id="drag-row" class="aug-search-row" title="Arraste aqui para mover a barra">
+        <span class="aug-search-icon" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        </span>
+        <input id="search-input" class="aug-search-input" type="text" placeholder="Augustinus — efeito, preset ou macro..." autocomplete="off" autofocus />
+        <div class="aug-actions">
+          <button id="btn-snap" class="ttm-btn aug-icon-btn" type="button" title="Snapshot do frame atual"><span>📷</span></button>
+          <button id="btn-preset" class="ttm-btn aug-icon-btn" type="button" title="Capturar preset / Meus Presets"><span>+P</span></button>
+          <button id="btn-import" class="ttm-btn aug-icon-btn" type="button" title="Importar .prfpset"><span>↓</span></button>
+          <button id="btn-settings" class="ttm-btn aug-icon-btn" type="button" title="Configurações e temas"><span>⚙</span></button>
+        </div>
+      </div>
+
+      <div id="results" class="aug-results" style="display:none;"></div>
+
+      <div class="aug-slot-bar ttm-slot-bar">
+        <div class="ttm-tracery-layer"></div>
+        <button id="btn-prev-bank" class="aug-arrow-btn aug-arrow-left" type="button" title="Banco anterior (←)">‹</button>
+        <div id="slots-grid" class="aug-slots-grid"></div>
+        <button id="btn-next-bank" class="aug-arrow-btn aug-arrow-right" type="button" title="Próximo banco (→)">›</button>
+      </div>
+
+      <div id="drag-footer" class="aug-footer">
+        <span id="status-text">Banco 1/5 • Edição</span>
+        <div id="bank-dots" class="aug-dots"></div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

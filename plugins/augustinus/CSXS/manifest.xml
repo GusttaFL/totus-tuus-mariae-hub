@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<ExtensionManifest Version="7.0" ExtensionBundleId="com.totustuusmariae.augustinus" ExtensionBundleVersion="1.0.0" ExtensionBundleName="Augustinus"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+    <ExtensionList>
+        <Extension Id="com.totustuusmariae.augustinus.bg" Version="1.0.0"/>
+        <Extension Id="com.totustuusmariae.augustinus.panel" Version="1.0.0"/>
+    </ExtensionList>
+    <ExecutionEnvironment>
+        <HostList>
+            <Host Name="PPRO" Version="[14.0,99.9]"/>
+        </HostList>
+        <LocaleList>
+            <Locale Code="All"/>
+        </LocaleList>
+        <RequiredRuntimeList>
+            <RequiredRuntime Name="CSXS" Version="11.0"/>
+        </RequiredRuntimeList>
+    </ExecutionEnvironment>
+    <DispatchInfoList>
+        <!-- Auto-start invisible background service (no workspace clutter) -->
+        <Extension Id="com.totustuusmariae.augustinus.bg">
+            <DispatchInfo>
+                <Resources>
+                    <MainPath>./client/bg/index.html</MainPath>
+                    <ScriptPath>./host/PPRO.jsx</ScriptPath>
+                    <CEFCommandLine>
+                        <Parameter>--allow-file-access</Parameter>
+                        <Parameter>--allow-file-access-from-files</Parameter>
+                        <Parameter>--enable-nodejs</Parameter>
+                        <Parameter>--mixed-context</Parameter>
+                    </CEFCommandLine>
+                </Resources>
+                <Lifecycle>
+                    <AutoVisible>false</AutoVisible>
+                    <StartOn>
+                        <Event>com.adobe.csxs.events.ApplicationInitialized</Event>
+                        <Event>com.adobe.csxs.events.ApplicationActivate</Event>
+                        <Event>applicationActivate</Event>
+                    </StartOn>
+                </Lifecycle>
+                <UI>
+                    <Type>Custom</Type>
+                    <Geometry>
+                        <Size>
+                            <Width>1</Width>
+                            <Height>1</Height>
+                        </Size>
+                    </Geometry>
+                    <Icons/>
+                </UI>
+            </DispatchInfo>
+        </Extension>
+
+        <!-- Recovery, Settings, Presets, Macros & Theme panel (stays closed until opened via Window > Extensions) -->
+        <Extension Id="com.totustuusmariae.augustinus.panel">
+            <DispatchInfo>
+                <Resources>
+                    <MainPath>./client/panel/index.html</MainPath>
+                    <ScriptPath>./host/PPRO.jsx</ScriptPath>
+                    <CEFCommandLine>
+                        <Parameter>--allow-file-access</Parameter>
+                        <Parameter>--allow-file-access-from-files</Parameter>
+                        <Parameter>--enable-nodejs</Parameter>
+                        <Parameter>--mixed-context</Parameter>
+                    </CEFCommandLine>
+                </Resources>
+                <Lifecycle>
+                    <AutoVisible>true</AutoVisible>
+                </Lifecycle>
+                <UI>
+                    <Type>Panel</Type>
+                    <Menu>Augustinus (Totus Tuus Mariae)</Menu>
+                    <Geometry>
+                        <Size>
+                            <Width>460</Width>
+                            <Height>560</Height>
+                        </Size>
+                        <MinSize>
+                            <Width>320</Width>
+                            <Height>340</Height>
+                        </MinSize>
+                    </Geometry>
+                    <Icons/>
+                </UI>
+            </DispatchInfo>
+        </Extension>
+    </DispatchInfoList>
+</ExtensionManifest>
