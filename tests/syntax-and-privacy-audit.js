@@ -145,6 +145,18 @@ if (fs.existsSync(pproJsxPath)) {
   if (pproTxt.indexOf("isIntrinsicComponent") === -1) {
     failures.push("Preset regression: PPRO.jsx must use isIntrinsicComponent helper");
   }
+  if (pproTxt.indexOf("findOrCreateFreeVideoTrack") === -1 || pproTxt.indexOf("isAdjustmentLayerProjectItem") === -1) {
+    failures.push("Macro regression: PPRO.jsx must implement smart non-destructive Adjustment Layer helpers");
+  }
+}
+
+var panelHtmlPath = path.join(ROOT, "plugins", "augustinus", "client", "panel", "index.html");
+if (fs.existsSync(panelHtmlPath)) {
+  var panelHtmlTxt = fs.readFileSync(panelHtmlPath, "utf8");
+  var tabMacrosBlock = panelHtmlTxt.match(/<section id="tab-macros"[\s\S]*?<\/section>/);
+  if (!tabMacrosBlock || /\p{Extended_Pictographic}/u.test(tabMacrosBlock[0])) {
+    failures.push("Macro UI regression: #tab-macros must exist and contain zero emojis");
+  }
 }
 
 var panelJsPath = path.join(ROOT, "plugins", "augustinus", "client", "panel", "app.js");
@@ -179,6 +191,9 @@ if (fs.existsSync(storJsPath)) {
   var storTxt = fs.readFileSync(storJsPath, "utf8");
   if (storTxt.indexOf("function validateHotkey(") === -1 || storTxt.indexOf("stagedWrites") === -1) {
     failures.push("Backup/Hotkey regression: storage.js must validate hotkeys and stage-validate importBackup before writing");
+  }
+  if (storTxt.indexOf("function validateMacros(") === -1) {
+    failures.push("Macro regression: storage.js must validate macros before writing");
   }
 }
 

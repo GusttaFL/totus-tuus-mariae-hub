@@ -17,6 +17,8 @@ module.exports = {
   validatePluginConfig: storage.validatePluginConfig,
   validateHubConfig: storage.validateHubConfig,
   validateSlots: storage.validateSlots,
+  validateMacro: storage.validateMacro,
+  validateMacros: storage.validateMacros,
   getDefaultHubRoot: storage.getDefaultHubRoot,
   parsePrfpset: prfpset.parsePrfpset,
   createHubBus: hubBus.createHubBus,

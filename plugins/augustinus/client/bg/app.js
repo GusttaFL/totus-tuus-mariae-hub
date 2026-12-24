@@ -455,6 +455,64 @@
       });
     }
 
+    function findPresetByRef(list, targetId, name) {
+      var arr = Array.isArray(list) ? list : [];
+      var i;
+      if (targetId) {
+        for (i = 0; i < arr.length; i++) {
+          if (arr[i] && arr[i].id === targetId) return arr[i];
+        }
+      }
+      if (name) {
+        for (i = 0; i < arr.length; i++) {
+          if (arr[i] && arr[i].name === name) return arr[i];
+        }
+      }
+      return null;
+    }
+
+    function hydrateMacroForHost(rawMacro) {
+      var checked = core.validateMacro(rawMacro);
+      if (!checked.ok) {
+        var mErr = new Error(checked.error);
+        mErr.statusCode = 400;
+        throw mErr;
+      }
+      var hydrated = JSON.parse(JSON.stringify(checked.value));
+      var pCache = null;
+      var customItems = null;
+
+      for (var i = 0; i < hydrated.steps.length; i++) {
+        var st = hydrated.steps[i];
+        if (st.type !== "applyPreset" || st.enabled === false) continue;
+        if (!pCache) pCache = loadPremiereUserPresets(false);
+        if (!customItems) customItems = STORAGE.getPresets().items || [];
+
+        var primary = st.presetSource === "custom" ? customItems : (pCache.fullItems || []);
+        var secondary = st.presetSource === "custom" ? (pCache.fullItems || []) : customItems;
+        var found = findPresetByRef(primary, st.targetId, st.name) || findPresetByRef(secondary, st.targetId, st.name);
+        if (found) {
+          st.preset = JSON.parse(JSON.stringify(found));
+        } else {
+          st._missingPreset = true;
+        }
+      }
+
+      var tpl = String((STORAGE.getConfig() && STORAGE.getConfig().templatesPrproj) || "").trim();
+      if (tpl) {
+        var tplCheck = core.validateLocalFilePath(tpl, { allowedExtensions: [".prproj"] });
+        if (tplCheck.ok) {
+          hydrated.templatesPrproj = tplCheck.path;
+        } else {
+          hydrated.templatesPrproj = "";
+          hydrated.templatesPrprojMissing = true;
+        }
+      } else {
+        hydrated.templatesPrproj = "";
+      }
+      return hydrated;
+    }
+
     function buildRoutes() {
       return {
         "GET /api/health": function () {
@@ -579,10 +637,13 @@
           return { ok: true, macros: STORAGE.getMacros() };
         },
         "POST /api/macros": function (ctx) {
-          if (!Array.isArray(ctx.body.items)) {
-            return { ok: false, error: "Lista 'items' inválida." };
+          var checked = core.validateMacros(ctx.body);
+          if (!checked.ok) {
+            var mcErr = new Error(checked.error);
+            mcErr.statusCode = 400;
+            throw mcErr;
           }
-          STORAGE.saveMacros({ items: ctx.body.items });
+          STORAGE.saveMacros(checked.value);
           notifyOverlay("RELOAD");
           return { ok: true, macros: STORAGE.getMacros() };
         },
@@ -652,7 +713,8 @@
               }
             }
             if (!macroData) return { ok: false, error: "Macro não encontrada." };
-            return evalHostFunction("runMacro", macroData);
+            var hydratedMacro = hydrateMacroForHost(macroData);
+            return evalHostFunction("runMacro", hydratedMacro);
           }
           if (type === "HUB") {
             var cmds = HUB_BUS.listExternalCommands();

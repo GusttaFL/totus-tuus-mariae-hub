@@ -35,7 +35,21 @@
     macros: [],
     config: null,
     themesPayload: null,
-    accent2Override: "#6b38a3"
+    accent2Override: "#6b38a3",
+    macroDraft: {
+      editingId: null,
+      targetMode: "clip",
+      adjustment: {
+        durationMode: "clip",
+        durationValue: 15,
+        durationUnit: "frames",
+        align: "clip_start",
+        scope: "per_clip",
+        fallbackToClip: false
+      },
+      steps: [],
+      pickerKind: null
+    }
   };
   var helloAttempts = 0;
   var helloTimer = null;
@@ -292,6 +306,7 @@
         document.getElementById("cfg-snap-fmt").value = snap.format || "png";
         document.getElementById("cfg-snap-pattern").value = snap.pattern || "{Sequencia}_{Timecode}";
         document.getElementById("cfg-templates").value = rs[5].config.templatesPrproj || "";
+        updateMacroTemplateStatus();
       }
 
       if (rs[6] && rs[6].ok) {
@@ -494,26 +509,989 @@
     }
   }
 
+  var MC_ICONS = {
+    up: "<svg class=\"mc-ico\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"><path d=\"M6 14l6-6 6 6\"/></svg>",
+    down: "<svg class=\"mc-ico\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"><path d=\"M6 10l6 6 6-6\"/></svg>",
+    close: "<svg class=\"mc-ico\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"><path d=\"M6 6l12 12M18 6L6 18\"/></svg>",
+    arrowDown: "<svg class=\"mc-ico\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"><path d=\"M12 5v14M7 14l5 5 5-5\"/></svg>"
+  };
+
+  var MC_LABEL_COLORS = [
+    { idx: 0, name: "Violeta", hex: "#8b5cf6" },
+    { idx: 1, name: "Iris", hex: "#6366f1" },
+    { idx: 2, name: "Caribe", hex: "#22d3ee" },
+    { idx: 3, name: "Lavanda", hex: "#c084fc" },
+    { idx: 4, name: "Ceruleo", hex: "#38bdf8" },
+    { idx: 5, name: "Floresta", hex: "#22c55e" },
+    { idx: 6, name: "Rosa", hex: "#f472b6" },
+    { idx: 7, name: "Manga", hex: "#f59e0b" },
+    { idx: 8, name: "Azul", hex: "#3b82f6" }
+  ];
+
+  var MC_TEMPLATES = {
+    zoom: {
+      name: "Zoom Punch + Cross 8f",
+      targetMode: "clip",
+      adjustment: { durationMode: "clip", durationValue: 15, durationUnit: "frames", align: "clip_start", scope: "per_clip", fallbackToClip: false },
+      steps: [
+        { type: "setMotion", property: "Scale", value: 115, enabled: true },
+        { type: "applyEffect", mediaType: "video", matchName: "Transform", displayName: "Transform", name: "Transform", enabled: true },
+        { type: "applyTransition", mediaType: "video", name: "Cross Dissolve", position: "start", durationFrames: 8, enabled: true }
+      ]
+    },
+    adjBlur: {
+      name: "Camada de Ajuste + Blur",
+      targetMode: "adjustment",
+      adjustment: { durationMode: "clip", durationValue: 15, durationUnit: "frames", align: "clip_start", scope: "per_clip", fallbackToClip: false },
+      steps: [
+        { type: "applyEffect", mediaType: "video", matchName: "Gaussian Blur", displayName: "Gaussian Blur", name: "Gaussian Blur", enabled: true }
+      ]
+    },
+    look: {
+      name: "Look + Marcador Aprovado",
+      targetMode: "adjustment",
+      adjustment: { durationMode: "clip", durationValue: 15, durationUnit: "frames", align: "clip_start", scope: "span_selection", fallbackToClip: false },
+      steps: [
+        { type: "applyEffect", mediaType: "video", matchName: "Lumetri Color", displayName: "Lumetri Color", name: "Lumetri Color", enabled: true },
+        { type: "setColorLabel", colorIndex: 5, enabled: true },
+        { type: "addMarker", name: "Aprovado", comments: "", enabled: true }
+      ]
+    },
+    voice: {
+      name: "Voz Limpa (Audio)",
+      targetMode: "clip",
+      adjustment: { durationMode: "clip", durationValue: 15, durationUnit: "frames", align: "clip_start", scope: "per_clip", fallbackToClip: false },
+      steps: [
+        { type: "applyEffect", mediaType: "audio", matchName: "DeNoise", displayName: "DeNoise", name: "DeNoise", enabled: true },
+        { type: "applyEffect", mediaType: "audio", matchName: "Parametric Equalizer", displayName: "Parametric Equalizer", name: "Parametric Equalizer", enabled: true },
+        { type: "applyEffect", mediaType: "audio", matchName: "Multiband Compressor", displayName: "Multiband Compressor", name: "Multiband Compressor", enabled: true }
+      ]
+    },
+    blank: {
+      name: "",
+      targetMode: "clip",
+      adjustment: { durationMode: "clip", durationValue: 15, durationUnit: "frames", align: "clip_start", scope: "per_clip", fallbackToClip: false },
+      steps: []
+    }
+  };
+
+  function defaultAdjState() {
+    return {
+      durationMode: "clip",
+      durationValue: 15,
+      durationUnit: "frames",
+      align: "clip_start",
+      scope: "per_clip",
+      fallbackToClip: false
+    };
+  }
+
+  function showMacroFeedback(msg, kind) {
+    var bar = document.getElementById("mc-feedback");
+    if (!bar) return;
+    bar.textContent = msg;
+    bar.className = "mc-feedback is-open" + (kind === "err" ? " is-err" : (kind === "warn" ? " is-warn" : ""));
+  }
+
+  function hideMacroFeedback() {
+    var bar = document.getElementById("mc-feedback");
+    if (bar) bar.className = "mc-feedback";
+  }
+
+  function updateMacroTemplateStatus() {
+    var el = document.getElementById("mc-tpl-status");
+    if (!el) return;
+    var tpl = (state.config && state.config.templatesPrproj) ? String(state.config.templatesPrproj).trim() : "";
+    if (!tpl) {
+      el.textContent = "Modelo .prproj: nao definido";
+      return;
+    }
+    var parts = tpl.split(/[\\/]/);
+    el.textContent = "Modelo .prproj: " + (parts[parts.length - 1] || tpl);
+  }
+
+  function updateMacroTargetUI() {
+    var d = state.macroDraft;
+    Array.prototype.forEach.call(document.querySelectorAll("[data-mctarget]"), function (btn) {
+      btn.classList.toggle("is-selected", btn.getAttribute("data-mctarget") === d.targetMode);
+    });
+    var adjBox = document.getElementById("mc-adj-box");
+    if (adjBox) adjBox.classList.toggle("is-open", d.targetMode === "adjustment");
+
+    Array.prototype.forEach.call(document.querySelectorAll("[data-adj-dur]"), function (btn) {
+      btn.classList.toggle("is-active", btn.getAttribute("data-adj-dur") === d.adjustment.durationMode);
+    });
+    var fixedRow = document.getElementById("mc-adj-fixed-row");
+    if (fixedRow) fixedRow.style.display = d.adjustment.durationMode === "fixed" ? "flex" : "none";
+
+    var durValEl = document.getElementById("mc-adj-dur-val");
+    if (durValEl) durValEl.value = String(d.adjustment.durationValue);
+    var durUnitEl = document.getElementById("mc-adj-dur-unit");
+    if (durUnitEl) durUnitEl.value = d.adjustment.durationUnit;
+
+    Array.prototype.forEach.call(document.querySelectorAll("[data-adj-align]"), function (btn) {
+      btn.classList.toggle("is-active", btn.getAttribute("data-adj-align") === d.adjustment.align);
+    });
+    Array.prototype.forEach.call(document.querySelectorAll("[data-adj-scope]"), function (btn) {
+      btn.classList.toggle("is-active", btn.getAttribute("data-adj-scope") === d.adjustment.scope);
+    });
+    var fbEl = document.getElementById("mc-adj-fallback");
+    if (fbEl) fbEl.checked = Boolean(d.adjustment.fallbackToClip);
+
+    var editBar = document.getElementById("mc-editing-bar");
+    if (editBar) editBar.classList.toggle("is-open", Boolean(d.editingId));
+
+    updateMacroTemplateStatus();
+    updateMacroSummary();
+  }
+
+  function getMacroStepTargetLabel(st) {
+    var isAdj = state.macroDraft.targetMode === "adjustment";
+    if (st.type === "applyEffect" || st.type === "applyPreset") {
+      if (st.mediaType === "audio") return "Alvo: Clipe de Audio";
+      return isAdj ? "Alvo: Camada de Ajuste" : "Alvo: Clipe de Video";
+    }
+    if (st.type === "applyTransition") {
+      if (st.mediaType === "audio") return "Alvo: Corte do Audio";
+      return isAdj ? "Alvo: Corte da Camada de Ajuste" : "Alvo: Corte do Video";
+    }
+    if (st.type === "setMotion") {
+      var ctrlName = st.property === "Opacity" ? "Opacity" : "Motion";
+      return isAdj ? ("Alvo: Camada de Ajuste > " + ctrlName) : ("Alvo: Effect Controls > " + ctrlName);
+    }
+    if (st.type === "setColorLabel") {
+      return isAdj ? "Alvo: Cor da Camada de Ajuste" : "Alvo: Cor do clipe na Timeline";
+    }
+    return "Alvo: Marcador na Timeline";
+  }
+
+  function describeMacroStepShort(st) {
+    if (st.type === "applyEffect") return "aplica o efeito " + (st.displayName || st.name || st.matchName);
+    if (st.type === "applyPreset") return "aplica o preset " + (st.name || st.targetId);
+    if (st.type === "applyTransition") {
+      var pos = st.position === "end" ? "no fim" : (st.position === "both" ? "no inicio e no fim" : "no inicio");
+      return "adiciona transicao " + st.name + " (" + st.durationFrames + " frames) " + pos;
+    }
+    if (st.type === "setMotion") {
+      var pLabel = st.property === "Opacity" ? "a Opacidade" : (st.property === "Rotation" ? "a Rotacao" : "a Escala");
+      var unit = st.property === "Rotation" ? " graus" : "%";
+      return "ajusta " + pLabel + " para " + st.value + unit;
+    }
+    if (st.type === "setColorLabel") {
+      var lc = MC_LABEL_COLORS[st.colorIndex] || MC_LABEL_COLORS[0];
+      return "muda a cor para " + lc.name;
+    }
+    return "cria o marcador \"" + (st.name || "Augustinus") + "\"";
+  }
+
+  function updateMacroSummary() {
+    var el = document.getElementById("mc-live-summary");
+    if (!el) return;
+    var d = state.macroDraft;
+    var active = d.steps.filter(function (s) { return s.enabled !== false && s.type !== "adjustmentLayer"; });
+    if (!active.length && d.targetMode !== "adjustment") {
+      el.textContent = "Nenhuma etapa ativa ainda. Clique em uma das acoes acima para montar o fluxo.";
+      return;
+    }
+    var targetPhrase = "Direto no(s) clipe(s) selecionado(s) na timeline";
+    if (d.targetMode === "adjustment") {
+      var durTxt = d.adjustment.durationMode === "fixed"
+        ? (d.adjustment.durationValue + " " + (d.adjustment.durationUnit === "seconds" ? "s" : "frames"))
+        : "mesma duracao do clipe";
+      var alignMap = {
+        clip_start: "no inicio do clipe",
+        cut_center: "centralizada no corte",
+        clip_end: "no final do clipe",
+        playhead: "na agulha (Playhead)"
+      };
+      targetPhrase = "Cria/reaproveita Camada de Ajuste (" + durTxt + ", " + (alignMap[d.adjustment.align] || "no inicio") + ")";
+      if (d.adjustment.scope === "span_selection") targetPhrase += " cobrindo todos os clipes";
+      if (d.adjustment.fallbackToClip) targetPhrase += " [fallback: clipe]";
+    }
+    if (!active.length) {
+      el.textContent = targetPhrase + ".";
+      return;
+    }
+    var parts = active.map(function (st, i) { return (i + 1) + ") " + describeMacroStepShort(st); });
+    el.textContent = targetPhrase + ": " + parts.join("; ") + ".";
+  }
+
+  function openMacroPicker(kind) {
+    state.macroDraft.pickerKind = kind;
+    var drawer = document.getElementById("mc-picker-drawer");
+    var title = document.getElementById("mc-picker-title");
+    var search = document.getElementById("mc-picker-search");
+    if (!drawer || !title || !search) return;
+    title.textContent = kind === "effect" ? "Escolher efeito do painel Effects" :
+      (kind === "preset" ? "Escolher um dos seus presets" : "Escolher transicao");
+    search.value = "";
+    drawer.classList.add("is-open");
+    Array.prototype.forEach.call(document.querySelectorAll("[data-mcadd]"), function (b) {
+      b.classList.toggle("is-open", b.getAttribute("data-mcadd") === kind);
+    });
+    renderMacroPickerItems();
+    setTimeout(function () { if (search.focus) search.focus(); }, 20);
+  }
+
+  function closeMacroPicker() {
+    state.macroDraft.pickerKind = null;
+    var drawer = document.getElementById("mc-picker-drawer");
+    if (drawer) drawer.classList.remove("is-open");
+    Array.prototype.forEach.call(document.querySelectorAll("[data-mcadd]"), function (b) {
+      b.classList.remove("is-open");
+    });
+  }
+
+  function getMacroPickerPool(kind) {
+    var pool = [];
+    for (var i = 0; i < state.catalogItems.length; i++) {
+      var it = state.catalogItems[i];
+      if (kind === "effect" && it.type === "FX") pool.push(it);
+      else if (kind === "preset" && (it.type === "PREMIERE_PRESET" || it.type === "PRESET")) pool.push(it);
+      else if (kind === "transition" && it.type === "TRANS") pool.push(it);
+    }
+    return pool;
+  }
+
+  function renderMacroPickerItems() {
+    var box = document.getElementById("mc-picker-list");
+    var searchEl = document.getElementById("mc-picker-search");
+    if (!box || !searchEl) return;
+    var kind = state.macroDraft.pickerKind;
+    var q = searchEl.value.trim();
+    var pool = getMacroPickerPool(kind);
+    var list = pool;
+    if (q && window.TTMSearch) {
+      list = window.TTMSearch.searchCatalog(q, pool, { maxResults: 50 }).flat;
+    } else {
+      list = pool.slice(0, 50);
+    }
+    box.innerHTML = "";
+    if (!list.length) {
+      var empty = document.createElement("div");
+      empty.style.padding = "9px";
+      empty.className = "ttm-muted";
+      empty.style.fontSize = "11px";
+      empty.textContent = "Nenhum item encontrado para essa busca.";
+      box.appendChild(empty);
+      return;
+    }
+    list.forEach(function (it) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "p-picker-item";
+      var nm = document.createElement("span");
+      nm.textContent = it.name;
+      nm.style.overflow = "hidden";
+      nm.style.textOverflow = "ellipsis";
+      nm.style.whiteSpace = "nowrap";
+      var tag = document.createElement("span");
+      tag.className = "mc-tag";
+      tag.textContent = it.detail || (it.mediaType === "audio" ? "Audio" : "Video");
+      btn.appendChild(nm);
+      btn.appendChild(tag);
+      btn.addEventListener("click", function () {
+        if (kind === "effect") {
+          state.macroDraft.steps.push({
+            type: "applyEffect",
+            mediaType: it.mediaType || "video",
+            matchName: it.targetId || it.name,
+            displayName: it.name,
+            name: it.name,
+            enabled: true
+          });
+        } else if (kind === "preset") {
+          state.macroDraft.steps.push({
+            type: "applyPreset",
+            presetSource: it.type === "PRESET" ? "custom" : "premiere",
+            targetId: it.targetId || it.name,
+            name: it.name,
+            mediaType: it.mediaType || "video",
+            enabled: true
+          });
+        } else if (kind === "transition") {
+          state.macroDraft.steps.push({
+            type: "applyTransition",
+            mediaType: it.mediaType || "video",
+            name: it.name,
+            position: "start",
+            durationFrames: 8,
+            enabled: true
+          });
+        }
+        closeMacroPicker();
+        renderMacroSteps();
+        showMacroFeedback("Etapa adicionada: " + it.name + ".");
+      });
+      box.appendChild(btn);
+    });
+  }
+
+  function renderMacroSteps() {
+    var listEl = document.getElementById("mc-steps-list");
+    var countEl = document.getElementById("mc-step-count");
+    if (!listEl) return;
+    var steps = state.macroDraft.steps;
+    if (countEl) countEl.textContent = String(steps.length);
+    listEl.innerHTML = "";
+
+    if (!steps.length) {
+      var empty = document.createElement("div");
+      empty.style.padding = "12px";
+      empty.style.textAlign = "center";
+      empty.style.fontSize = "11px";
+      empty.style.border = "1px dashed var(--ttm-border)";
+      empty.style.borderRadius = "3px";
+      empty.className = "ttm-muted";
+      empty.textContent = "Nenhuma etapa adicionada ainda. Clique em uma acao no passo 2 ou escolha um modelo pronto acima.";
+      listEl.appendChild(empty);
+      updateMacroSummary();
+      return;
+    }
+
+    steps.forEach(function (st, idx) {
+      if (idx > 0) {
+        var conn = document.createElement("div");
+        conn.className = "mc-connector";
+        conn.innerHTML = MC_ICONS.arrowDown;
+        listEl.appendChild(conn);
+      }
+
+      var card = document.createElement("div");
+      card.className = "mc-step" + (st.enabled === false ? " is-paused" : "");
+
+      var top = document.createElement("div");
+      top.className = "mc-step-top";
+
+      var left = document.createElement("div");
+      left.className = "mc-step-left";
+
+      var num = document.createElement("span");
+      num.className = "mc-step-num";
+      num.textContent = String(idx + 1);
+
+      var title = document.createElement("span");
+      title.className = "mc-step-title";
+      if (st.type === "applyEffect") title.textContent = "Efeito: " + (st.displayName || st.name || st.matchName);
+      else if (st.type === "applyPreset") title.textContent = "Meu Preset: " + (st.name || st.targetId);
+      else if (st.type === "applyTransition") title.textContent = "Transicao: " + st.name;
+      else if (st.type === "setMotion") {
+        var propTitle = st.property === "Opacity" ? "Opacidade: " : (st.property === "Rotation" ? "Rotacao: " : "Escala: ");
+        title.textContent = propTitle + st.value + (st.property === "Rotation" ? " deg" : "%");
+      } else if (st.type === "setColorLabel") {
+        var lc = MC_LABEL_COLORS[st.colorIndex] || MC_LABEL_COLORS[0];
+        title.textContent = "Cor na Timeline: " + lc.name;
+      } else {
+        title.textContent = "Marcador: " + (st.name || "Augustinus");
+      }
+
+      var tag = document.createElement("span");
+      tag.className = "mc-tag";
+      tag.textContent = getMacroStepTargetLabel(st);
+
+      left.appendChild(num);
+      left.appendChild(title);
+      left.appendChild(tag);
+
+      var ctrl = document.createElement("div");
+      ctrl.className = "mc-step-ctrl";
+
+      var toggleBtn = document.createElement("button");
+      toggleBtn.type = "button";
+      toggleBtn.className = "mc-chip" + (st.enabled !== false ? " is-active" : "");
+      toggleBtn.textContent = st.enabled !== false ? "Ativa" : "Pausada";
+      toggleBtn.addEventListener("click", function () {
+        st.enabled = st.enabled === false;
+        renderMacroSteps();
+      });
+
+      var upBtn = document.createElement("button");
+      upBtn.type = "button";
+      upBtn.className = "mc-btn mc-btn-sm";
+      upBtn.title = "Mover para cima";
+      upBtn.innerHTML = MC_ICONS.up;
+      upBtn.disabled = idx === 0;
+      upBtn.addEventListener("click", function () {
+        if (idx === 0) return;
+        var tmp = steps[idx - 1];
+        steps[idx - 1] = steps[idx];
+        steps[idx] = tmp;
+        renderMacroSteps();
+      });
+
+      var downBtn = document.createElement("button");
+      downBtn.type = "button";
+      downBtn.className = "mc-btn mc-btn-sm";
+      downBtn.title = "Mover para baixo";
+      downBtn.innerHTML = MC_ICONS.down;
+      downBtn.disabled = idx === steps.length - 1;
+      downBtn.addEventListener("click", function () {
+        if (idx >= steps.length - 1) return;
+        var tmp = steps[idx + 1];
+        steps[idx + 1] = steps[idx];
+        steps[idx] = tmp;
+        renderMacroSteps();
+      });
+
+      var delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "mc-btn mc-btn-sm";
+      delBtn.title = "Remover etapa";
+      delBtn.innerHTML = MC_ICONS.close;
+      delBtn.addEventListener("click", function () {
+        steps.splice(idx, 1);
+        renderMacroSteps();
+      });
+
+      ctrl.appendChild(toggleBtn);
+      ctrl.appendChild(upBtn);
+      ctrl.appendChild(downBtn);
+      ctrl.appendChild(delBtn);
+
+      top.appendChild(left);
+      top.appendChild(ctrl);
+      card.appendChild(top);
+
+      // Step-specific inline controls
+      if (st.type === "applyTransition") {
+        var trBody = document.createElement("div");
+        trBody.className = "mc-step-body";
+        var posSel = document.createElement("select");
+        posSel.className = "ttm-select";
+        posSel.style.width = "120px";
+        posSel.style.borderRadius = "3px";
+        [["start", "Inicio"], ["end", "Final"], ["both", "Inicio e fim"]].forEach(function (pair) {
+          var opt = document.createElement("option");
+          opt.value = pair[0];
+          opt.textContent = pair[1];
+          posSel.appendChild(opt);
+        });
+        posSel.value = st.position || "start";
+        posSel.addEventListener("change", function () {
+          st.position = posSel.value;
+          updateMacroSummary();
+        });
+        var frInp = document.createElement("input");
+        frInp.type = "number";
+        frInp.min = "1";
+        frInp.max = "3600";
+        frInp.className = "ttm-input";
+        frInp.style.width = "64px";
+        frInp.style.borderRadius = "3px";
+        frInp.value = String(st.durationFrames || 8);
+        frInp.addEventListener("input", function () {
+          var n = Math.round(Number(frInp.value));
+          if (!isNaN(n) && n >= 1 && n <= 3600) {
+            st.durationFrames = n;
+            updateMacroSummary();
+          }
+        });
+        var frLbl = document.createElement("span");
+        frLbl.className = "ttm-muted";
+        frLbl.style.fontSize = "10.5px";
+        frLbl.textContent = "frames";
+        trBody.appendChild(posSel);
+        trBody.appendChild(frInp);
+        trBody.appendChild(frLbl);
+        card.appendChild(trBody);
+      } else if (st.type === "setMotion") {
+        var mBody = document.createElement("div");
+        mBody.className = "mc-step-body";
+        var propSel = document.createElement("select");
+        propSel.className = "ttm-select";
+        propSel.style.width = "112px";
+        propSel.style.borderRadius = "3px";
+        [["Scale", "Escala (%)"], ["Opacity", "Opacidade (%)"], ["Rotation", "Rotacao (graus)"]].forEach(function (pair) {
+          var opt = document.createElement("option");
+          opt.value = pair[0];
+          opt.textContent = pair[1];
+          propSel.appendChild(opt);
+        });
+        propSel.value = st.property || "Scale";
+        var valInp = document.createElement("input");
+        valInp.type = "number";
+        valInp.className = "ttm-input";
+        valInp.style.width = "70px";
+        valInp.style.borderRadius = "3px";
+        valInp.value = String(st.value);
+        propSel.addEventListener("change", function () {
+          st.property = propSel.value;
+          st.value = propSel.value === "Opacity" ? 80 : (propSel.value === "Rotation" ? 0 : 115);
+          renderMacroSteps();
+        });
+        valInp.addEventListener("input", function () {
+          var n = Number(valInp.value);
+          if (!isNaN(n) && isFinite(n)) {
+            st.value = n;
+            title.textContent = (st.property === "Opacity" ? "Opacidade: " : (st.property === "Rotation" ? "Rotacao: " : "Escala: ")) + n + (st.property === "Rotation" ? " deg" : "%");
+            updateMacroSummary();
+          }
+        });
+        mBody.appendChild(propSel);
+        mBody.appendChild(valInp);
+        var quickVals = st.property === "Opacity" ? [25, 50, 80, 100] : (st.property === "Rotation" ? [-90, 0, 5, 90] : [100, 110, 115, 130]);
+        quickVals.forEach(function (qv) {
+          var qc = document.createElement("button");
+          qc.type = "button";
+          qc.className = "mc-chip" + (Number(st.value) === qv ? " is-active" : "");
+          qc.textContent = qv + (st.property === "Rotation" ? "d" : "%");
+          qc.addEventListener("click", function () {
+            st.value = qv;
+            renderMacroSteps();
+          });
+          mBody.appendChild(qc);
+        });
+        card.appendChild(mBody);
+      } else if (st.type === "setColorLabel") {
+        var cBody = document.createElement("div");
+        cBody.className = "mc-step-body";
+        MC_LABEL_COLORS.forEach(function (lcObj) {
+          var sw = document.createElement("button");
+          sw.type = "button";
+          sw.className = "mc-swatch" + (st.colorIndex === lcObj.idx ? " is-active" : "");
+          sw.title = lcObj.name;
+          sw.style.backgroundColor = lcObj.hex;
+          sw.addEventListener("click", function () {
+            st.colorIndex = lcObj.idx;
+            renderMacroSteps();
+          });
+          cBody.appendChild(sw);
+        });
+        card.appendChild(cBody);
+      } else if (st.type === "addMarker") {
+        var mkBody = document.createElement("div");
+        mkBody.className = "mc-step-body";
+        var mkName = document.createElement("input");
+        mkName.type = "text";
+        mkName.className = "ttm-input";
+        mkName.style.flex = "1";
+        mkName.style.minWidth = "110px";
+        mkName.style.borderRadius = "3px";
+        mkName.placeholder = "Nome do marcador";
+        mkName.value = st.name || "";
+        mkName.addEventListener("input", function () {
+          st.name = mkName.value;
+          title.textContent = "Marcador: " + (st.name || "Augustinus");
+          updateMacroSummary();
+        });
+        var mkCom = document.createElement("input");
+        mkCom.type = "text";
+        mkCom.className = "ttm-input";
+        mkCom.style.flex = "1";
+        mkCom.style.minWidth = "110px";
+        mkCom.style.borderRadius = "3px";
+        mkCom.placeholder = "Comentario (opcional)";
+        mkCom.value = st.comments || "";
+        mkCom.addEventListener("input", function () {
+          st.comments = mkCom.value;
+        });
+        mkBody.appendChild(mkName);
+        mkBody.appendChild(mkCom);
+        card.appendChild(mkBody);
+      }
+
+      listEl.appendChild(card);
+    });
+
+    updateMacroSummary();
+  }
+
+  function buildMacroPayloadFromDraft(idOverride) {
+    var nameEl = document.getElementById("mc-name");
+    var name = nameEl ? nameEl.value.trim() : "";
+    if (!name) return { ok: false, error: "Informe um nome para a macro." };
+    var d = state.macroDraft;
+    var durVal = Number(d.adjustment.durationValue);
+    if (isNaN(durVal) || !isFinite(durVal) || durVal <= 0 || durVal > 3600) {
+      return { ok: false, error: "Duracao da Camada de Ajuste deve ser entre 1 e 3600." };
+    }
+    var steps = d.steps.filter(function (s) { return s.type !== "adjustmentLayer"; });
+    if (!steps.length && d.targetMode !== "adjustment") {
+      return { ok: false, error: "Adicione pelo menos uma etapa (ou escolha Camada de Ajuste)." };
+    }
+    return {
+      ok: true,
+      macro: {
+        id: idOverride || d.editingId || ("macro-" + Date.now()),
+        name: name,
+        description: "",
+        targetMode: d.targetMode,
+        adjustment: {
+          durationMode: d.adjustment.durationMode,
+          durationValue: durVal,
+          durationUnit: d.adjustment.durationUnit,
+          align: d.adjustment.align,
+          scope: d.adjustment.scope,
+          fallbackToClip: Boolean(d.adjustment.fallbackToClip)
+        },
+        steps: JSON.parse(JSON.stringify(steps))
+      }
+    };
+  }
+
+  function loadMacroIntoDraft(m) {
+    var nameEl = document.getElementById("mc-name");
+    if (nameEl) nameEl.value = m.name || "";
+    var rawSteps = Array.isArray(m.steps) ? JSON.parse(JSON.stringify(m.steps)) : [];
+    var hasLegacyAdj = rawSteps.some(function (s) { return s.type === "adjustmentLayer" && s.enabled !== false; });
+    state.macroDraft.editingId = m.id || null;
+    state.macroDraft.targetMode = m.targetMode || (hasLegacyAdj ? "adjustment" : "clip");
+    state.macroDraft.adjustment = Object.assign(defaultAdjState(), m.adjustment || {});
+    state.macroDraft.steps = rawSteps.filter(function (s) { return s.type !== "adjustmentLayer"; });
+    closeMacroPicker();
+    updateMacroTargetUI();
+    renderMacroSteps();
+    showMacroFeedback("Macro carregada para edicao: " + m.name);
+  }
+
   function renderMacros() {
     var list = document.getElementById("mc-list");
+    if (!list) return;
+    var countEl = document.getElementById("mc-saved-count");
+    if (countEl) countEl.textContent = String(state.macros.length);
     list.innerHTML = "";
+    if (!state.macros.length) {
+      var empty = document.createElement("div");
+      empty.className = "ttm-muted";
+      empty.style.fontSize = "11px";
+      empty.textContent = "Nenhuma macro salva ainda.";
+      list.appendChild(empty);
+      return;
+    }
     state.macros.forEach(function (m, i) {
-      var row = document.createElement("div");
-      row.className = "p-list-item";
-      var info = document.createElement("span");
-      info.textContent = m.name + " (" + (m.steps ? m.steps.length : 0) + " etapas)";
-      var del = document.createElement("button");
-      del.type = "button";
-      del.className = "ttm-btn";
-      del.textContent = "Remover";
-      del.addEventListener("click", function () {
-        state.macros.splice(i, 1);
-        apiCall("POST", "/api/macros", { items: state.macros }).then(renderMacros);
+      var card = document.createElement("div");
+      card.className = "mc-saved-card";
+
+      var top = document.createElement("div");
+      top.className = "p-row";
+      var info = document.createElement("div");
+      info.style.display = "flex";
+      info.style.flexDirection = "column";
+      info.style.gap = "2px";
+      var nm = document.createElement("strong");
+      nm.style.fontSize = "12px";
+      nm.textContent = m.name;
+      var meta = document.createElement("span");
+      meta.className = "ttm-muted";
+      meta.style.fontSize = "10px";
+      var stCount = Array.isArray(m.steps) ? m.steps.filter(function (s) { return s.type !== "adjustmentLayer"; }).length : 0;
+      var tLabel = (m.targetMode === "adjustment" || (Array.isArray(m.steps) && m.steps.some(function (s) { return s.type === "adjustmentLayer" && s.enabled !== false; })))
+        ? "Camada de Ajuste"
+        : "Direto no clipe";
+      meta.textContent = tLabel + " • " + stCount + " etapa(s)";
+      info.appendChild(nm);
+      info.appendChild(meta);
+      top.appendChild(info);
+
+      var actions = document.createElement("div");
+      actions.className = "mc-saved-actions";
+
+      var runBtn = document.createElement("button");
+      runBtn.type = "button";
+      runBtn.className = "mc-btn mc-btn-sm mc-btn-primary";
+      runBtn.textContent = "Aplicar";
+      runBtn.addEventListener("click", function () {
+        apiCall("POST", "/api/apply", { type: "MACRO", targetId: m.id, name: m.name }).then(function (r) {
+          if (r && r.ok) {
+            var wCount = (r.data && Array.isArray(r.data.warnings)) ? r.data.warnings.length : 0;
+            showMacroFeedback(
+              wCount > 0 ? ("Macro aplicada com aviso: " + r.data.warnings[0]) : ("Macro '" + m.name + "' aplicada."),
+              wCount > 0 ? "warn" : "ok"
+            );
+            logLine("Macro aplicada: " + m.name + (wCount > 0 ? (" (" + wCount + " aviso)") : ""));
+          } else {
+            showMacroFeedback("Erro ao aplicar: " + ((r && r.error) || "falha"), "err");
+            logLine("Erro ao aplicar macro: " + ((r && r.error) || "falha"));
+          }
+        });
       });
-      row.appendChild(info);
-      row.appendChild(del);
-      list.appendChild(row);
+
+      var editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "mc-btn mc-btn-sm";
+      editBtn.textContent = "Editar";
+      editBtn.addEventListener("click", function () { loadMacroIntoDraft(m); });
+
+      var slotBtn = document.createElement("button");
+      slotBtn.type = "button";
+      slotBtn.className = "mc-btn mc-btn-sm";
+      slotBtn.textContent = "Enviar p/ Slot";
+      slotBtn.addEventListener("click", function () {
+        var bank = state.banks[state.activeBank];
+        if (!bank) return showMacroFeedback("Nenhum banco de slots carregado.", "err");
+        var code = (window.TTMSearch && window.TTMSearch.suggestSlotCode)
+          ? window.TTMSearch.suggestSlotCode(m.name)
+          : m.name.replace(/[^a-zA-Z0-9]/g, "").toUpperCase().slice(0, 3) || "MAC";
+        bank.slots[state.selectedSlot] = {
+          code: code,
+          type: "MACRO",
+          mediaType: "video",
+          label: m.name,
+          targetId: m.id,
+          bgImage: ""
+        };
+        apiCall("POST", "/api/slots", { banks: state.banks }).then(function (r) {
+          if (r && r.ok) {
+            renderSlotsTab();
+            showMacroFeedback("Macro enviada para Banco " + (state.activeBank + 1) + " • Slot #" + (state.selectedSlot + 1) + ".");
+          } else {
+            showMacroFeedback("Erro ao salvar slot: " + ((r && r.error) || "falha"), "err");
+          }
+        });
+      });
+
+      var delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "mc-btn mc-btn-sm";
+      delBtn.textContent = "Remover";
+      delBtn.addEventListener("click", function () {
+        state.macros.splice(i, 1);
+        if (state.macroDraft.editingId === m.id) {
+          state.macroDraft.editingId = null;
+          updateMacroTargetUI();
+        }
+        apiCall("POST", "/api/macros", { items: state.macros }).then(function (r) {
+          if (r && r.ok) {
+            renderMacros();
+            showMacroFeedback("Macro removida.");
+          } else {
+            showMacroFeedback("Erro ao remover: " + ((r && r.error) || "falha"), "err");
+          }
+        });
+      });
+
+      actions.appendChild(runBtn);
+      actions.appendChild(editBtn);
+      actions.appendChild(slotBtn);
+      actions.appendChild(delBtn);
+
+      card.appendChild(top);
+      card.appendChild(actions);
+      list.appendChild(card);
     });
+  }
+
+  function bindMacroBuilderEvents() {
+    var hasBuilder = Boolean(document.getElementById("mc-steps-list"));
+    if (!hasBuilder) return;
+
+    Array.prototype.forEach.call(document.querySelectorAll("[data-mctpl]"), function (btn) {
+      btn.addEventListener("click", function () {
+        var key = btn.getAttribute("data-mctpl");
+        var tpl = MC_TEMPLATES[key];
+        if (!tpl) return;
+        state.macroDraft.editingId = null;
+        var nameEl = document.getElementById("mc-name");
+        if (nameEl) nameEl.value = tpl.name;
+        state.macroDraft.targetMode = tpl.targetMode;
+        state.macroDraft.adjustment = Object.assign(defaultAdjState(), tpl.adjustment);
+        state.macroDraft.steps = JSON.parse(JSON.stringify(tpl.steps));
+        closeMacroPicker();
+        updateMacroTargetUI();
+        renderMacroSteps();
+        showMacroFeedback(key === "blank" ? "Rascunho limpo para comecar do zero." : ("Modelo carregado: " + tpl.name));
+      });
+    });
+
+    Array.prototype.forEach.call(document.querySelectorAll("[data-mctarget]"), function (btn) {
+      btn.addEventListener("click", function () {
+        state.macroDraft.targetMode = btn.getAttribute("data-mctarget") === "adjustment" ? "adjustment" : "clip";
+        updateMacroTargetUI();
+        renderMacroSteps();
+      });
+    });
+
+    Array.prototype.forEach.call(document.querySelectorAll("[data-adj-dur]"), function (btn) {
+      btn.addEventListener("click", function () {
+        state.macroDraft.adjustment.durationMode = btn.getAttribute("data-adj-dur") === "fixed" ? "fixed" : "clip";
+        updateMacroTargetUI();
+      });
+    });
+
+    Array.prototype.forEach.call(document.querySelectorAll("[data-adj-quick]"), function (btn) {
+      btn.addEventListener("click", function () {
+        var raw = String(btn.getAttribute("data-adj-quick") || "15:frames").split(":");
+        state.macroDraft.adjustment.durationMode = "fixed";
+        state.macroDraft.adjustment.durationValue = Number(raw[0]) || 15;
+        state.macroDraft.adjustment.durationUnit = raw[1] === "seconds" ? "seconds" : "frames";
+        updateMacroTargetUI();
+      });
+    });
+
+    var durValEl = document.getElementById("mc-adj-dur-val");
+    if (durValEl) {
+      durValEl.addEventListener("input", function () {
+        var v = Number(durValEl.value);
+        if (!isNaN(v) && isFinite(v) && v > 0 && v <= 3600) {
+          state.macroDraft.adjustment.durationValue = v;
+          updateMacroSummary();
+        }
+      });
+    }
+    var durUnitEl = document.getElementById("mc-adj-dur-unit");
+    if (durUnitEl) {
+      durUnitEl.addEventListener("change", function () {
+        state.macroDraft.adjustment.durationUnit = durUnitEl.value === "seconds" ? "seconds" : "frames";
+        updateMacroSummary();
+      });
+    }
+
+    Array.prototype.forEach.call(document.querySelectorAll("[data-adj-align]"), function (btn) {
+      btn.addEventListener("click", function () {
+        state.macroDraft.adjustment.align = btn.getAttribute("data-adj-align") || "clip_start";
+        updateMacroTargetUI();
+      });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll("[data-adj-scope]"), function (btn) {
+      btn.addEventListener("click", function () {
+        state.macroDraft.adjustment.scope = btn.getAttribute("data-adj-scope") === "span_selection" ? "span_selection" : "per_clip";
+        updateMacroTargetUI();
+      });
+    });
+    var fbEl = document.getElementById("mc-adj-fallback");
+    if (fbEl) {
+      fbEl.addEventListener("change", function () {
+        state.macroDraft.adjustment.fallbackToClip = fbEl.checked;
+        updateMacroSummary();
+      });
+    }
+
+    var browseTplBtn = document.getElementById("mc-adj-browse-tpl");
+    if (browseTplBtn) {
+      browseTplBtn.addEventListener("click", function () {
+        function saveTemplatePath(picked) {
+          if (!picked) return;
+          apiCall("POST", "/api/config", { templatesPrproj: picked }).then(function (r) {
+            if (r && r.ok && r.config) {
+              state.config = r.config;
+              var cfgTpl = document.getElementById("cfg-templates");
+              if (cfgTpl) cfgTpl.value = r.config.templatesPrproj || "";
+              updateMacroTemplateStatus();
+              showMacroFeedback("Arquivo .prproj modelo salvo com sucesso.");
+            } else {
+              showMacroFeedback("Erro ao salvar .prproj: " + ((r && r.error) || "invalido"), "err");
+            }
+          });
+        }
+        if (isWebView2) {
+          nativeAction("browseFile", { filter: "Premiere Project (*.prproj)|*.prproj|Todos (*.*)|*.*" }).then(function (r) {
+            if (r && r.body && r.body.path) saveTemplatePath(r.body.path);
+          });
+        } else if (window.cep && window.cep.fs && typeof window.cep.fs.showOpenDialogEx === "function") {
+          var res = window.cep.fs.showOpenDialogEx(false, false, "Selecionar .prproj modelo", "", ["prproj"]);
+          if (res && res.err === 0 && res.data && res.data[0]) saveTemplatePath(res.data[0]);
+        } else {
+          showMacroFeedback("Informe o caminho do .prproj na aba Config & Temas.", "warn");
+        }
+      });
+    }
+
+    Array.prototype.forEach.call(document.querySelectorAll("[data-mcadd]"), function (btn) {
+      btn.addEventListener("click", function () {
+        var kind = btn.getAttribute("data-mcadd");
+        if (kind === "effect" || kind === "preset" || kind === "transition") {
+          openMacroPicker(kind);
+        } else if (kind === "motion") {
+          closeMacroPicker();
+          state.macroDraft.steps.push({ type: "setMotion", property: "Scale", value: 115, enabled: true });
+          renderMacroSteps();
+          showMacroFeedback("Etapa adicionada: Tamanho / Opacidade.");
+        } else if (kind === "color") {
+          closeMacroPicker();
+          state.macroDraft.steps.push({ type: "setColorLabel", colorIndex: 5, enabled: true });
+          renderMacroSteps();
+          showMacroFeedback("Etapa adicionada: Cor na Timeline.");
+        } else if (kind === "marker") {
+          closeMacroPicker();
+          state.macroDraft.steps.push({ type: "addMarker", name: "Revisar", comments: "", enabled: true });
+          renderMacroSteps();
+          showMacroFeedback("Etapa adicionada: Marcador.");
+        }
+      });
+    });
+
+    var pickerClose = document.getElementById("mc-picker-close");
+    if (pickerClose) pickerClose.addEventListener("click", closeMacroPicker);
+    var pickerSearch = document.getElementById("mc-picker-search");
+    if (pickerSearch) pickerSearch.addEventListener("input", renderMacroPickerItems);
+
+    var cancelEdit = document.getElementById("mc-cancel-edit");
+    if (cancelEdit) {
+      cancelEdit.addEventListener("click", function () {
+        state.macroDraft.editingId = null;
+        updateMacroTargetUI();
+        hideMacroFeedback();
+      });
+    }
+
+    var clearBtn = document.getElementById("mc-clear");
+    if (clearBtn) {
+      clearBtn.addEventListener("click", function () {
+        state.macroDraft.steps = [];
+        closeMacroPicker();
+        renderMacroSteps();
+        showMacroFeedback("Etapas limpas.");
+      });
+    }
+
+    var testBtn = document.getElementById("mc-test-run");
+    if (testBtn) {
+      testBtn.addEventListener("click", function () {
+        var built = buildMacroPayloadFromDraft(state.macroDraft.editingId || "macro-preview-test");
+        if (!built.ok) return showMacroFeedback(built.error, "err");
+        showMacroFeedback("Testando macro no Premiere Pro...");
+        apiCall("POST", "/api/apply", { type: "MACRO", macro: built.macro }).then(function (r) {
+          if (r && r.ok) {
+            var wList = (r.data && Array.isArray(r.data.warnings)) ? r.data.warnings : [];
+            if (wList.length > 0) {
+              showMacroFeedback("Teste concluido com aviso: " + wList[0], "warn");
+            } else {
+              var adjNote = (r.data && r.data.placedAdjustmentLayers > 0)
+                ? (" (" + r.data.placedAdjustmentLayers + " camada(s) de ajuste)")
+                : "";
+              showMacroFeedback("Teste concluido" + adjNote + ".");
+            }
+          } else {
+            showMacroFeedback("Falha no teste: " + ((r && r.error) || "erro desconhecido"), "err");
+          }
+        });
+      });
+    }
+
+    var saveBtn = document.getElementById("mc-save");
+    if (saveBtn) {
+      saveBtn.addEventListener("click", function () {
+        var built = buildMacroPayloadFromDraft();
+        if (!built.ok) return showMacroFeedback(built.error, "err");
+        var nextItems = state.macros.slice();
+        var replaced = false;
+        if (state.macroDraft.editingId) {
+          for (var i = 0; i < nextItems.length; i++) {
+            if (nextItems[i].id === state.macroDraft.editingId) {
+              nextItems[i] = built.macro;
+              replaced = true;
+              break;
+            }
+          }
+        }
+        if (!replaced) nextItems.unshift(built.macro);
+        apiCall("POST", "/api/macros", { items: nextItems }).then(function (r) {
+          if (r && r.ok) {
+            state.macros = (r.macros && r.macros.items) ? r.macros.items : nextItems;
+            state.macroDraft.editingId = built.macro.id;
+            updateMacroTargetUI();
+            renderMacros();
+            showMacroFeedback("Macro '" + built.macro.name + "' salva.");
+            logLine("Macro '" + built.macro.name + "' salva.");
+          } else {
+            showMacroFeedback("Erro ao salvar: " + ((r && r.error) || "falha"), "err");
+          }
+        });
+      });
+    }
+
+    updateMacroTargetUI();
+    renderMacroSteps();
   }
 
   function collectThemeOverrides() {
@@ -754,19 +1732,7 @@
     });
   });
 
-  document.getElementById("mc-add").addEventListener("click", function () {
-    var name = document.getElementById("mc-name").value.trim();
-    var eff = document.getElementById("mc-effect").value.trim();
-    var tr = document.getElementById("mc-trans").value.trim();
-    if (!name || !eff) return logLine("Informe nome e efeito da macro.");
-    var steps = [{ type: "applyEffect", mediaType: "video", matchName: eff, displayName: eff, enabled: true }];
-    if (tr) steps.push({ type: "applyTransition", mediaType: "video", name: tr, position: "start", durationFrames: 8, enabled: true });
-    state.macros.unshift({ id: "macro-" + Date.now(), name: name, steps: steps });
-    apiCall("POST", "/api/macros", { items: state.macros }).then(function () {
-      logLine("Macro '" + name + "' salva.");
-      refreshAll();
-    });
-  });
+  bindMacroBuilderEvents();
 
   document.getElementById("cfg-save").addEventListener("click", function () {
     var cfg = {

@@ -43,9 +43,143 @@
     .p-slider-row input[type="range"] { flex: 1; accent-color: var(--ttm-accent); cursor: pointer; }
     .p-swatch-row { display: flex; flex-wrap: wrap; gap: 6px; }
     .p-swatch-dot { width: 10px; height: 10px; border-radius: 99px; display: inline-block; }
+
+    /* Visual Macro Builder (squarer borders, zero emojis, thin SVG icons) */
+    .mc-ico { width: 13px; height: 13px; flex-shrink: 0; display: inline-block; vertical-align: middle; }
+    .mc-intro {
+      display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px;
+      border: 1px solid var(--ttm-border-soft); border-radius: 3px;
+      background: rgba(8, 10, 14, 0.72); color: var(--ttm-muted); font-size: 11px; line-height: 1.45;
+    }
+    .mc-intro strong { color: var(--ttm-text); }
+    .mc-sec-title {
+      font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em;
+      color: var(--ttm-muted);
+    }
+    .mc-tpl-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+    .mc-btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+      padding: 6px 9px; border-radius: 3px; font-family: var(--ttm-font-sans); font-size: 11px; font-weight: 500;
+      border: 1px solid var(--ttm-border); background: var(--ttm-btn-bg); background-color: var(--ttm-surface);
+      color: var(--ttm-text); cursor: pointer;
+      transition: border-color 0.15s ease, background 0.15s ease, transform 0.1s ease;
+    }
+    .mc-btn:hover { border-color: var(--ttm-border-strong); transform: translateY(-1px); }
+    .mc-btn:active { transform: translateY(0) scale(0.98); }
+    .mc-btn-primary {
+      background: var(--ttm-btn-primary-bg); border-color: var(--ttm-border-strong);
+      color: var(--ttm-accent-fg); font-weight: 600;
+    }
+    .mc-btn-sm { padding: 3px 7px; font-size: 10.5px; }
+    .mc-chip {
+      display: inline-flex; align-items: center; gap: 4px; padding: 3px 7px; border-radius: 3px;
+      border: 1px solid var(--ttm-border-soft); background: rgba(255, 255, 255, 0.03);
+      color: var(--ttm-muted); font-family: var(--ttm-font-sans); font-size: 10.5px; cursor: pointer;
+      transition: all 0.14s ease;
+    }
+    .mc-chip:hover { border-color: var(--ttm-border-strong); color: var(--ttm-text); }
+    .mc-chip.is-active {
+      background: var(--ttm-accent-soft); border-color: var(--ttm-accent);
+      color: var(--ttm-text); font-weight: 600;
+    }
+    .mc-builder-card { border-radius: 4px; display: flex; flex-direction: column; gap: 10px; }
+    .mc-target-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+    .mc-target-opt {
+      display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 8px 9px;
+      border-radius: 3px; border: 1px solid var(--ttm-border); background: rgba(8, 10, 14, 0.72);
+      color: var(--ttm-text); text-align: left; font-family: var(--ttm-font-sans); cursor: pointer;
+      transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+    }
+    .mc-target-opt:hover { border-color: var(--ttm-border-strong); }
+    .mc-target-opt.is-selected {
+      border-color: var(--ttm-accent); background: var(--ttm-accent-soft);
+      box-shadow: inset 0 0 0 1px var(--ttm-accent);
+    }
+    .mc-target-head { display: flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; }
+    .mc-target-desc { font-size: 10px; line-height: 1.35; color: var(--ttm-muted); }
+    .mc-adj-box {
+      display: none; flex-direction: column; gap: 7px; padding: 9px;
+      border-radius: 3px; border: 1px solid var(--ttm-border-strong);
+      background: rgba(6, 8, 12, 0.84);
+    }
+    .mc-adj-box.is-open { display: flex; }
+    .mc-adj-note {
+      font-size: 10.5px; line-height: 1.4; color: var(--ttm-muted);
+      padding: 6px 8px; border-radius: 3px; border: 1px solid var(--ttm-border-soft);
+      background: rgba(255, 255, 255, 0.025);
+    }
+    .mc-adj-note strong { color: var(--ttm-text); }
+    .mc-palette { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+    .mc-palette-btn {
+      display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 7px 8px;
+      border-radius: 3px; border: 1px solid var(--ttm-border); background: var(--ttm-btn-bg);
+      background-color: var(--ttm-surface); color: var(--ttm-text); text-align: left;
+      font-family: var(--ttm-font-sans); cursor: pointer;
+      transition: border-color 0.15s ease, transform 0.1s ease;
+    }
+    .mc-palette-btn:hover { border-color: var(--ttm-border-strong); transform: translateY(-1px); }
+    .mc-palette-btn.is-open { border-color: var(--ttm-accent); box-shadow: 0 0 0 1px var(--ttm-accent); }
+    .mc-palette-head { display: flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; }
+    .mc-palette-desc { font-size: 9.8px; color: var(--ttm-muted); line-height: 1.25; }
+    .mc-drawer {
+      display: none; flex-direction: column; gap: 6px; padding: 8px;
+      border-radius: 3px; border: 1px solid var(--ttm-border-strong); background: rgba(6, 7, 10, 0.94);
+    }
+    .mc-drawer.is-open { display: flex; }
+    .mc-steps-list { display: flex; flex-direction: column; gap: 5px; }
+    .mc-connector { display: flex; align-items: center; padding-left: 14px; color: var(--ttm-accent); opacity: 0.7; }
+    .mc-step {
+      display: flex; flex-direction: column; gap: 6px; padding: 8px;
+      border-radius: 3px; border: 1px solid var(--ttm-border); background: rgba(14, 17, 25, 0.88);
+    }
+    .mc-step.is-paused { opacity: 0.48; }
+    .mc-step-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+    .mc-step-left { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+    .mc-step-num {
+      width: 19px; height: 19px; border-radius: 3px; display: inline-flex; align-items: center; justify-content: center;
+      font-size: 10.5px; font-weight: 700; color: var(--ttm-accent);
+      background: var(--ttm-accent-soft); border: 1px solid var(--ttm-border-strong); flex-shrink: 0;
+    }
+    .mc-step-title { font-size: 11.5px; font-weight: 600; color: var(--ttm-text); }
+    .mc-tag {
+      display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 3px;
+      border: 1px solid var(--ttm-border-soft); background: rgba(8, 10, 14, 0.8);
+      color: var(--ttm-muted); font-size: 9.8px;
+    }
+    .mc-step-ctrl { display: flex; align-items: center; gap: 3px; }
+    .mc-step-body { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .mc-swatch {
+      width: 18px; height: 18px; border-radius: 3px; border: 2px solid transparent; cursor: pointer;
+      padding: 0; background: transparent;
+    }
+    .mc-swatch.is-active { border-color: #ffffff; box-shadow: 0 0 0 1px var(--ttm-accent); }
+    .mc-summary {
+      padding: 8px 10px; border-radius: 3px;
+      border: 1px solid var(--ttm-border-soft); border-left: 3px solid var(--ttm-accent);
+      background: rgba(6, 8, 12, 0.8); font-size: 11px; line-height: 1.45;
+    }
+    .mc-summary strong { display: block; color: var(--ttm-text); margin-bottom: 2px; font-size: 10.8px; }
+    .mc-summary p { margin: 0; color: var(--ttm-muted); }
+    .mc-feedback {
+      display: none; padding: 6px 9px; border-radius: 3px; font-size: 11px;
+      border: 1px solid var(--ttm-border-strong); background: var(--ttm-accent-soft); color: var(--ttm-text);
+    }
+    .mc-feedback.is-open { display: block; }
+    .mc-feedback.is-err { border-color: rgba(248, 113, 113, 0.65); background: rgba(248, 113, 113, 0.12); color: #fecaca; }
+    .mc-feedback.is-warn { border-color: rgba(251, 191, 36, 0.6); background: rgba(251, 191, 36, 0.1); color: #fde68a; }
+    .mc-saved-card {
+      display: flex; flex-direction: column; gap: 6px; padding: 8px 9px;
+      border-radius: 3px; border: 1px solid var(--ttm-border-soft); background: rgba(9, 10, 14, 0.78);
+    }
+    .mc-saved-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+    .mc-editing-bar { display: none; align-items: center; gap: 6px; }
+    .mc-editing-bar.is-open { display: inline-flex; }
     @media (max-width: 440px) {
       .p-grid-2 { grid-template-columns: 1fr; }
       .p-slots-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .mc-tpl-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .mc-target-grid { grid-template-columns: 1fr; }
+      .mc-palette { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
   </style>
   <script defer src="../shared/theme-engine/theme-engine.js"></script>
@@ -167,14 +301,204 @@
       <div id="pr-list" style="display:flex;flex-direction:column;gap:6px;"></div>
     </section>
 
-    <!-- TAB 4: MACROS (Archangel art) -->
+    <!-- TAB 4: VISUAL MACRO BUILDER (Zero emojis, squarer borders, smart Adjustment Layer) -->
     <section id="tab-macros" class="p-section">
-      <div class="ttm-card" style="display:flex;flex-direction:column;gap:8px;">
-        <strong style="font-size:13px;">Nova Macro / Stack</strong>
-        <label class="p-label">Nome da macro<input id="mc-name" class="ttm-input" placeholder="Ex: Look + Cross 8f" /></label>
-        <label class="p-label">Efeito principal (video matchName ou nome)<input id="mc-effect" class="ttm-input" placeholder="AE.ADBE Gaussian Blur 2" /></label>
-        <label class="p-label">Transição opcional (deixe vazio para ignorar)<input id="mc-trans" class="ttm-input" placeholder="Cross Dissolve" /></label>
-        <button id="mc-add" type="button" class="ttm-btn ttm-btn-primary"><span>Salvar Macro</span></button>
+      <div class="mc-intro">
+        <svg class="mc-ico" style="color:var(--ttm-accent);margin-top:1px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M12 10v6"/><path d="M12 7.2h.01"/></svg>
+        <span><strong>O que e uma Macro?</strong> Ela junta varias acoes em um unico clique na timeline (efeitos, presets, transicoes, tamanho/opacidade, cor ou marcador), sem precisar digitar nomes tecnicos.</span>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:5px;">
+        <div class="p-row">
+          <span class="mc-sec-title">Modelos prontos (opcional)</span>
+          <span class="ttm-muted" style="font-size:10px;">Preenche as etapas para voce</span>
+        </div>
+        <div class="mc-tpl-grid">
+          <button type="button" data-mctpl="zoom" class="mc-btn" style="justify-content:flex-start;">Zoom + Transicao</button>
+          <button type="button" data-mctpl="adjBlur" class="mc-btn" style="justify-content:flex-start;">Camada de Ajuste + Blur</button>
+          <button type="button" data-mctpl="look" class="mc-btn" style="justify-content:flex-start;">Look + Marcador</button>
+          <button type="button" data-mctpl="voice" class="mc-btn" style="justify-content:flex-start;">Voz Limpa (Audio)</button>
+          <button type="button" data-mctpl="blank" class="mc-btn" style="justify-content:flex-start;">Comecar do Zero</button>
+        </div>
+      </div>
+
+      <div class="ttm-card mc-builder-card">
+        <div class="p-row" style="align-items:flex-end;">
+          <label class="p-label" style="flex:1;min-width:170px;">
+            Nome da macro (como vai aparecer na busca)
+            <input id="mc-name" class="ttm-input" style="border-radius:3px;" maxlength="80" placeholder="Ex: Zoom Punch + Cross 8f" />
+          </label>
+          <div id="mc-editing-bar" class="mc-editing-bar">
+            <span class="mc-tag" style="border-color:var(--ttm-border-strong);color:var(--ttm-accent);">Editando salva</span>
+            <button id="mc-cancel-edit" type="button" class="mc-btn mc-btn-sm">Cancelar</button>
+          </div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:5px;">
+          <span class="mc-sec-title">1. Onde esta macro sera aplicada?</span>
+          <div class="mc-target-grid">
+            <button type="button" data-mctarget="clip" class="mc-target-opt is-selected">
+              <span class="mc-target-head">
+                <svg class="mc-ico" style="color:var(--ttm-accent);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="6" width="18" height="12" rx="1"/><path d="M8 6v12M16 6v12"/></svg>
+                <span>Direto no(s) clipe(s) selecionado(s)</span>
+              </span>
+              <span class="mc-target-desc">Efeitos de video vao no video e de audio vao no audio selecionado.</span>
+            </button>
+            <button type="button" data-mctarget="adjustment" class="mc-target-opt">
+              <span class="mc-target-head">
+                <svg class="mc-ico" style="color:var(--ttm-accent);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3 3 8l9 5 9-5-9-5Z"/><path d="M3 13l9 5 9-5"/><path d="M3 18l9 5 9-5"/></svg>
+                <span>Sobre Camada de Ajuste (automatico)</span>
+              </span>
+              <span class="mc-target-desc">Reaproveita a Adjustment Layer do projeto (ou importa seu .prproj modelo) acima do clipe.</span>
+            </button>
+          </div>
+
+          <div id="mc-adj-box" class="mc-adj-box">
+            <div style="display:flex;flex-direction:column;gap:4px;">
+              <span class="mc-sec-title">Duracao da Camada de Ajuste</span>
+              <div class="p-chips">
+                <button type="button" data-adj-dur="clip" class="mc-chip is-active">Mesma duracao do clipe</button>
+                <button type="button" data-adj-dur="fixed" class="mc-chip">Tempo fixo</button>
+              </div>
+              <div id="mc-adj-fixed-row" style="display:none;align-items:center;gap:5px;flex-wrap:wrap;margin-top:2px;">
+                <input id="mc-adj-dur-val" type="number" min="1" max="3600" step="1" class="ttm-input" style="width:70px;border-radius:3px;" value="15" />
+                <select id="mc-adj-dur-unit" class="ttm-select" style="width:96px;border-radius:3px;">
+                  <option value="frames">frames</option>
+                  <option value="seconds">segundos</option>
+                </select>
+                <button type="button" data-adj-quick="8:frames" class="mc-chip">8f</button>
+                <button type="button" data-adj-quick="15:frames" class="mc-chip">15f</button>
+                <button type="button" data-adj-quick="1:seconds" class="mc-chip">1s</button>
+                <button type="button" data-adj-quick="2:seconds" class="mc-chip">2s</button>
+                <button type="button" data-adj-quick="3:seconds" class="mc-chip">3s</button>
+              </div>
+            </div>
+
+            <div style="display:flex;flex-direction:column;gap:4px;">
+              <span class="mc-sec-title">Posicao na Timeline</span>
+              <div class="p-chips">
+                <button type="button" data-adj-align="clip_start" class="mc-chip is-active">Inicio do clipe</button>
+                <button type="button" data-adj-align="cut_center" class="mc-chip">No corte (centralizado)</button>
+                <button type="button" data-adj-align="clip_end" class="mc-chip">Final do clipe</button>
+                <button type="button" data-adj-align="playhead" class="mc-chip">Na agulha (Playhead)</button>
+              </div>
+            </div>
+
+            <div style="display:flex;flex-direction:column;gap:4px;">
+              <span class="mc-sec-title">Quando varios clipes estiverem selecionados</span>
+              <div class="p-chips">
+                <button type="button" data-adj-scope="per_clip" class="mc-chip is-active">1 camada por clipe</button>
+                <button type="button" data-adj-scope="span_selection" class="mc-chip">1 camada cobrindo tudo</button>
+              </div>
+            </div>
+
+            <label style="display:flex;align-items:center;gap:6px;font-size:10.5px;color:var(--ttm-muted);cursor:pointer;">
+              <input id="mc-adj-fallback" type="checkbox" />
+              <span>Se o projeto nao tiver Camada de Ajuste, aplicar direto no clipe</span>
+            </label>
+
+            <div class="mc-adj-note">
+              <strong>Como funciona:</strong> o Augustinus procura uma Camada de Ajuste ja existente no projeto (EN/PT-BR/ES/FR/DE). Se nao achar, tenta importar o seu <em>.prproj modelo</em> na pasta <strong>_Augustinus</strong>. Ele nunca sobrescreve clipes em cima: usa a primeira trilha livre ou cria uma nova.
+              <div class="p-row" style="margin-top:6px;">
+                <span id="mc-tpl-status" class="ttm-mono" style="font-size:10px;color:var(--ttm-muted);">Modelo .prproj: nao definido</span>
+                <button id="mc-adj-browse-tpl" type="button" class="mc-btn mc-btn-sm">Procurar .prproj modelo</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:5px;">
+          <div class="p-row">
+            <span class="mc-sec-title">2. Adicionar etapa (clique na acao)</span>
+            <span class="ttm-muted" style="font-size:10px;">Sem digitar codigos</span>
+          </div>
+          <div class="mc-palette">
+            <button type="button" data-mcadd="effect" class="mc-palette-btn">
+              <span class="mc-palette-head">
+                <svg class="mc-ico" style="color:var(--ttm-accent);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z"/></svg>
+                <span>Efeito (Effects)</span>
+              </span>
+              <span class="mc-palette-desc">Video ou audio do Premiere</span>
+            </button>
+            <button type="button" data-mcadd="preset" class="mc-palette-btn">
+              <span class="mc-palette-head">
+                <svg class="mc-ico" style="color:var(--ttm-accent);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M6 4h12v16l-6-4-6 4V4Z"/></svg>
+                <span>Meu Preset</span>
+              </span>
+              <span class="mc-palette-desc">Preset salvo por voce</span>
+            </button>
+            <button type="button" data-mcadd="transition" class="mc-palette-btn">
+              <span class="mc-palette-head">
+                <svg class="mc-ico" style="color:var(--ttm-accent);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 7h6l4 10h6"/><path d="M17 14l3 3-3 3"/><path d="M4 17h4"/></svg>
+                <span>Transicao</span>
+              </span>
+              <span class="mc-palette-desc">Inicio, fim ou ambos</span>
+            </button>
+            <button type="button" data-mcadd="motion" class="mc-palette-btn">
+              <span class="mc-palette-head">
+                <svg class="mc-ico" style="color:var(--ttm-accent);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+                <span>Tamanho / Opacidade</span>
+              </span>
+              <span class="mc-palette-desc">Escala, Opacidade ou Rotacao</span>
+            </button>
+            <button type="button" data-mcadd="color" class="mc-palette-btn">
+              <span class="mc-palette-head">
+                <svg class="mc-ico" style="color:var(--ttm-accent);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 12h16M12 4v16"/></svg>
+                <span>Cor na Timeline</span>
+              </span>
+              <span class="mc-palette-desc">Muda a cor para organizar</span>
+            </button>
+            <button type="button" data-mcadd="marker" class="mc-palette-btn">
+              <span class="mc-palette-head">
+                <svg class="mc-ico" style="color:var(--ttm-accent);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 4v17"/><path d="M5 5h12l-2 4 2 4H5"/></svg>
+                <span>Marcador</span>
+              </span>
+              <span class="mc-palette-desc">Anotacao no inicio do alvo</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="mc-picker-drawer" class="mc-drawer">
+          <div class="p-row">
+            <strong id="mc-picker-title" style="font-size:11px;color:var(--ttm-accent);">Escolher item</strong>
+            <button id="mc-picker-close" type="button" class="mc-chip">Fechar</button>
+          </div>
+          <input id="mc-picker-search" class="ttm-input" style="border-radius:3px;" placeholder="Digite para filtrar (ex: blur, transform, cross, voz)..." />
+          <div id="mc-picker-list" class="p-picker-list" style="border-radius:3px;max-height:150px;"></div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:5px;">
+          <div class="p-row">
+            <span class="mc-sec-title">3. Ordem das etapas (<span id="mc-step-count">0</span>)</span>
+            <span class="ttm-muted" style="font-size:10px;">Executa de cima para baixo</span>
+          </div>
+          <div id="mc-steps-list" class="mc-steps-list"></div>
+        </div>
+
+        <div class="mc-summary">
+          <strong>Resumo do que vai acontecer ao clicar</strong>
+          <p id="mc-live-summary">Nenhuma etapa ativa ainda.</p>
+        </div>
+
+        <div class="p-row" style="padding-top:4px;border-top:1px solid var(--ttm-border-soft);">
+          <div style="display:flex;flex-wrap:wrap;gap:5px;">
+            <button id="mc-test-run" type="button" class="mc-btn">
+              <svg class="mc-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 5v14l11-7L7 5Z"/></svg>
+              <span>Testar no clipe selecionado</span>
+            </button>
+            <button id="mc-clear" type="button" class="mc-btn">Limpar etapas</button>
+          </div>
+          <button id="mc-save" type="button" class="mc-btn mc-btn-primary">
+            <svg class="mc-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 4h11l3 3v13H5V4Z"/><path d="M8 4v5h7V4"/><path d="M8 15h8"/></svg>
+            <span>Salvar Macro</span>
+          </button>
+        </div>
+
+        <div id="mc-feedback" class="mc-feedback"></div>
+      </div>
+
+      <div class="p-row">
+        <span class="mc-sec-title">Macros salvas (<span id="mc-saved-count">0</span>)</span>
       </div>
       <div id="mc-list" style="display:flex;flex-direction:column;gap:6px;"></div>
     </section>

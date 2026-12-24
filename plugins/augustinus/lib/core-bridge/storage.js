@@ -15,6 +15,19 @@ var ALLOWED_SLOT_TYPES = {
   MACRO: true,
   HUB: true
 };
+var MAX_MACROS = 200;
+var MAX_MACRO_STEPS = 50;
+var ALLOWED_MACRO_TARGETS = { clip: true, adjustment: true };
+var ALLOWED_ADJ_DURATION_MODES = { clip: true, fixed: true };
+var ALLOWED_ADJ_UNITS = { frames: true, seconds: true };
+var ALLOWED_ADJ_ALIGNS = { clip_start: true, cut_center: true, clip_end: true, playhead: true };
+var ALLOWED_ADJ_SCOPES = { per_clip: true, span_selection: true };
+var ALLOWED_TRANS_POSITIONS = { start: true, end: true, both: true };
+var MOTION_PROP_RANGES = {
+  Scale: { min: 0, max: 1000 },
+  Opacity: { min: 0, max: 100 },
+  Rotation: { min: -3600, max: 3600 }
+};
 var ALLOWED_IMAGE_EXT = /\.(png|jpe?g|webp|svg)$/i;
 var ALLOWED_OVERRIDE_KEYS = {
   "bg": true, "surface": true, "card": true, "bar-bg": true, "slot-bg": true, "slot-hover": true,
@@ -324,6 +337,323 @@ function validateSlots(slotsObj) {
   return { ok: true, value: { banks: cleanBanks } };
 }
 
+function defaultMacroAdjustment() {
+  return {
+    durationMode: "clip",
+    durationValue: 15,
+    durationUnit: "frames",
+    align: "clip_start",
+    scope: "per_clip",
+    fallbackToClip: false
+  };
+}
+
+function validateSafeText(val, fieldLabel, maxLen, required) {
+  if (val === undefined || val === null) {
+    if (required) return { ok: false, error: fieldLabel + " é obrigatório." };
+    return { ok: true, value: "" };
+  }
+  if (typeof val !== "string") {
+    return { ok: false, error: fieldLabel + " deve ser texto." };
+  }
+  if (val.indexOf("\0") !== -1) {
+    return { ok: false, error: fieldLabel + " contém caractere nulo inválido." };
+  }
+  var trimmed = val.trim();
+  if (required && !trimmed) {
+    return { ok: false, error: fieldLabel + " não pode ficar vazio." };
+  }
+  if (trimmed.length > maxLen) {
+    return { ok: false, error: fieldLabel + " excede o limite de " + maxLen + " caracteres." };
+  }
+  return { ok: true, value: trimmed };
+}
+
+function validateMacroStep(rawStep, index) {
+  var prefix = "Etapa #" + (index + 1) + ": ";
+  if (!rawStep || typeof rawStep !== "object" || Array.isArray(rawStep)) {
+    return { ok: false, error: prefix + "deve ser um objeto." };
+  }
+  var stype = rawStep.type;
+  if (typeof stype !== "string" || !stype) {
+    return { ok: false, error: prefix + "tipo inválido." };
+  }
+  var enabled = true;
+  if (rawStep.enabled !== undefined) {
+    if (typeof rawStep.enabled !== "boolean") {
+      return { ok: false, error: prefix + "'enabled' deve ser booleano." };
+    }
+    enabled = rawStep.enabled;
+  }
+
+  if (stype === "applyEffect") {
+    var effMedia = rawStep.mediaType === undefined ? "video" : rawStep.mediaType;
+    if (effMedia !== "video" && effMedia !== "audio") {
+      return { ok: false, error: prefix + "mediaType inválido (use 'video' ou 'audio')." };
+    }
+    var mChk = validateSafeText(rawStep.matchName, prefix + "matchName", 160, false);
+    if (!mChk.ok) return mChk;
+    var dChk = validateSafeText(rawStep.displayName, prefix + "displayName", 160, false);
+    if (!dChk.ok) return dChk;
+    var nChk = validateSafeText(rawStep.name, prefix + "name", 160, false);
+    if (!nChk.ok) return nChk;
+    if (!mChk.value && !dChk.value && !nChk.value) {
+      return { ok: false, error: prefix + "informe matchName ou displayName do efeito." };
+    }
+    return {
+      ok: true,
+      value: {
+        type: "applyEffect",
+        mediaType: effMedia,
+        matchName: mChk.value || dChk.value || nChk.value,
+        displayName: dChk.value || nChk.value || mChk.value,
+        name: nChk.value || dChk.value || mChk.value,
+        enabled: enabled
+      }
+    };
+  }
+
+  if (stype === "applyPreset") {
+    var pSource = rawStep.presetSource === undefined ? "premiere" : rawStep.presetSource;
+    if (pSource !== "premiere" && pSource !== "custom") {
+      return { ok: false, error: prefix + "presetSource inválido (use 'premiere' ou 'custom')." };
+    }
+    var pMedia = rawStep.mediaType === undefined ? "video" : rawStep.mediaType;
+    if (pMedia !== "video" && pMedia !== "audio") {
+      return { ok: false, error: prefix + "mediaType inválido (use 'video' ou 'audio')." };
+    }
+    var ptChk = validateSafeText(rawStep.targetId, prefix + "targetId", 160, false);
+    if (!ptChk.ok) return ptChk;
+    var pnChk = validateSafeText(rawStep.name, prefix + "name", 160, false);
+    if (!pnChk.ok) return pnChk;
+    if (!ptChk.value && !pnChk.value) {
+      return { ok: false, error: prefix + "informe targetId ou name do preset." };
+    }
+    return {
+      ok: true,
+      value: {
+        type: "applyPreset",
+        presetSource: pSource,
+        targetId: ptChk.value,
+        name: pnChk.value || ptChk.value,
+        mediaType: pMedia,
+        enabled: enabled
+      }
+    };
+  }
+
+  if (stype === "applyTransition") {
+    var trMedia = rawStep.mediaType === undefined ? "video" : rawStep.mediaType;
+    if (trMedia !== "video" && trMedia !== "audio") {
+      return { ok: false, error: prefix + "mediaType inválido (use 'video' ou 'audio')." };
+    }
+    var trName = validateSafeText(rawStep.name, prefix + "nome da transição", 160, true);
+    if (!trName.ok) return trName;
+    var trPos = rawStep.position === undefined ? "start" : rawStep.position;
+    if (typeof trPos !== "string" || !ALLOWED_TRANS_POSITIONS[trPos]) {
+      return { ok: false, error: prefix + "posição de transição inválida." };
+    }
+    var trFramesRaw = rawStep.durationFrames === undefined ? 8 : rawStep.durationFrames;
+    if (typeof trFramesRaw !== "number" || !isFinite(trFramesRaw) || Math.floor(trFramesRaw) !== trFramesRaw || trFramesRaw < 1 || trFramesRaw > 3600) {
+      return { ok: false, error: prefix + "durationFrames deve ser inteiro entre 1 e 3600." };
+    }
+    return {
+      ok: true,
+      value: {
+        type: "applyTransition",
+        mediaType: trMedia,
+        name: trName.value,
+        position: trPos,
+        durationFrames: trFramesRaw,
+        enabled: enabled
+      }
+    };
+  }
+
+  if (stype === "setMotion") {
+    var prop = rawStep.property;
+    if (typeof prop !== "string" || !Object.prototype.hasOwnProperty.call(MOTION_PROP_RANGES, prop)) {
+      return { ok: false, error: prefix + "propriedade de movimento inválida (use Scale, Opacity ou Rotation)." };
+    }
+    var range = MOTION_PROP_RANGES[prop];
+    var mVal = rawStep.value;
+    if (typeof mVal !== "number" || !isFinite(mVal) || mVal < range.min || mVal > range.max) {
+      return { ok: false, error: prefix + prop + " deve ser número entre " + range.min + " e " + range.max + "." };
+    }
+    return {
+      ok: true,
+      value: {
+        type: "setMotion",
+        property: prop,
+        value: mVal,
+        enabled: enabled
+      }
+    };
+  }
+
+  if (stype === "setColorLabel") {
+    var cIdx = rawStep.colorIndex;
+    if (typeof cIdx !== "number" || !isFinite(cIdx) || Math.floor(cIdx) !== cIdx || cIdx < 0 || cIdx > 15) {
+      return { ok: false, error: prefix + "colorIndex deve ser inteiro entre 0 e 15." };
+    }
+    return {
+      ok: true,
+      value: {
+        type: "setColorLabel",
+        colorIndex: cIdx,
+        enabled: enabled
+      }
+    };
+  }
+
+  if (stype === "addMarker") {
+    var mkName = validateSafeText(rawStep.name, prefix + "nome do marcador", 100, false);
+    if (!mkName.ok) return mkName;
+    var mkComm = validateSafeText(rawStep.comments, prefix + "comentário do marcador", 300, false);
+    if (!mkComm.ok) return mkComm;
+    return {
+      ok: true,
+      value: {
+        type: "addMarker",
+        name: mkName.value || "Augustinus",
+        comments: mkComm.value,
+        enabled: enabled
+      }
+    };
+  }
+
+  if (stype === "adjustmentLayer") {
+    var lblChk = validateSafeText(rawStep.label, prefix + "label", 120, false);
+    if (!lblChk.ok) return lblChk;
+    return {
+      ok: true,
+      value: {
+        type: "adjustmentLayer",
+        label: lblChk.value || "Usar Camada de Ajuste sobre o clipe",
+        enabled: enabled
+      }
+    };
+  }
+
+  return { ok: false, error: prefix + "tipo de etapa não suportado: " + stype };
+}
+
+function validateMacro(rawMacro) {
+  if (!rawMacro || typeof rawMacro !== "object" || Array.isArray(rawMacro)) {
+    return { ok: false, error: "Macro deve ser um objeto." };
+  }
+  var safeId = sanitizeId(rawMacro.id);
+  if (!safeId) {
+    return { ok: false, error: "ID de macro inválido." };
+  }
+  var nameChk = validateSafeText(rawMacro.name, "Nome da macro", 80, true);
+  if (!nameChk.ok) return nameChk;
+  var descChk = validateSafeText(rawMacro.description, "Descrição da macro", 240, false);
+  if (!descChk.ok) return descChk;
+
+  if (!Array.isArray(rawMacro.steps)) {
+    return { ok: false, error: "Macro '" + nameChk.value + "': 'steps' deve ser uma lista." };
+  }
+  if (rawMacro.steps.length > MAX_MACRO_STEPS) {
+    return { ok: false, error: "Macro '" + nameChk.value + "': máximo de " + MAX_MACRO_STEPS + " etapas." };
+  }
+
+  var cleanSteps = [];
+  var hasEnabledLegacyAdj = false;
+  for (var i = 0; i < rawMacro.steps.length; i++) {
+    var stChk = validateMacroStep(rawMacro.steps[i], i);
+    if (!stChk.ok) return stChk;
+    cleanSteps.push(stChk.value);
+    if (stChk.value.type === "adjustmentLayer" && stChk.value.enabled) {
+      hasEnabledLegacyAdj = true;
+    }
+  }
+
+  var targetMode = rawMacro.targetMode;
+  if (targetMode === undefined || targetMode === null || targetMode === "") {
+    targetMode = hasEnabledLegacyAdj ? "adjustment" : "clip";
+  } else if (typeof targetMode !== "string" || !ALLOWED_MACRO_TARGETS[targetMode]) {
+    return { ok: false, error: "targetMode inválido (use 'clip' ou 'adjustment')." };
+  }
+
+  var adj = defaultMacroAdjustment();
+  if (rawMacro.adjustment !== undefined && rawMacro.adjustment !== null) {
+    if (typeof rawMacro.adjustment !== "object" || Array.isArray(rawMacro.adjustment)) {
+      return { ok: false, error: "Configuração 'adjustment' da macro deve ser um objeto." };
+    }
+    var ra = rawMacro.adjustment;
+    if (ra.durationMode !== undefined) {
+      if (typeof ra.durationMode !== "string" || !ALLOWED_ADJ_DURATION_MODES[ra.durationMode]) {
+        return { ok: false, error: "durationMode inválido (use 'clip' ou 'fixed')." };
+      }
+      adj.durationMode = ra.durationMode;
+    }
+    if (ra.durationValue !== undefined) {
+      if (typeof ra.durationValue !== "number" || !isFinite(ra.durationValue) || ra.durationValue <= 0 || ra.durationValue > 3600) {
+        return { ok: false, error: "durationValue deve ser número entre >0 e 3600." };
+      }
+      adj.durationValue = ra.durationValue;
+    }
+    if (ra.durationUnit !== undefined) {
+      if (typeof ra.durationUnit !== "string" || !ALLOWED_ADJ_UNITS[ra.durationUnit]) {
+        return { ok: false, error: "durationUnit inválido (use 'frames' ou 'seconds')." };
+      }
+      adj.durationUnit = ra.durationUnit;
+    }
+    if (ra.align !== undefined) {
+      if (typeof ra.align !== "string" || !ALLOWED_ADJ_ALIGNS[ra.align]) {
+        return { ok: false, error: "align inválido." };
+      }
+      adj.align = ra.align;
+    }
+    if (ra.scope !== undefined) {
+      if (typeof ra.scope !== "string" || !ALLOWED_ADJ_SCOPES[ra.scope]) {
+        return { ok: false, error: "scope inválido." };
+      }
+      adj.scope = ra.scope;
+    }
+    if (ra.fallbackToClip !== undefined) {
+      if (typeof ra.fallbackToClip !== "boolean") {
+        return { ok: false, error: "fallbackToClip deve ser booleano." };
+      }
+      adj.fallbackToClip = ra.fallbackToClip;
+    }
+  }
+
+  return {
+    ok: true,
+    value: {
+      id: safeId,
+      name: nameChk.value,
+      description: descChk.value,
+      targetMode: targetMode,
+      adjustment: adj,
+      steps: cleanSteps
+    }
+  };
+}
+
+function validateMacros(macrosObj) {
+  if (!macrosObj || typeof macrosObj !== "object" || Array.isArray(macrosObj)) {
+    return { ok: false, error: "Macros deve ser um objeto." };
+  }
+  if (!Array.isArray(macrosObj.items)) {
+    return { ok: false, error: "Lista 'items' de macros inválida." };
+  }
+  if (macrosObj.items.length > MAX_MACROS) {
+    return { ok: false, error: "Limite máximo de " + MAX_MACROS + " macros excedido." };
+  }
+  var cleanItems = [];
+  for (var i = 0; i < macrosObj.items.length; i++) {
+    var mChk = validateMacro(macrosObj.items[i]);
+    if (!mChk.ok) {
+      return { ok: false, error: "Macro #" + (i + 1) + ": " + mChk.error };
+    }
+    cleanItems.push(mChk.value);
+  }
+  return { ok: true, value: { items: cleanItems } };
+}
+
 function getDefaultHubRoot() {
   var appData = process.env.APPDATA;
   if (appData && typeof appData === "string" && appData.trim()) {
@@ -412,10 +742,11 @@ function defaultMacros() {
     {
       id: "macro-adj-blur",
       name: "Camada de Ajuste + Blur",
-      description: "Cria camada de ajuste (se disponível) e aplica Gaussian Blur",
+      description: "Cria ou reaproveita uma Camada de Ajuste e aplica Gaussian Blur",
+      targetMode: "adjustment",
+      adjustment: defaultMacroAdjustment(),
       steps: [
-        { type: "adjustmentLayer", label: "Usar Camada de Ajuste sobre o clipe", enabled: true },
-        { type: "applyEffect", mediaType: "video", matchName: "AE.ADBE Gaussian Blur 2", displayName: "Gaussian Blur", enabled: true },
+        { type: "applyEffect", mediaType: "video", matchName: "AE.ADBE Gaussian Blur 2", displayName: "Gaussian Blur", name: "Gaussian Blur", enabled: true },
         { type: "applyTransition", mediaType: "video", name: "Cross Dissolve", position: "start", durationFrames: 8, enabled: false }
       ]
     }
@@ -530,10 +861,9 @@ function createStorage(options) {
       stagedWrites.push({ scope: "plugin", file: "presets.json", data: { items: bundle.presets.items } });
     }
     if (bundle.macros !== undefined) {
-      if (!bundle.macros || typeof bundle.macros !== "object" || !Array.isArray(bundle.macros.items)) {
-        throw new Error("Backup inválido (macros): lista 'items' inválida.");
-      }
-      stagedWrites.push({ scope: "plugin", file: "macros.json", data: { items: bundle.macros.items } });
+      var mcCheck = validateMacros(bundle.macros);
+      if (!mcCheck.ok) throw new Error("Backup inválido (macros): " + mcCheck.error);
+      stagedWrites.push({ scope: "plugin", file: "macros.json", data: mcCheck.value });
     }
 
     for (var i = 0; i < stagedWrites.length; i++) {
@@ -581,6 +911,8 @@ module.exports = {
   validatePluginConfig: validatePluginConfig,
   validateHubConfig: validateHubConfig,
   validateSlots: validateSlots,
+  validateMacro: validateMacro,
+  validateMacros: validateMacros,
   getDefaultHubRoot: getDefaultHubRoot,
   defaultBanks: defaultBanks,
   defaultPluginConfig: defaultPluginConfig,

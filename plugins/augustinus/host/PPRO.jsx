@@ -129,6 +129,78 @@ $._TTM_AUGUSTINUS = (function () {
         return null;
     }
 
+    function findQeClipOnTrackFuzzy(tr, targetStart, targetEnd, toleranceTicks) {
+        if (!tr) return null;
+        var ts = Number(targetStart);
+        var te = Number(targetEnd);
+        if (isNaN(ts) || isNaN(te)) return null;
+        var best = null;
+        var bestDiff = toleranceTicks + 1;
+        for (var c = 0; c < tr.numItems; c++) {
+            var item = tr.getItemAt(c);
+            if (!item || item.type === "Empty") continue;
+            try {
+                var isT = Number(item.start.ticks);
+                var ieT = Number(item.end.ticks);
+                var ds = Math.abs(isT - ts);
+                var de = Math.abs(ieT - te);
+                if (ds <= toleranceTicks && de <= toleranceTicks && (ds + de) < bestDiff) {
+                    bestDiff = ds + de;
+                    best = item;
+                }
+            } catch (e) {}
+        }
+        return best;
+    }
+
+    function makeTime(sec) {
+        var s = Number(sec);
+        if (isNaN(s) || !isFinite(s) || s < 0) s = 0;
+        if (typeof Time === "function") {
+            try {
+                var t = new Time();
+                t.seconds = s;
+                return t;
+            } catch (e) {}
+        }
+        return { seconds: s, ticks: String(Math.round(s * TICKS_PER_SEC)) };
+    }
+
+    function getFrameDurationSec(seq) {
+        try {
+            if (seq && seq.timebase) {
+                var tb = Number(seq.timebase);
+                if (tb > 0 && isFinite(tb)) {
+                    return tb / TICKS_PER_SEC;
+                }
+            }
+        } catch (e) {}
+        return 1 / getSequenceFps(seq);
+    }
+
+    function getPlayheadSec(seq) {
+        try {
+            if (seq && typeof seq.getPlayerPosition === "function") {
+                var pos = seq.getPlayerPosition();
+                if (pos && typeof pos.seconds === "number" && !isNaN(pos.seconds) && isFinite(pos.seconds)) {
+                    return pos.seconds;
+                }
+            }
+        } catch (e1) {}
+        try {
+            if (ensureQE()) {
+                var qeSeq = qe.project.getActiveSequence();
+                if (qeSeq && qeSeq.CTI && qeSeq.CTI.ticks !== undefined) {
+                    var ctiTicks = Number(qeSeq.CTI.ticks);
+                    if (!isNaN(ctiTicks) && isFinite(ctiTicks)) {
+                        return ctiTicks / TICKS_PER_SEC;
+                    }
+                }
+            }
+        } catch (e2) {}
+        return 0;
+    }
+
     // Match standard DOM clip to QE TrackItem by track index + start/end ticks (NEVER by array index due to track gaps!)
     function findMatchingQeClip(domClip, seq) {
         if (!ensureQE() || !domClip || !seq) return null;
@@ -146,6 +218,10 @@ $._TTM_AUGUSTINUS = (function () {
             var exactTrack = isAudio ? qeSeq.getAudioTrackAt(trackIdx) : qeSeq.getVideoTrackAt(trackIdx);
             var exactMatch = findQeClipOnTrack(exactTrack, targetStart, targetEnd);
             if (exactMatch) return exactMatch;
+            // Handle 1-frame tick rounding after trimming a newly inserted Adjustment Layer
+            var frameTicks = Math.round(getFrameDurationSec(seq) * TICKS_PER_SEC);
+            var fuzzyMatch = findQeClipOnTrackFuzzy(exactTrack, targetStart, targetEnd, frameTicks);
+            if (fuzzyMatch) return fuzzyMatch;
         }
 
         // Fallback full scan only when track index could not be resolved
@@ -208,6 +284,320 @@ $._TTM_AUGUSTINUS = (function () {
             if (m === known[i]) return true;
         }
         return d === "Motion" || d === "Opacity" || d === "Time Remapping";
+    }
+
+    function getCollectionCount(col) {
+        if (!col) return 0;
+        if (typeof col.numItems === "number") return col.numItems;
+        if (typeof col.length === "number") return col.length;
+        return 0;
+    }
+
+    function getTrackCount(tracks) {
+        if (!tracks) return 0;
+        if (typeof tracks.numTracks === "number") return tracks.numTracks;
+        if (typeof tracks.length === "number") return tracks.length;
+        return 0;
+    }
+
+    function isAdjustmentLayerProjectItem(item) {
+        if (!item) return false;
+        try {
+            if (typeof ProjectItemType !== "undefined" && item.type === ProjectItemType.BIN) {
+                return false;
+            }
+        } catch (e0) {}
+        try {
+            if (typeof item.isSequence === "function" && item.isSequence()) {
+                return false;
+            }
+        } catch (e1) {}
+        try {
+            if (typeof item.getMediaPath === "function") {
+                var mp = String(item.getMediaPath() || "");
+                if (mp.replace(/^\s+|\s+$/g, "").length > 0) {
+                    return false;
+                }
+            }
+        } catch (e2) {}
+        var nm = String(item.name || "").replace(/^\s+|\s+$/g, "");
+        return /^(adjustment\s*layer|camada\s*de\s*ajuste|capa\s*de\s*ajuste|calque\s*d['\u2019]effets|einstellungsebene)(\s*\d+)?$/i.test(nm);
+    }
+
+    function findAdjustmentLayerInBin(bin, depth) {
+        if (!bin || !bin.children || depth > 25) return null;
+        var count = getCollectionCount(bin.children);
+        for (var i = 0; i < count; i++) {
+            var ch = bin.children[i];
+            if (!ch) continue;
+            var isBin = false;
+            try {
+                isBin = (typeof ProjectItemType !== "undefined" && ch.type === ProjectItemType.BIN);
+            } catch (eBin) {}
+            if (isBin) {
+                var nested = findAdjustmentLayerInBin(ch, depth + 1);
+                if (nested) return nested;
+            } else if (isAdjustmentLayerProjectItem(ch)) {
+                return ch;
+            }
+        }
+        return null;
+    }
+
+    function findOrImportAdjustmentLayer(templatesPrproj, warnings) {
+        if (!app || !app.project || !app.project.rootItem) return null;
+        var existing = findAdjustmentLayerInBin(app.project.rootItem, 0);
+        if (existing) return existing;
+
+        var tplPath = String(templatesPrproj || "").replace(/^\s+|\s+$/g, "");
+        if (!tplPath) return null;
+
+        var tplFile = new File(tplPath);
+        if (!tplFile.exists) {
+            if (warnings) warnings.push("Arquivo .prproj modelo não encontrado: " + tplPath);
+            return null;
+        }
+        try {
+            var augBin = findOrCreateBin("_Augustinus", true);
+            app.project.importFiles([tplFile.fsName || tplPath], true, augBin, false);
+            var imported = findAdjustmentLayerInBin(augBin, 0) || findAdjustmentLayerInBin(app.project.rootItem, 0);
+            if (!imported && warnings) {
+                warnings.push("Arquivo .prproj importado, mas nenhuma Camada de Ajuste foi encontrada nele.");
+            }
+            return imported;
+        } catch (eImp) {
+            if (warnings) warnings.push("Falha ao importar .prproj modelo: " + eImp.message);
+            return null;
+        }
+    }
+
+    function isTrackLocked(tr) {
+        try {
+            if (tr && typeof tr.isLocked === "function") {
+                return Boolean(tr.isLocked());
+            }
+        } catch (e) {}
+        return false;
+    }
+
+    function trackHasOverlap(tr, startSec, endSec) {
+        if (!tr || !tr.clips) return false;
+        var count = getCollectionCount(tr.clips);
+        for (var i = 0; i < count; i++) {
+            var c = tr.clips[i];
+            if (!c) continue;
+            try {
+                var cs = Number(c.start.seconds);
+                var ce = Number(c.end.seconds);
+                if (cs < endSec - 0.001 && ce > startSec + 0.001) {
+                    return true;
+                }
+            } catch (e) {}
+        }
+        return false;
+    }
+
+    function findOrCreateFreeVideoTrack(seq, minTrackIdx, startSec, endSec) {
+        if (!seq || !seq.videoTracks) return -1;
+        var tracks = seq.videoTracks;
+        var numTracks = getTrackCount(tracks);
+        var startIdx = minTrackIdx < 0 ? 0 : minTrackIdx;
+
+        for (var t = startIdx; t < numTracks; t++) {
+            var tr = tracks[t];
+            if (!tr) continue;
+            if (!isTrackLocked(tr) && !trackHasOverlap(tr, startSec, endSec)) {
+                return t;
+            }
+        }
+
+        if (ensureQE()) {
+            var qeSeq = qe.project.getActiveSequence();
+            if (qeSeq && typeof qeSeq.addTracks === "function") {
+                var prevCount = numTracks;
+                try {
+                    qeSeq.addTracks(1, prevCount, 0, 0);
+                } catch (eAdd) {}
+                var nextCount = getTrackCount(seq.videoTracks);
+                if (nextCount > prevCount) {
+                    for (var nt = prevCount; nt < nextCount; nt++) {
+                        var ntr = seq.videoTracks[nt];
+                        if (ntr && !isTrackLocked(ntr) && !trackHasOverlap(ntr, startSec, endSec)) {
+                            return nt;
+                        }
+                    }
+                }
+            }
+        }
+        return -1;
+    }
+
+    function placeAdjustmentLayer(seq, adjItem, minTrackIdx, startSec, endSec, frameDur, warnings) {
+        var s = Number(startSec);
+        var e = Number(endSec);
+        if (isNaN(s) || !isFinite(s) || s < 0) s = 0;
+        if (isNaN(e) || !isFinite(e) || e < s + frameDur) e = s + frameDur;
+
+        var freeIdx = findOrCreateFreeVideoTrack(seq, minTrackIdx, s, e);
+        if (freeIdx < 0) {
+            return {
+                ok: false,
+                error: "Todas as trilhas de vídeo acima estão ocupadas ou travadas. Crie uma trilha vazia e tente novamente."
+            };
+        }
+        var tr = seq.videoTracks[freeIdx];
+        if (!tr || typeof tr.overwriteClip !== "function") {
+            return { ok: false, error: "Trilha de vídeo não suporta inserção automática de Camada de Ajuste." };
+        }
+        tr.overwriteClip(adjItem, makeTime(s));
+
+        // Find newly inserted clip by closest start time within 1.5 frames (NEVER assume last index!)
+        var clipCount = getCollectionCount(tr.clips);
+        var placed = null;
+        var bestDist = frameDur * 1.5;
+        for (var c = 0; c < clipCount; c++) {
+            var item = tr.clips[c];
+            if (!item) continue;
+            try {
+                var dist = Math.abs(Number(item.start.seconds) - s);
+                if (dist <= bestDist) {
+                    bestDist = dist;
+                    placed = item;
+                }
+            } catch (eFind) {}
+        }
+        if (!placed) {
+            return {
+                ok: false,
+                error: "Não foi possível localizar a Camada de Ajuste inserida na trilha V" + (freeIdx + 1) + "."
+            };
+        }
+
+        try {
+            placed.end = makeTime(e);
+            if (placed.end && typeof placed.end.seconds === "number" && placed.end.seconds < e - frameDur * 1.5) {
+                if (warnings) {
+                    warnings.push("Camada de Ajuste limitada a " + placed.end.seconds.toFixed(2) + "s (duração máxima da mídia no projeto).");
+                }
+            }
+        } catch (eEnd) {
+            if (warnings) {
+                warnings.push("Não foi possível ajustar a duração final da Camada de Ajuste: " + eEnd.message);
+            }
+        }
+        return { ok: true, clip: placed, trackIndex: freeIdx };
+    }
+
+    function applyMotionStep(clip, propKey, rawVal) {
+        var val = Number(rawVal);
+        if (isNaN(val) || !isFinite(val)) {
+            return { ok: false, error: "Valor inválido para " + propKey + "." };
+        }
+        var compMatch = "";
+        var compNames = [];
+        var propNames = [];
+        if (propKey === "Opacity") {
+            if (val < 0 || val > 100) return { ok: false, error: "Opacidade deve ficar entre 0 e 100." };
+            compMatch = "AE.ADBE Opacity";
+            compNames = ["Opacity", "Opacidade"];
+            propNames = ["Opacity", "Opacidade"];
+        } else if (propKey === "Scale") {
+            if (val < 0 || val > 1000) return { ok: false, error: "Escala deve ficar entre 0 e 1000." };
+            compMatch = "AE.ADBE Motion";
+            compNames = ["Motion", "Movimento"];
+            propNames = ["Scale", "Escala"];
+        } else if (propKey === "Rotation") {
+            if (val < -3600 || val > 3600) return { ok: false, error: "Rotação deve ficar entre -3600 e 3600." };
+            compMatch = "AE.ADBE Motion";
+            compNames = ["Motion", "Movimento"];
+            propNames = ["Rotation", "Rotação", "Rotacao"];
+        } else {
+            return { ok: false, error: "Propriedade de movimento não suportada: " + propKey };
+        }
+
+        if (!clip || !clip.components) {
+            return { ok: false, error: "Clipe sem componentes de vídeo." };
+        }
+        var targetComp = findComponentByNameOrMatch(clip, compMatch, compNames[0]);
+        if (!targetComp) {
+            for (var cn = 1; cn < compNames.length; cn++) {
+                targetComp = findComponentByNameOrMatch(clip, "", compNames[cn]);
+                if (targetComp) break;
+            }
+        }
+        if (!targetComp || !targetComp.properties) {
+            return { ok: false, error: "Componente '" + compNames[0] + "' não encontrado no clipe." };
+        }
+
+        // Exact property match ONLY (never substring, so 'Scale Width' / 'Uniform Scale' are never touched)
+        var targetProp = null;
+        var pCount = getCollectionCount(targetComp.properties);
+        for (var i = 0; i < pCount; i++) {
+            var p = targetComp.properties[i];
+            if (!p) continue;
+            var dn = String(p.displayName || "");
+            for (var pn = 0; pn < propNames.length; pn++) {
+                if (dn === propNames[pn]) {
+                    targetProp = p;
+                    break;
+                }
+            }
+            if (targetProp) break;
+        }
+        if (!targetProp) {
+            return { ok: false, error: "Propriedade '" + propKey + "' não encontrada." };
+        }
+
+        var isTV = false;
+        try {
+            if (typeof targetProp.isTimeVarying === "function") {
+                isTV = Boolean(targetProp.isTimeVarying());
+            }
+        } catch (eTv) {}
+
+        if (isTV && typeof targetProp.addKey === "function" && typeof targetProp.setValueAtKey === "function") {
+            try {
+                var keyTime = (clip.inPoint && typeof clip.inPoint.seconds === "number") ? clip.inPoint.seconds : 0;
+                targetProp.addKey(keyTime);
+                targetProp.setValueAtKey(keyTime, val, true);
+                return { ok: true };
+            } catch (eKf) {}
+        }
+        targetProp.setValue(val, true);
+        return { ok: true };
+    }
+
+    function applyPresetToClips(seq, targetClips, preset) {
+        var components = (preset && preset.components) ? preset.components : [];
+        var anchorMode = (preset && preset.anchorMode) ? preset.anchorMode : "anchor_in";
+        var appliedEffects = 0;
+        var totalParams = 0;
+        var errors = [];
+        for (var c = 0; c < targetClips.length; c++) {
+            var clip = targetClips[c];
+            var clipIsAudio = isAudioTrackItem(clip);
+            for (var i = 0; i < components.length; i++) {
+                var compSpec = components[i];
+                var specIsAudio = compSpec.mediaType === "audio";
+                if (specIsAudio !== clipIsAudio) continue;
+                var isBuiltin = isIntrinsicComponent(compSpec.matchName, compSpec.displayName);
+                if (!isBuiltin) {
+                    var addRes = applyEffectInternal(seq, clip, compSpec.matchName, compSpec.displayName, specIsAudio);
+                    if (addRes.ok) appliedEffects++;
+                    else errors.push(addRes.error);
+                }
+                var targetComp = findComponentByNameOrMatch(clip, compSpec.matchName, compSpec.displayName);
+                if (targetComp && compSpec.params && compSpec.params.length) {
+                    var pRes = applyComponentParams(targetComp, compSpec.params, clip, anchorMode);
+                    totalParams += pRes.applied;
+                }
+            }
+        }
+        return {
+            appliedEffects: appliedEffects,
+            appliedParams: totalParams,
+            errors: errors
+        };
     }
 
     function findOrCreateBin(binName, autoCreate) {
@@ -569,39 +959,19 @@ $._TTM_AUGUSTINUS = (function () {
             if (clips.length === 0) return fail("Selecione pelo menos um clipe.");
             var components = preset.components || [];
             if (components.length === 0) return fail("Preset sem componentes.");
-            var anchorMode = preset.anchorMode || "anchor_in";
 
             undoStart();
-            var appliedEffects = 0;
-            var totalParams = 0;
-            var errors = [];
-            for (var c = 0; c < clips.length; c++) {
-                var clip = clips[c];
-                var clipIsAudio = isAudioTrackItem(clip);
-                for (var i = 0; i < components.length; i++) {
-                    var compSpec = components[i];
-                    var specIsAudio = compSpec.mediaType === "audio";
-                    if (specIsAudio !== clipIsAudio) continue;
-                    var isBuiltin = isIntrinsicComponent(compSpec.matchName, compSpec.displayName);
-                    if (!isBuiltin) {
-                        var addRes = applyEffectInternal(seq, clip, compSpec.matchName, compSpec.displayName, specIsAudio);
-                        if (addRes.ok) appliedEffects++;
-                        else errors.push(addRes.error);
-                    }
-                    var targetComp = findComponentByNameOrMatch(clip, compSpec.matchName, compSpec.displayName);
-                    if (targetComp && compSpec.params && compSpec.params.length) {
-                        var pRes = applyComponentParams(targetComp, compSpec.params, clip, anchorMode);
-                        totalParams += pRes.applied;
-                    }
-                }
+            var res;
+            try {
+                res = applyPresetToClips(seq, clips, preset);
+            } finally {
+                undoEnd();
             }
-            undoEnd();
-            if (appliedEffects === 0 && totalParams === 0) {
-                return fail(errors.length ? errors[0] : "Nenhum efeito ou parâmetro compatível pôde ser aplicado nos clipes selecionados.");
+            if (res.appliedEffects === 0 && res.appliedParams === 0) {
+                return fail(res.errors.length ? res.errors[0] : "Nenhum efeito ou parâmetro compatível pôde ser aplicado nos clipes selecionados.");
             }
-            return ok({ appliedEffects: appliedEffects, appliedParams: totalParams, name: preset.name || "Preset" });
+            return ok({ appliedEffects: res.appliedEffects, appliedParams: res.appliedParams, name: preset.name || "Preset" });
         } catch (e) {
-            undoEnd();
             return fail(e.message);
         }
     }
@@ -612,71 +982,285 @@ $._TTM_AUGUSTINUS = (function () {
             var seq = getActiveSequence();
             if (!seq) return fail("Nenhuma sequência ativa.");
             var clips = getSelectedClips(seq);
-            if (clips.length === 0) return fail("Selecione pelo menos um clipe.");
             var steps = macro.steps || [];
-
-            undoStart();
-            var executed = 0;
             var warnings = [];
-            for (var s = 0; s < steps.length; s++) {
-                var st = steps[s];
-                if (st.enabled === false) continue;
-                try {
-                    if (st.type === "applyEffect") {
-                        var effIsAudio = st.mediaType === "audio";
-                        for (var i = 0; i < clips.length; i++) {
-                            if (effIsAudio !== isAudioTrackItem(clips[i])) continue;
-                            var er = applyEffectInternal(seq, clips[i], st.matchName, st.displayName || st.name, effIsAudio);
-                            if (er.ok) executed++;
-                            else warnings.push(er.error);
-                        }
-                    } else if (st.type === "applyTransition") {
-                        var trIsAudio = st.mediaType === "audio";
-                        for (var j = 0; j < clips.length; j++) {
-                            if (trIsAudio !== isAudioTrackItem(clips[j])) continue;
-                            var tr = applyTransitionInternal(seq, clips[j], st.name, st.position, st.durationFrames, trIsAudio);
-                            if (tr.ok) executed++;
-                            else warnings.push(tr.error);
-                        }
-                    } else if (st.type === "setColorLabel") {
-                        var labelIdx = Number(st.colorIndex);
-                        if (!isNaN(labelIdx) && Math.floor(labelIdx) === labelIdx && labelIdx >= 0 && labelIdx <= 15) {
-                            var labeled = 0;
-                            for (var k = 0; k < clips.length; k++) {
-                                if (clips[k].projectItem && typeof clips[k].projectItem.setColorLabel === "function") {
-                                    clips[k].projectItem.setColorLabel(labelIdx);
-                                    labeled++;
-                                }
-                            }
-                            if (labeled > 0) executed++;
-                        } else {
-                            warnings.push("Índice de cor inválido (esperado inteiro 0..15).");
-                        }
-                    } else if (st.type === "addMarker") {
-                        if (seq.markers && typeof seq.markers.createMarker === "function") {
-                            var m = seq.markers.createMarker(clips[0].start.seconds);
-                            if (m) {
-                                m.name = String(st.name || "Augustinus");
-                                if (st.comments) m.comments = String(st.comments);
-                                executed++;
-                            }
-                        } else {
-                            warnings.push("Coleção de marcadores indisponível nesta sequência.");
-                        }
-                    } else if (st.type === "adjustmentLayer") {
-                        warnings.push("Criação automática de Camada de Ajuste requer template no cofre (.prproj).");
-                    }
-                } catch (eStep) {
-                    warnings.push("Etapa '" + st.type + "': " + eStep.message);
+
+            var selectedVideoClips = [];
+            var selectedAudioClips = [];
+            for (var ci = 0; ci < clips.length; ci++) {
+                if (isAudioTrackItem(clips[ci])) selectedAudioClips.push(clips[ci]);
+                else selectedVideoClips.push(clips[ci]);
+            }
+
+            var hasLegacyAdj = false;
+            for (var ls = 0; ls < steps.length; ls++) {
+                if (steps[ls] && steps[ls].type === "adjustmentLayer" && steps[ls].enabled !== false) {
+                    hasLegacyAdj = true;
+                    break;
                 }
             }
-            undoEnd();
-            if (executed === 0 && warnings.length === 0) {
-                return fail("Nenhuma etapa compatível foi executada na macro.");
+            var useAdjustment = (macro.targetMode === "adjustment") || hasLegacyAdj;
+            var adjCfg = (macro.adjustment && typeof macro.adjustment === "object") ? macro.adjustment : {};
+            var durationMode = adjCfg.durationMode === "fixed" ? "fixed" : "clip";
+            var durationValue = Number(adjCfg.durationValue);
+            if (isNaN(durationValue) || !isFinite(durationValue) || durationValue <= 0) durationValue = 15;
+            var durationUnit = adjCfg.durationUnit === "seconds" ? "seconds" : "frames";
+            var align = adjCfg.align || "clip_start";
+            var scope = adjCfg.scope === "span_selection" ? "span_selection" : "per_clip";
+            var fallbackToClip = Boolean(adjCfg.fallbackToClip);
+
+            var frameDur = getFrameDurationSec(seq);
+            var fixedDurSec = durationUnit === "seconds" ? durationValue : (durationValue * frameDur);
+
+            if (useAdjustment) {
+                if (clips.length === 0 && !(align === "playhead" && durationMode === "fixed")) {
+                    return fail("Selecione pelo menos um clipe de vídeo (ou use Posição 'Na agulha' com Tempo fixo).");
+                }
+                if (selectedVideoClips.length === 0 && align !== "playhead") {
+                    return fail("Selecione pelo menos um clipe de vídeo para posicionar a Camada de Ajuste.");
+                }
+                if (selectedVideoClips.length === 0 && align === "playhead" && durationMode !== "fixed") {
+                    return fail("Com nenhum clipe selecionado, escolha Tempo fixo para criar a Camada de Ajuste na agulha.");
+                }
+            } else if (clips.length === 0) {
+                return fail("Selecione pelo menos um clipe.");
             }
-            return ok({ executedSteps: executed, warnings: warnings, name: macro.name || "Macro" });
+
+            var adjItem = null;
+            if (useAdjustment) {
+                if (macro.templatesPrprojMissing) {
+                    warnings.push("Arquivo .prproj modelo configurado não foi encontrado no disco.");
+                }
+                adjItem = findOrImportAdjustmentLayer(macro.templatesPrproj, warnings);
+                if (!adjItem) {
+                    if (fallbackToClip && selectedVideoClips.length > 0) {
+                        warnings.push("Nenhuma Camada de Ajuste encontrada no projeto — aplicando direto nos clipes de vídeo selecionados.");
+                        useAdjustment = false;
+                    } else {
+                        return fail("Nenhuma Camada de Ajuste (Adjustment Layer) encontrada no projeto. Crie 1 vez em File > New > Adjustment Layer ou configure um arquivo .prproj modelo em Config & Temas.");
+                    }
+                }
+            }
+
+            var placedAdjClips = [];
+            var videoTargets = selectedVideoClips;
+            var audioTargets = selectedAudioClips;
+            var executed = 0;
+
+            undoStart();
+            try {
+                if (useAdjustment && adjItem) {
+                    var ranges = [];
+                    var maxSelTrack = -1;
+                    for (var ti = 0; ti < selectedVideoClips.length; ti++) {
+                        var trIdx = findDomClipTrackIndex(selectedVideoClips[ti], seq, false);
+                        if (trIdx > maxSelTrack) maxSelTrack = trIdx;
+                    }
+
+                    if (align === "playhead") {
+                        var ctiSec = getPlayheadSec(seq);
+                        var phDur = fixedDurSec;
+                        if (durationMode !== "fixed" && selectedVideoClips.length > 0) {
+                            phDur = Math.max(frameDur, Number(selectedVideoClips[0].end.seconds) - Number(selectedVideoClips[0].start.seconds));
+                        }
+                        if (ctiSec < 0) {
+                            warnings.push("Camada de Ajuste ajustada para 00:00 (tempo negativo evitado).");
+                            ctiSec = 0;
+                        }
+                        ranges.push({
+                            startSec: ctiSec,
+                            endSec: ctiSec + phDur,
+                            minTrackIdx: maxSelTrack >= 0 ? (maxSelTrack + 1) : 0
+                        });
+                    } else if (scope === "span_selection") {
+                        var minStart = Number(selectedVideoClips[0].start.seconds);
+                        var maxEnd = Number(selectedVideoClips[0].end.seconds);
+                        for (var sp = 1; sp < selectedVideoClips.length; sp++) {
+                            var scs = Number(selectedVideoClips[sp].start.seconds);
+                            var sce = Number(selectedVideoClips[sp].end.seconds);
+                            if (scs < minStart) minStart = scs;
+                            if (sce > maxEnd) maxEnd = sce;
+                        }
+                        var spanDur = Math.max(frameDur, maxEnd - minStart);
+                        var targetSpanDur = durationMode === "fixed" ? fixedDurSec : spanDur;
+                        var spStart = minStart;
+                        if (align === "clip_end") spStart = maxEnd - targetSpanDur;
+                        else if (align === "cut_center") spStart = minStart - (targetSpanDur / 2);
+                        if (spStart < 0) {
+                            warnings.push("Camada de Ajuste ajustada para 00:00 (tempo negativo evitado).");
+                            spStart = 0;
+                        }
+                        ranges.push({
+                            startSec: spStart,
+                            endSec: spStart + targetSpanDur,
+                            minTrackIdx: maxSelTrack >= 0 ? (maxSelTrack + 1) : 1
+                        });
+                    } else {
+                        for (var pc = 0; pc < selectedVideoClips.length; pc++) {
+                            var vc = selectedVideoClips[pc];
+                            var vcStart = Number(vc.start.seconds);
+                            var vcEnd = Number(vc.end.seconds);
+                            var vcTrack = findDomClipTrackIndex(vc, seq, false);
+                            var vcDur = durationMode === "fixed" ? fixedDurSec : Math.max(frameDur, vcEnd - vcStart);
+                            var pcStart = vcStart;
+                            if (align === "clip_end") pcStart = vcEnd - vcDur;
+                            else if (align === "cut_center") pcStart = vcStart - (vcDur / 2);
+                            if (pcStart < 0) {
+                                warnings.push("Camada de Ajuste ajustada para 00:00 (tempo negativo evitado).");
+                                pcStart = 0;
+                            }
+                            ranges.push({
+                                startSec: pcStart,
+                                endSec: pcStart + vcDur,
+                                minTrackIdx: vcTrack >= 0 ? (vcTrack + 1) : 1
+                            });
+                        }
+                    }
+
+                    var firstPlaceError = "";
+                    for (var ri = 0; ri < ranges.length; ri++) {
+                        var rg = ranges[ri];
+                        var pRes = placeAdjustmentLayer(seq, adjItem, rg.minTrackIdx, rg.startSec, rg.endSec, frameDur, warnings);
+                        if (pRes.ok) {
+                            placedAdjClips.push(pRes.clip);
+                        } else if (!firstPlaceError) {
+                            firstPlaceError = pRes.error;
+                            if (placedAdjClips.length > 0) warnings.push(pRes.error);
+                        } else {
+                            warnings.push(pRes.error);
+                        }
+                    }
+                    if (placedAdjClips.length === 0) {
+                        return fail(firstPlaceError || "Não foi possível posicionar a Camada de Ajuste.");
+                    }
+                    videoTargets = placedAdjClips;
+                    audioTargets = selectedAudioClips;
+                }
+
+                for (var s = 0; s < steps.length; s++) {
+                    var st = steps[s];
+                    if (!st || st.enabled === false) continue;
+                    try {
+                        if (st.type === "adjustmentLayer") {
+                            // Handled automatically by useAdjustment above
+                            continue;
+                        } else if (st.type === "applyEffect") {
+                            var effIsAudio = st.mediaType === "audio";
+                            var effTargets = effIsAudio ? audioTargets : videoTargets;
+                            var effApplied = 0;
+                            for (var i = 0; i < effTargets.length; i++) {
+                                var er = applyEffectInternal(seq, effTargets[i], st.matchName, st.displayName || st.name, effIsAudio);
+                                if (er.ok) {
+                                    effApplied++;
+                                    executed++;
+                                } else {
+                                    warnings.push(er.error);
+                                }
+                            }
+                            if (effTargets.length === 0) {
+                                warnings.push("Nenhum clipe de " + (effIsAudio ? "áudio" : "vídeo") + " para o efeito '" + (st.displayName || st.name) + "'.");
+                            }
+                        } else if (st.type === "applyPreset") {
+                            if (st._missingPreset || !st.preset) {
+                                warnings.push("Preset não encontrado: " + (st.name || st.targetId || "sem nome"));
+                                continue;
+                            }
+                            var prComps = st.preset.components || [];
+                            var wantsVideo = false;
+                            var wantsAudio = false;
+                            for (var pc2 = 0; pc2 < prComps.length; pc2++) {
+                                if (prComps[pc2] && prComps[pc2].mediaType === "audio") wantsAudio = true;
+                                else wantsVideo = true;
+                            }
+                            var prTargets = [];
+                            if (wantsVideo) {
+                                for (var vt = 0; vt < videoTargets.length; vt++) prTargets.push(videoTargets[vt]);
+                            }
+                            if (wantsAudio) {
+                                for (var at = 0; at < audioTargets.length; at++) prTargets.push(audioTargets[at]);
+                            }
+                            if (prTargets.length === 0) {
+                                warnings.push("Nenhum clipe compatível para o preset '" + (st.name || st.preset.name || "") + "'.");
+                            } else {
+                                var prRes = applyPresetToClips(seq, prTargets, st.preset);
+                                if (prRes.appliedEffects > 0 || prRes.appliedParams > 0) {
+                                    executed++;
+                                }
+                                for (var pe = 0; pe < prRes.errors.length; pe++) {
+                                    warnings.push(prRes.errors[pe]);
+                                }
+                            }
+                        } else if (st.type === "applyTransition") {
+                            var trIsAudio = st.mediaType === "audio";
+                            var trTargets = trIsAudio ? audioTargets : videoTargets;
+                            for (var j = 0; j < trTargets.length; j++) {
+                                var tr = applyTransitionInternal(seq, trTargets[j], st.name, st.position, st.durationFrames, trIsAudio);
+                                if (tr.ok) executed++;
+                                else warnings.push(tr.error);
+                            }
+                            if (trTargets.length === 0) {
+                                warnings.push("Nenhum clipe de " + (trIsAudio ? "áudio" : "vídeo") + " para a transição '" + st.name + "'.");
+                            }
+                        } else if (st.type === "setMotion") {
+                            var motionApplied = 0;
+                            for (var mi = 0; mi < videoTargets.length; mi++) {
+                                var mr = applyMotionStep(videoTargets[mi], st.property, st.value);
+                                if (mr.ok) motionApplied++;
+                                else warnings.push(mr.error);
+                            }
+                            if (motionApplied > 0) executed++;
+                            else if (videoTargets.length === 0) {
+                                warnings.push("Nenhum clipe de vídeo para ajustar " + st.property + ".");
+                            }
+                        } else if (st.type === "setColorLabel") {
+                            var labelIdx = Number(st.colorIndex);
+                            if (!isNaN(labelIdx) && Math.floor(labelIdx) === labelIdx && labelIdx >= 0 && labelIdx <= 15) {
+                                var labelTargets = videoTargets.length > 0 ? videoTargets : clips;
+                                var labeled = 0;
+                                for (var k = 0; k < labelTargets.length; k++) {
+                                    if (labelTargets[k].projectItem && typeof labelTargets[k].projectItem.setColorLabel === "function") {
+                                        labelTargets[k].projectItem.setColorLabel(labelIdx);
+                                        labeled++;
+                                    }
+                                }
+                                if (labeled > 0) executed++;
+                            } else {
+                                warnings.push("Índice de cor inválido (esperado inteiro 0..15).");
+                            }
+                        } else if (st.type === "addMarker") {
+                            if (seq.markers && typeof seq.markers.createMarker === "function") {
+                                var markerTime = 0;
+                                if (videoTargets.length > 0) markerTime = Number(videoTargets[0].start.seconds);
+                                else if (clips.length > 0) markerTime = Number(clips[0].start.seconds);
+                                else markerTime = getPlayheadSec(seq);
+                                var m = seq.markers.createMarker(markerTime);
+                                if (m) {
+                                    m.name = String(st.name || "Augustinus");
+                                    if (st.comments) m.comments = String(st.comments);
+                                    executed++;
+                                }
+                            } else {
+                                warnings.push("Coleção de marcadores indisponível nesta sequência.");
+                            }
+                        }
+                    } catch (eStep) {
+                        warnings.push("Etapa '" + st.type + "': " + eStep.message);
+                    }
+                }
+            } finally {
+                undoEnd();
+            }
+
+            if (executed === 0 && placedAdjClips.length === 0) {
+                return fail(warnings.length ? warnings[0] : "Nenhuma etapa compatível foi executada na macro.");
+            }
+            return ok({
+                executedSteps: executed,
+                placedAdjustmentLayers: placedAdjClips.length,
+                warnings: warnings,
+                name: macro.name || "Macro"
+            });
         } catch (e) {
-            undoEnd();
             return fail(e.message);
         }
     }

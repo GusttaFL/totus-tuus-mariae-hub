@@ -764,8 +764,8 @@ test("3. Macros & Snapshot edge cases in virtual host", function () {
 
   var macRes = ppro.call("runMacro", {
     name: "Complex Macro",
+    targetMode: "clip",
     steps: [
-      { type: "adjustmentLayer", enabled: true },
       { type: "applyEffect", mediaType: "video", matchName: "AE.ADBE Gaussian Blur 2", displayName: "Gaussian Blur", enabled: true },
       { type: "applyEffect", mediaType: "video", matchName: "AE.ADBE Drop Shadow", displayName: "Drop Shadow", enabled: false },
       { type: "applyTransition", mediaType: "video", name: "Cross Dissolve", position: "start", durationFrames: 12, enabled: true },
@@ -779,7 +779,7 @@ test("3. Macros & Snapshot edge cases in virtual host", function () {
   assert.equal(ppro.qeClips.v1c1.appliedEffects.length, 1, "Disabled step must be skipped");
   assert.equal(ppro.clips.v1c1.projectItem.colorLabel, 4);
   assert.equal(ppro.markersCreated.length, 1);
-  assert.ok(macRes.data.warnings.length >= 2);
+  assert.ok(macRes.data.warnings.length >= 1);
 
   // Snapshot PNG single extension + auto-import creates Bin
   var snapDir = path.join(dir, "snaps");
@@ -835,11 +835,12 @@ test("4. Real bg/app.js loopback server: all slots, config validation, security 
     assert.equal(applySlot8.status, 200);
     assert.equal(applySlot8.body.ok, true);
 
-    // Apply default Slot #9 (MACRO)
+    // Apply default Slot #9 (MACRO — now uses real smart Adjustment Layer; verify clean failure when project has no Adj Layer)
     var slot9 = slotsRes.body.slots.banks[0].slots[8];
     var applySlot9 = await httpReq(bg.port, "POST", "/api/apply", { token: bg.token, body: slot9 });
     assert.equal(applySlot9.status, 200);
-    assert.equal(applySlot9.body.ok, true);
+    assert.equal(applySlot9.body.ok, false);
+    assert.match(applySlot9.body.error, /Nenhuma Camada de Ajuste/i);
 
     // Reject EMPTY slot
     var applyEmpty = await httpReq(bg.port, "POST", "/api/apply", { token: bg.token, body: { type: "EMPTY" } });

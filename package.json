@@ -6,7 +6,7 @@
   "scripts": {
     "sync": "node scripts/sync-plugin-assets.js",
     "build:overlay": "powershell -NoProfile -ExecutionPolicy Bypass -File packages/overlay-host/build-overlay.ps1",
-    "test": "node --test tests/security.test.js tests/prfpset-parser.test.js tests/storage-and-themes.test.js tests/hub-manager.test.js tests/search.test.js tests/virtual-editing-e2e.test.js",
+    "test": "node --test tests/security.test.js tests/prfpset-parser.test.js tests/storage-and-themes.test.js tests/hub-manager.test.js tests/search.test.js tests/virtual-editing-e2e.test.js tests/macro-extreme.test.js",
     "audit": "node tests/syntax-and-privacy-audit.js",
     "package:augustinus": "node scripts/package-plugin.js augustinus",
     "install:augustinus": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-local.ps1",

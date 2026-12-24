@@ -329,8 +329,14 @@
     setStatus("Aplicando " + displayName + "...");
     apiCall("POST", "/api/apply", item).then(function (resp) {
       if (resp.body && resp.body.ok) {
-        setStatus("✓ Aplicado: " + displayName, "ttm-status-ok");
-        setTimeout(function () { nativeAction("hide"); }, 220);
+        var warnList = (resp.body.data && Array.isArray(resp.body.data.warnings)) ? resp.body.data.warnings : [];
+        if (warnList.length > 0) {
+          setStatus("✓ Aplicado (" + warnList.length + " aviso(s))", "ttm-status-warn");
+          setTimeout(function () { nativeAction("hide"); }, 950);
+        } else {
+          setStatus("✓ Aplicado: " + displayName, "ttm-status-ok");
+          setTimeout(function () { nativeAction("hide"); }, 220);
+        }
       } else {
         setStatus("Erro: " + ((resp.body && resp.body.error) || "falha"), "ttm-status-err");
       }

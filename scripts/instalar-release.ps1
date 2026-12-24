@@ -1,7 +1,7 @@
 param(
   [string]$ExtensionsDir = "",
   [string]$LocalZipPath = "",
-  [string]$ExpectedSha256 = "898800a0d7deded0cf0e079a77d4fa71f083d9528536acf1fd8afe99c66e4c95",
+  [string]$ExpectedSha256 = "b28af6db8797db910e9e8aa8a9e8eae351add8c7230e03cc2855f6e530662f97",
   [switch]$SkipRegistry,
   [switch]$SkipOverlayKill
 )
