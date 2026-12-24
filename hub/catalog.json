@@ -12,11 +12,11 @@
       "fileName": "com.totustuusmariae.augustinus-1.0.0.zip",
       "description": "Console rápido (Ctrl+Espaço) com 5 bancos × 9 slots, Meus Presets unificados, importador .prfpset, macros e snapshot com auto-import.",
       "downloadUrl": "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/augustinus-v1.0.0/com.totustuusmariae.augustinus-1.0.0.zip",
-      "sha256": "b28af6db8797db910e9e8aa8a9e8eae351add8c7230e03cc2855f6e530662f97",
+      "sha256": "792b46b246847238acf4d78b432d1a9e15dc698e43efdb9b33be547dfdc5a0c4",
       "changelog": [
-        "Novo Construtor Visual de Macros (zero emojis, bordas retas, resumo em português simples, 6 tipos de etapa e 5 modelos prontos).",
-        "Motor inteligente de Camada de Ajuste (reaproveita EN/PT-BR/ES/FR/DE, importa .prproj modelo, duração fixa/clipe, alinhamento e proteção multi-trilha não-destrutiva).",
-        "Validação estrita de macros no storage, backup atômico e hidratação de presets no bridge."
+        "Filtro de Macros nos Slots sempre sincronizado + botão Limpar busca.",
+        "Seletor visual de Banco (1-5) × Slot (1-9) e sigla no botão Enviar p/ Slot.",
+        "Duração da Camada de Ajuste em segundos no formato HH:MM:SS (até 6h), alinhada por ticks com fallback de outPoint e aliases PT-BR/EN."
       ]
     }
   ]

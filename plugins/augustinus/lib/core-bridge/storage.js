@@ -588,17 +588,18 @@ function validateMacro(rawMacro) {
       }
       adj.durationMode = ra.durationMode;
     }
-    if (ra.durationValue !== undefined) {
-      if (typeof ra.durationValue !== "number" || !isFinite(ra.durationValue) || ra.durationValue <= 0 || ra.durationValue > 3600) {
-        return { ok: false, error: "durationValue deve ser número entre >0 e 3600." };
-      }
-      adj.durationValue = ra.durationValue;
-    }
     if (ra.durationUnit !== undefined) {
       if (typeof ra.durationUnit !== "string" || !ALLOWED_ADJ_UNITS[ra.durationUnit]) {
         return { ok: false, error: "durationUnit inválido (use 'frames' ou 'seconds')." };
       }
       adj.durationUnit = ra.durationUnit;
+    }
+    if (ra.durationValue !== undefined) {
+      var maxDur = adj.durationUnit === "seconds" ? 21600 : 36000;
+      if (typeof ra.durationValue !== "number" || !isFinite(ra.durationValue) || ra.durationValue <= 0 || ra.durationValue > maxDur) {
+        return { ok: false, error: "durationValue deve ser número entre >0 e " + maxDur + " (" + adj.durationUnit + ")." };
+      }
+      adj.durationValue = ra.durationValue;
     }
     if (ra.align !== undefined) {
       if (typeof ra.align !== "string" || !ALLOWED_ADJ_ALIGNS[ra.align]) {

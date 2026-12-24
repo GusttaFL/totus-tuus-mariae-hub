@@ -30,12 +30,17 @@
     selectedSlot: 0,
     pickerCategory: "ALL",
     catalogItems: [],
+    rawCatalog: null,
+    externalCommands: [],
     premierePresets: [],
     presets: [],
     macros: [],
     config: null,
     themesPayload: null,
     accent2Override: "#6b38a3",
+    slotPickerMacroId: null,
+    slotPickerBank: 0,
+    slotPickerCode: "",
     macroDraft: {
       editingId: null,
       targetMode: "clip",
@@ -91,6 +96,9 @@
       sec.classList.toggle("is-active", sec.id === "tab-" + name);
     });
     updateTabArtwork(name);
+    if (name === "slots") {
+      syncCatalogAndPickers();
+    }
   }
 
   function getInitialTab() {
@@ -292,8 +300,10 @@
       var catalog = rs[2] && rs[2].ok ? rs[2].catalog : null;
       var pproPresets = rs[2] && rs[2].ok ? (rs[2].premierePresets || []) : [];
       var extCmds = rs[2] && rs[2].ok ? (rs[2].externalCommands || []) : [];
-      rebuildPickerCatalog(catalog, pproPresets, state.presets, state.macros, extCmds);
-      renderSlotPicker();
+      state.rawCatalog = catalog;
+      state.premierePresets = pproPresets;
+      state.externalCommands = extCmds;
+      syncCatalogAndPickers();
       renderPresets();
 
       if (rs[5] && rs[5].ok && rs[5].config) {
@@ -379,24 +389,57 @@
     document.getElementById("sl-bg-img").value = cur.bgImage || "";
   }
 
+  function syncCatalogAndPickers() {
+    rebuildPickerCatalog(state.rawCatalog, state.premierePresets, state.presets, state.macros, state.externalCommands);
+    renderSlotPicker();
+    if (state.macroDraft && state.macroDraft.pickerKind) {
+      renderMacroPickerItems();
+    }
+  }
+
   function renderSlotPicker() {
     var listEl = document.getElementById("sl-picker-list");
     var countEl = document.getElementById("sl-picker-count");
     if (!listEl || !window.TTMSearch) return;
-    var q = document.getElementById("sl-picker-search").value.trim();
+    var searchInput = document.getElementById("sl-picker-search");
+    var q = searchInput ? searchInput.value.trim() : "";
     var res = window.TTMSearch.searchCatalog(q, state.catalogItems, {
       category: state.pickerCategory,
       maxResults: 60
     });
-    countEl.textContent = res.totalMatched + " itens";
+    if (countEl) countEl.textContent = res.totalMatched + " itens";
     listEl.innerHTML = "";
 
     if (!res.flat.length) {
       var empty = document.createElement("div");
       empty.style.padding = "10px";
+      empty.style.display = "flex";
+      empty.style.alignItems = "center";
+      empty.style.justifyContent = "space-between";
+      empty.style.gap = "8px";
+      empty.style.flexWrap = "wrap";
       empty.className = "ttm-muted";
       empty.style.fontSize = "11.5px";
-      empty.textContent = "Nenhum efeito/preset encontrado.";
+      var msg = document.createElement("span");
+      if (q) {
+        var catNames = { ALL: "Todos", MY_PRESETS: "Meus Presets", FX_VIDEO: "Video", FX_AUDIO: "Audio", TRANS: "Transicoes", MACRO: "Macros" };
+        msg.textContent = "Nenhum item em \"" + (catNames[state.pickerCategory] || state.pickerCategory) + "\" para \"" + q + "\".";
+        empty.appendChild(msg);
+        var clearBtn = document.createElement("button");
+        clearBtn.type = "button";
+        clearBtn.className = "ttm-btn p-chip";
+        clearBtn.textContent = "Limpar busca";
+        clearBtn.addEventListener("click", function () {
+          if (searchInput) searchInput.value = "";
+          renderSlotPicker();
+        });
+        empty.appendChild(clearBtn);
+      } else {
+        msg.textContent = state.pickerCategory === "MACRO"
+          ? "Nenhuma macro salva ainda. Crie uma na aba Macros."
+          : "Nenhum efeito/preset encontrado.";
+        empty.appendChild(msg);
+      }
       listEl.appendChild(empty);
       return;
     }
@@ -610,6 +653,109 @@
     el.textContent = "Modelo .prproj: " + (parts[parts.length - 1] || tpl);
   }
 
+  function pad2Time(n) {
+    var v = Math.floor(Math.max(0, Number(n) || 0));
+    return v < 10 ? ("0" + v) : String(v);
+  }
+
+  function formatSecondsToHms(totalSec) {
+    var s = Math.round(Number(totalSec));
+    if (isNaN(s) || !isFinite(s) || s < 0) s = 0;
+    var hh = Math.floor(s / 3600);
+    var mm = Math.floor((s % 3600) / 60);
+    var ss = s % 60;
+    return pad2Time(hh) + ":" + pad2Time(mm) + ":" + pad2Time(ss);
+  }
+
+  function formatSecondsHuman(totalSec) {
+    var s = Math.round(Number(totalSec));
+    if (isNaN(s) || !isFinite(s) || s <= 0) return "0 s";
+    var hh = Math.floor(s / 3600);
+    var mm = Math.floor((s % 3600) / 60);
+    var ss = s % 60;
+    var parts = [];
+    if (hh > 0) parts.push(hh + " h");
+    if (mm > 0) parts.push(mm + " min");
+    if (ss > 0 || !parts.length) parts.push(pad2Time(ss) + " s");
+    return parts.join(" ");
+  }
+
+  function parseHmsToSeconds(raw) {
+    var str = String(raw === undefined || raw === null ? "" : raw).trim();
+    if (!str) return { ok: false, error: "Informe a duracao no formato 00:00:00 (h:m:s)." };
+    var total = 0;
+    if (/^\d+$/.test(str)) {
+      total = Number(str);
+    } else if (/^\d{1,2}:\d{1,2}$/.test(str)) {
+      var p2 = str.split(":");
+      var m2 = Number(p2[0]);
+      var s2 = Number(p2[1]);
+      if (s2 >= 60) return { ok: false, error: "Segundos devem ser entre 00 e 59 (ex: 00:01:05)." };
+      total = m2 * 60 + s2;
+    } else if (/^\d{1,2}:\d{1,2}:\d{1,2}$/.test(str)) {
+      var p3 = str.split(":");
+      var h3 = Number(p3[0]);
+      var m3 = Number(p3[1]);
+      var s3 = Number(p3[2]);
+      if (m3 >= 60 || s3 >= 60) return { ok: false, error: "Minutos e segundos devem ser entre 00 e 59 (ex: 00:01:05)." };
+      total = h3 * 3600 + m3 * 60 + s3;
+    } else {
+      return { ok: false, error: "Formato invalido. Use 00:00:00 (horas:minutos:segundos)." };
+    }
+    if (!isFinite(total) || total <= 0) {
+      return { ok: false, error: "A duracao deve ser maior que 00:00:00." };
+    }
+    if (total > 21600) {
+      return { ok: false, error: "Duracao maxima permitida: 06:00:00 (6 horas)." };
+    }
+    return { ok: true, seconds: total, formatted: formatSecondsToHms(total) };
+  }
+
+  function renderMacroQuickChips() {
+    var row = document.getElementById("mc-adj-quick-row");
+    if (!row) return;
+    var unit = state.macroDraft.adjustment.durationUnit;
+    var presets = unit === "seconds"
+      ? [
+        { label: "1s", val: 1 },
+        { label: "2s", val: 2 },
+        { label: "5s", val: 5 },
+        { label: "10s", val: 10 },
+        { label: "1m", val: 60 }
+      ]
+      : [
+        { label: "8f", val: 8 },
+        { label: "15f", val: 15 },
+        { label: "30f", val: 30 },
+        { label: "60f", val: 60 }
+      ];
+    row.innerHTML = "";
+    presets.forEach(function (item) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "mc-chip" + (Number(state.macroDraft.adjustment.durationValue) === item.val ? " is-active" : "");
+      b.textContent = item.label;
+      b.title = unit === "seconds" ? formatSecondsToHms(item.val) : (item.val + " frames");
+      b.addEventListener("click", function () {
+        state.macroDraft.adjustment.durationMode = "fixed";
+        state.macroDraft.adjustment.durationValue = item.val;
+        updateMacroTargetUI();
+      });
+      row.appendChild(b);
+    });
+  }
+
+  function updateMacroDurationHint() {
+    var hintEl = document.getElementById("mc-adj-dur-hint");
+    if (!hintEl) return;
+    var adj = state.macroDraft.adjustment;
+    if (adj.durationUnit === "seconds") {
+      hintEl.textContent = "Formato 00:00:00 (h:m:s) • atual: " + formatSecondsHuman(adj.durationValue);
+    } else {
+      hintEl.textContent = "Frames inteiros (ex: " + Math.round(Number(adj.durationValue) || 15) + " frames)";
+    }
+  }
+
   function updateMacroTargetUI() {
     var d = state.macroDraft;
     Array.prototype.forEach.call(document.querySelectorAll("[data-mctarget]"), function (btn) {
@@ -624,14 +770,31 @@
     var fixedRow = document.getElementById("mc-adj-fixed-row");
     if (fixedRow) fixedRow.style.display = d.adjustment.durationMode === "fixed" ? "flex" : "none";
 
+    var isSec = d.adjustment.durationUnit === "seconds";
     var durValEl = document.getElementById("mc-adj-dur-val");
-    if (durValEl) durValEl.value = String(d.adjustment.durationValue);
+    if (durValEl) {
+      durValEl.style.display = isSec ? "none" : "block";
+      if (!isSec) durValEl.value = String(Math.round(Number(d.adjustment.durationValue) || 15));
+    }
+    var durHmsEl = document.getElementById("mc-adj-dur-hms");
+    if (durHmsEl) {
+      durHmsEl.style.display = isSec ? "block" : "none";
+      if (isSec) durHmsEl.value = formatSecondsToHms(d.adjustment.durationValue);
+    }
     var durUnitEl = document.getElementById("mc-adj-dur-unit");
     if (durUnitEl) durUnitEl.value = d.adjustment.durationUnit;
+    updateMacroDurationHint();
+    renderMacroQuickChips();
 
     Array.prototype.forEach.call(document.querySelectorAll("[data-adj-align]"), function (btn) {
       btn.classList.toggle("is-active", btn.getAttribute("data-adj-align") === d.adjustment.align);
     });
+    var isPlayhead = d.adjustment.align === "playhead";
+    var scopeWrap = document.getElementById("mc-adj-scope-wrap");
+    if (scopeWrap) scopeWrap.style.display = isPlayhead ? "none" : "flex";
+    var phNote = document.getElementById("mc-adj-playhead-note");
+    if (phNote) phNote.style.display = isPlayhead ? "block" : "none";
+
     Array.prototype.forEach.call(document.querySelectorAll("[data-adj-scope]"), function (btn) {
       btn.classList.toggle("is-active", btn.getAttribute("data-adj-scope") === d.adjustment.scope);
     });
@@ -695,9 +858,12 @@
     }
     var targetPhrase = "Direto no(s) clipe(s) selecionado(s) na timeline";
     if (d.targetMode === "adjustment") {
-      var durTxt = d.adjustment.durationMode === "fixed"
-        ? (d.adjustment.durationValue + " " + (d.adjustment.durationUnit === "seconds" ? "s" : "frames"))
-        : "mesma duracao do clipe";
+      var durTxt = "mesma duracao do clipe";
+      if (d.adjustment.durationMode === "fixed") {
+        durTxt = d.adjustment.durationUnit === "seconds"
+          ? (formatSecondsToHms(d.adjustment.durationValue) + " (" + formatSecondsHuman(d.adjustment.durationValue) + ")")
+          : (Math.round(Number(d.adjustment.durationValue) || 15) + " frames");
+      }
       var alignMap = {
         clip_start: "no inicio do clipe",
         cut_center: "centralizada no corte",
@@ -705,7 +871,9 @@
         playhead: "na agulha (Playhead)"
       };
       targetPhrase = "Cria/reaproveita Camada de Ajuste (" + durTxt + ", " + (alignMap[d.adjustment.align] || "no inicio") + ")";
-      if (d.adjustment.scope === "span_selection") targetPhrase += " cobrindo todos os clipes";
+      if (d.adjustment.align !== "playhead" && d.adjustment.scope === "span_selection") {
+        targetPhrase += " cobrindo todos os clipes";
+      }
       if (d.adjustment.fallbackToClip) targetPhrase += " [fallback: clipe]";
     }
     if (!active.length) {
@@ -1102,8 +1270,26 @@
     if (!name) return { ok: false, error: "Informe um nome para a macro." };
     var d = state.macroDraft;
     var durVal = Number(d.adjustment.durationValue);
-    if (isNaN(durVal) || !isFinite(durVal) || durVal <= 0 || durVal > 3600) {
-      return { ok: false, error: "Duracao da Camada de Ajuste deve ser entre 1 e 3600." };
+    var durUnit = d.adjustment.durationUnit === "seconds" ? "seconds" : "frames";
+    if (d.targetMode === "adjustment" && d.adjustment.durationMode === "fixed") {
+      if (durUnit === "seconds") {
+        var hmsEl = document.getElementById("mc-adj-dur-hms");
+        var hmsParsed = parseHmsToSeconds(hmsEl ? hmsEl.value : formatSecondsToHms(durVal));
+        if (!hmsParsed.ok) return { ok: false, error: hmsParsed.error };
+        durVal = hmsParsed.seconds;
+        d.adjustment.durationValue = durVal;
+        if (hmsEl) hmsEl.value = hmsParsed.formatted;
+      } else {
+        var frEl = document.getElementById("mc-adj-dur-val");
+        var frRaw = frEl ? Number(frEl.value) : durVal;
+        if (isNaN(frRaw) || !isFinite(frRaw) || Math.floor(frRaw) !== frRaw || frRaw < 1 || frRaw > 36000) {
+          return { ok: false, error: "Frames devem ser numero inteiro entre 1 e 36000." };
+        }
+        durVal = frRaw;
+        d.adjustment.durationValue = durVal;
+      }
+    } else if (isNaN(durVal) || !isFinite(durVal) || durVal <= 0 || durVal > (durUnit === "seconds" ? 21600 : 36000)) {
+      durVal = durUnit === "seconds" ? 5 : 15;
     }
     var steps = d.steps.filter(function (s) { return s.type !== "adjustmentLayer"; });
     if (!steps.length && d.targetMode !== "adjustment") {
@@ -1119,7 +1305,7 @@
         adjustment: {
           durationMode: d.adjustment.durationMode,
           durationValue: durVal,
-          durationUnit: d.adjustment.durationUnit,
+          durationUnit: durUnit,
           align: d.adjustment.align,
           scope: d.adjustment.scope,
           fallbackToClip: Boolean(d.adjustment.fallbackToClip)
@@ -1215,29 +1401,18 @@
       var slotBtn = document.createElement("button");
       slotBtn.type = "button";
       slotBtn.className = "mc-btn mc-btn-sm";
-      slotBtn.textContent = "Enviar p/ Slot";
+      slotBtn.textContent = state.slotPickerMacroId === m.id ? "Fechar Slot" : "Enviar p/ Slot";
       slotBtn.addEventListener("click", function () {
-        var bank = state.banks[state.activeBank];
-        if (!bank) return showMacroFeedback("Nenhum banco de slots carregado.", "err");
-        var code = (window.TTMSearch && window.TTMSearch.suggestSlotCode)
-          ? window.TTMSearch.suggestSlotCode(m.name)
-          : m.name.replace(/[^a-zA-Z0-9]/g, "").toUpperCase().slice(0, 3) || "MAC";
-        bank.slots[state.selectedSlot] = {
-          code: code,
-          type: "MACRO",
-          mediaType: "video",
-          label: m.name,
-          targetId: m.id,
-          bgImage: ""
-        };
-        apiCall("POST", "/api/slots", { banks: state.banks }).then(function (r) {
-          if (r && r.ok) {
-            renderSlotsTab();
-            showMacroFeedback("Macro enviada para Banco " + (state.activeBank + 1) + " • Slot #" + (state.selectedSlot + 1) + ".");
-          } else {
-            showMacroFeedback("Erro ao salvar slot: " + ((r && r.error) || "falha"), "err");
-          }
-        });
+        if (state.slotPickerMacroId === m.id) {
+          state.slotPickerMacroId = null;
+        } else {
+          state.slotPickerMacroId = m.id;
+          state.slotPickerBank = state.activeBank || 0;
+          state.slotPickerCode = (window.TTMSearch && window.TTMSearch.suggestSlotCode)
+            ? window.TTMSearch.suggestSlotCode(m.name)
+            : (m.name.replace(/[^a-zA-Z0-9]/g, "").toUpperCase().slice(0, 4) || "MAC");
+        }
+        renderMacros();
       });
 
       var delBtn = document.createElement("button");
@@ -1245,16 +1420,21 @@
       delBtn.className = "mc-btn mc-btn-sm";
       delBtn.textContent = "Remover";
       delBtn.addEventListener("click", function () {
-        state.macros.splice(i, 1);
-        if (state.macroDraft.editingId === m.id) {
-          state.macroDraft.editingId = null;
-          updateMacroTargetUI();
-        }
-        apiCall("POST", "/api/macros", { items: state.macros }).then(function (r) {
+        delBtn.disabled = true;
+        var nextItems = state.macros.filter(function (item) { return item && item.id !== m.id; });
+        apiCall("POST", "/api/macros", { items: nextItems }).then(function (r) {
           if (r && r.ok) {
+            state.macros = (r.macros && r.macros.items) ? r.macros.items : nextItems;
+            if (state.macroDraft.editingId === m.id) {
+              state.macroDraft.editingId = null;
+              updateMacroTargetUI();
+            }
+            if (state.slotPickerMacroId === m.id) state.slotPickerMacroId = null;
             renderMacros();
+            syncCatalogAndPickers();
             showMacroFeedback("Macro removida.");
           } else {
+            delBtn.disabled = false;
             showMacroFeedback("Erro ao remover: " + ((r && r.error) || "falha"), "err");
           }
         });
@@ -1267,6 +1447,111 @@
 
       card.appendChild(top);
       card.appendChild(actions);
+
+      if (state.slotPickerMacroId === m.id) {
+        var pop = document.createElement("div");
+        pop.className = "mc-slot-popover";
+
+        var popTop = document.createElement("div");
+        popTop.className = "p-row";
+        var popTitle = document.createElement("strong");
+        popTitle.style.fontSize = "10.5px";
+        popTitle.style.color = "var(--ttm-accent)";
+        popTitle.textContent = "Escolha o Banco e o Slot (1 a 9)";
+        var codeWrap = document.createElement("div");
+        codeWrap.style.display = "flex";
+        codeWrap.style.alignItems = "center";
+        codeWrap.style.gap = "5px";
+        var codeLbl = document.createElement("span");
+        codeLbl.className = "ttm-muted";
+        codeLbl.style.fontSize = "10px";
+        codeLbl.textContent = "Sigla:";
+        var codeInp = document.createElement("input");
+        codeInp.type = "text";
+        codeInp.maxLength = 4;
+        codeInp.className = "ttm-input ttm-mono";
+        codeInp.style.width = "58px";
+        codeInp.style.padding = "3px 6px";
+        codeInp.style.fontSize = "10.5px";
+        codeInp.style.borderRadius = "3px";
+        codeInp.value = state.slotPickerCode || "MAC";
+        codeInp.addEventListener("input", function () {
+          state.slotPickerCode = codeInp.value.toUpperCase().slice(0, 4);
+        });
+        codeWrap.appendChild(codeLbl);
+        codeWrap.appendChild(codeInp);
+        popTop.appendChild(popTitle);
+        popTop.appendChild(codeWrap);
+        pop.appendChild(popTop);
+
+        var bankRow = document.createElement("div");
+        bankRow.className = "p-chips";
+        for (var bi = 0; bi < 5; bi++) {
+          (function (bankIdx) {
+            var bk = state.banks[bankIdx];
+            var bBtn = document.createElement("button");
+            bBtn.type = "button";
+            bBtn.className = "mc-chip" + (state.slotPickerBank === bankIdx ? " is-active" : "");
+            bBtn.textContent = (bankIdx + 1) + " • " + ((bk && bk.name) ? bk.name : ("Banco " + (bankIdx + 1)));
+            bBtn.addEventListener("click", function () {
+              state.slotPickerBank = bankIdx;
+              renderMacros();
+            });
+            bankRow.appendChild(bBtn);
+          })(bi);
+        }
+        pop.appendChild(bankRow);
+
+        var miniGrid = document.createElement("div");
+        miniGrid.className = "mc-slot-mini-grid";
+        var targetBankObj = state.banks[state.slotPickerBank] || { name: ("Banco " + (state.slotPickerBank + 1)), slots: [] };
+        for (var si = 0; si < 9; si++) {
+          (function (slotIdx) {
+            var cur = (targetBankObj.slots && targetBankObj.slots[slotIdx]) || { code: "SL" + (slotIdx + 1), type: "EMPTY", label: "Livre" };
+            var isOccupied = cur.type && cur.type !== "EMPTY";
+            var sBtn = document.createElement("button");
+            sBtn.type = "button";
+            sBtn.className = "mc-slot-mini-btn" + (isOccupied ? " is-occupied" : "");
+            sBtn.title = isOccupied ? ("Ocupado: " + (cur.label || cur.code) + " (clique para substituir)") : ("Slot #" + (slotIdx + 1) + " livre");
+            var sc = document.createElement("span");
+            sc.textContent = cur.code || ("S" + (slotIdx + 1));
+            var sn = document.createElement("span");
+            sn.className = "mc-slot-mini-num";
+            sn.textContent = "#" + (slotIdx + 1);
+            sBtn.appendChild(sc);
+            sBtn.appendChild(sn);
+            sBtn.addEventListener("click", function () {
+              var chosenBank = state.banks[state.slotPickerBank];
+              if (!chosenBank) return showMacroFeedback("Banco de slots indisponivel.", "err");
+              var finalCode = (codeInp.value || state.slotPickerCode || "MAC").trim().toUpperCase().slice(0, 4) || "MAC";
+              chosenBank.slots[slotIdx] = {
+                code: finalCode,
+                type: "MACRO",
+                mediaType: "video",
+                label: m.name,
+                targetId: m.id,
+                bgImage: ""
+              };
+              apiCall("POST", "/api/slots", { banks: state.banks }).then(function (r) {
+                if (r && r.ok) {
+                  state.activeBank = state.slotPickerBank;
+                  state.selectedSlot = slotIdx;
+                  state.slotPickerMacroId = null;
+                  renderSlotsTab();
+                  renderMacros();
+                  showMacroFeedback("Macro '" + m.name + "' salva em Banco " + (state.activeBank + 1) + " • Slot #" + (slotIdx + 1) + " (" + finalCode + ").");
+                } else {
+                  showMacroFeedback("Erro ao salvar slot: " + ((r && r.error) || "falha"), "err");
+                }
+              });
+            });
+            miniGrid.appendChild(sBtn);
+          })(si);
+        }
+        pop.appendChild(miniGrid);
+        card.appendChild(pop);
+      }
+
       list.appendChild(card);
     });
   }
@@ -1308,31 +1593,51 @@
       });
     });
 
-    Array.prototype.forEach.call(document.querySelectorAll("[data-adj-quick]"), function (btn) {
-      btn.addEventListener("click", function () {
-        var raw = String(btn.getAttribute("data-adj-quick") || "15:frames").split(":");
-        state.macroDraft.adjustment.durationMode = "fixed";
-        state.macroDraft.adjustment.durationValue = Number(raw[0]) || 15;
-        state.macroDraft.adjustment.durationUnit = raw[1] === "seconds" ? "seconds" : "frames";
-        updateMacroTargetUI();
-      });
-    });
-
     var durValEl = document.getElementById("mc-adj-dur-val");
     if (durValEl) {
       durValEl.addEventListener("input", function () {
-        var v = Number(durValEl.value);
-        if (!isNaN(v) && isFinite(v) && v > 0 && v <= 3600) {
+        var v = Math.round(Number(durValEl.value));
+        if (!isNaN(v) && isFinite(v) && v >= 1 && v <= 36000) {
           state.macroDraft.adjustment.durationValue = v;
+          updateMacroDurationHint();
+          renderMacroQuickChips();
           updateMacroSummary();
         }
       });
     }
+    var durHmsEl = document.getElementById("mc-adj-dur-hms");
+    if (durHmsEl) {
+      durHmsEl.addEventListener("input", function () {
+        var parsed = parseHmsToSeconds(durHmsEl.value);
+        if (parsed.ok) {
+          state.macroDraft.adjustment.durationValue = parsed.seconds;
+          updateMacroDurationHint();
+          renderMacroQuickChips();
+          updateMacroSummary();
+        }
+      });
+      var normalizeHms = function () {
+        var parsed = parseHmsToSeconds(durHmsEl.value);
+        if (parsed.ok) {
+          state.macroDraft.adjustment.durationValue = parsed.seconds;
+          durHmsEl.value = parsed.formatted;
+          updateMacroDurationHint();
+          renderMacroQuickChips();
+          updateMacroSummary();
+        }
+      };
+      durHmsEl.addEventListener("change", normalizeHms);
+      durHmsEl.addEventListener("blur", normalizeHms);
+    }
     var durUnitEl = document.getElementById("mc-adj-dur-unit");
     if (durUnitEl) {
       durUnitEl.addEventListener("change", function () {
-        state.macroDraft.adjustment.durationUnit = durUnitEl.value === "seconds" ? "seconds" : "frames";
-        updateMacroSummary();
+        var nextUnit = durUnitEl.value === "seconds" ? "seconds" : "frames";
+        if (nextUnit !== state.macroDraft.adjustment.durationUnit) {
+          state.macroDraft.adjustment.durationUnit = nextUnit;
+          state.macroDraft.adjustment.durationValue = nextUnit === "seconds" ? 5 : 15;
+          updateMacroTargetUI();
+        }
       });
     }
 
@@ -1481,6 +1786,7 @@
             state.macroDraft.editingId = built.macro.id;
             updateMacroTargetUI();
             renderMacros();
+            syncCatalogAndPickers();
             showMacroFeedback("Macro '" + built.macro.name + "' salva.");
             logLine("Macro '" + built.macro.name + "' salva.");
           } else {

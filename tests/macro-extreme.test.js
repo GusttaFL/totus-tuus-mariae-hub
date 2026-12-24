@@ -1305,7 +1305,8 @@ test("extreme-macro 6: zero emojis in Macros UI, full headless builder flow & ov
       "th-tracery-range", "th-tr-label", "th-accent", "th-bar-art", "th-ornaments", "th-animations", "rec-log",
       "rec-restart", "rec-show", "rec-reload-fx", "rec-reconnect", "sl-prev", "sl-next", "sl-save", "pr-browse",
       "cfg-browse-snap", "pr-capture", "pr-import", "cfg-save", "th-apply", "pr-name", "pr-anchor", "pr-file-path",
-      "mc-name", "mc-editing-bar", "mc-cancel-edit", "mc-adj-box", "mc-adj-fixed-row", "mc-adj-dur-val", "mc-adj-dur-unit",
+      "mc-name", "mc-editing-bar", "mc-cancel-edit", "mc-adj-box", "mc-adj-fixed-row", "mc-adj-dur-val", "mc-adj-dur-hms",
+      "mc-adj-dur-unit", "mc-adj-dur-hint", "mc-adj-quick-row", "mc-adj-scope-wrap", "mc-adj-playhead-note",
       "mc-adj-fallback", "mc-tpl-status", "mc-adj-browse-tpl", "mc-picker-drawer", "mc-picker-title", "mc-picker-close",
       "mc-picker-search", "mc-picker-list", "mc-step-count", "mc-steps-list", "mc-live-summary", "mc-test-run",
       "mc-clear", "mc-save", "mc-feedback", "mc-saved-count", "mc-list"
@@ -1322,10 +1323,11 @@ test("extreme-macro 6: zero emojis in Macros UI, full headless builder flow & ov
     makeButtons("[data-mctpl]", "data-mctpl", ["zoom", "adjBlur", "look", "voice", "blank"]);
     makeButtons("[data-mctarget]", "data-mctarget", ["clip", "adjustment"]);
     makeButtons("[data-adj-dur]", "data-adj-dur", ["clip", "fixed"]);
-    makeButtons("[data-adj-quick]", "data-adj-quick", ["8:frames", "15:frames", "1:seconds", "2:seconds", "3:seconds"]);
     makeButtons("[data-adj-align]", "data-adj-align", ["clip_start", "cut_center", "clip_end", "playhead"]);
     makeButtons("[data-adj-scope]", "data-adj-scope", ["per_clip", "span_selection"]);
     makeButtons("[data-mcadd]", "data-mcadd", ["effect", "preset", "transition", "motion", "color", "marker"]);
+    makeButtons("[data-pcat]", "data-pcat", ["ALL", "MY_PRESETS", "FX_VIDEO", "FX_AUDIO", "TRANS", "MACRO"]);
+    makeButtons(".p-tab", "data-tab", ["slots", "presets", "macros", "settings", "recovery"]);
 
     var msgHandler = null;
     var panWin = {
@@ -1378,14 +1380,42 @@ test("extreme-macro 6: zero emojis in Macros UI, full headless builder flow & ov
     assert.equal(dom.elements["mc-adj-box"].classList.contains("is-open"), true);
     assert.match(dom.elements["mc-live-summary"].textContent, /Camada de Ajuste/);
 
-    // Switch to Fixed 2s, cut_center, span_selection
-    dom.bySelector["[data-adj-quick]"][3].dispatch("click");
-    assert.equal(dom.elements["mc-adj-dur-val"].value, "2");
+    // Switch to Fixed + seconds (HH:MM:SS) + cut_center + span_selection
+    dom.bySelector["[data-adj-dur]"][1].dispatch("click");
+    assert.equal(dom.elements["mc-adj-dur-val"].style.display, "block");
+    assert.equal(dom.elements["mc-adj-dur-hms"].style.display, "none");
+    dom.elements["mc-adj-dur-unit"].value = "seconds";
+    dom.elements["mc-adj-dur-unit"].dispatch("change");
+    assert.equal(dom.elements["mc-adj-dur-val"].style.display, "none");
+    assert.equal(dom.elements["mc-adj-dur-hms"].style.display, "block");
+
+    // Quick chip 2s (index 1 in seconds chips: 1s, 2s, 5s, 10s, 1m)
+    dom.elements["mc-adj-quick-row"].children[1].dispatch("click");
+    assert.equal(dom.elements["mc-adj-dur-hms"].value, "00:00:02");
     assert.equal(dom.elements["mc-adj-dur-unit"].value, "seconds");
     dom.bySelector["[data-adj-align]"][1].dispatch("click");
     dom.bySelector["[data-adj-scope]"][1].dispatch("click");
-    assert.match(dom.elements["mc-live-summary"].textContent, /2 s/);
+    assert.match(dom.elements["mc-live-summary"].textContent, /00:00:02 \(02 s\)/);
     assert.match(dom.elements["mc-live-summary"].textContent, /centralizada no corte/);
+
+    // Verify playhead hides scope selector and shows playhead note (Bug #7)
+    dom.bySelector["[data-adj-align]"][3].dispatch("click");
+    assert.equal(dom.elements["mc-adj-scope-wrap"].style.display, "none");
+    assert.equal(dom.elements["mc-adj-playhead-note"].style.display, "block");
+    dom.bySelector["[data-adj-align]"][1].dispatch("click");
+    assert.equal(dom.elements["mc-adj-scope-wrap"].style.display, "flex");
+    assert.equal(dom.elements["mc-adj-playhead-note"].style.display, "none");
+
+    // Test HH:MM:SS parsing: "65" normalizes to "00:01:05", "00:00:00" rejected on save
+    dom.elements["mc-adj-dur-hms"].value = "65";
+    dom.elements["mc-adj-dur-hms"].dispatch("change");
+    assert.equal(dom.elements["mc-adj-dur-hms"].value, "00:01:05");
+    assert.match(dom.elements["mc-live-summary"].textContent, /00:01:05 \(1 min 05 s\)/);
+    dom.elements["mc-adj-dur-hms"].value = "00:00:00";
+    dom.elements["mc-save"].dispatch("click");
+    assert.match(dom.elements["mc-feedback"].textContent, /maior que 00:00:00/i);
+    dom.elements["mc-adj-dur-hms"].value = "00:00:02";
+    dom.elements["mc-adj-dur-hms"].dispatch("change");
 
     // Open effect picker, filter "Drop", pick Drop Shadow
     dom.bySelector["[data-mcadd]"][0].dispatch("click");
@@ -1415,17 +1445,44 @@ test("extreme-macro 6: zero emojis in Macros UI, full headless builder flow & ov
     var saved = (await httpReq(bg.port, "GET", "/api/macros", { token: bg.token })).body.macros.items;
     assert.ok(saved.some(function (m) { return m.name === "Extreme Builder Macro" && m.steps.length === 5; }));
 
-    // Send first saved macro to Slot #1 and verify persisted
+    // Regression Bug #1: Switch to Slots tab, filter MACRO -> new macro appears immediately; "war" shows Limpar busca!
+    dom.bySelector[".p-tab"][0].dispatch("click");
+    dom.bySelector["[data-pcat]"][5].dispatch("click"); // MACRO chip
+    assert.ok(dom.elements["sl-picker-list"].children.some(function (ch) {
+      return ch.children[0] && ch.children[0].textContent === "Extreme Builder Macro";
+    }), "Newly saved macro must appear immediately in Slots > Macros filter");
+    dom.elements["sl-picker-search"].value = "war";
+    dom.elements["sl-picker-search"].dispatch("input");
+    assert.equal(dom.elements["sl-picker-count"].textContent, "0 itens");
+    var emptyRow = dom.elements["sl-picker-list"].children[0];
+    assert.equal(emptyRow.children.length, 2, "Must show message + Limpar busca button");
+    emptyRow.children[1].dispatch("click");
+    assert.equal(dom.elements["sl-picker-search"].value, "");
+    assert.ok(dom.elements["sl-picker-list"].children.length >= 2);
+
+    // Regression Bug #2: Enviar p/ Slot opens inline Bank x Slot picker; choose Bank 3, code Z20S, Slot #5!
     var firstCard = dom.elements["mc-list"].children[0];
     var actionsRow = firstCard.children[1];
-    actionsRow.children[2].dispatch("click"); // "Enviar p/ Slot"
+    actionsRow.children[2].dispatch("click"); // "Enviar p/ Slot" opens popover
+    var openCard = dom.elements["mc-list"].children[0];
+    assert.equal(openCard.children.length, 3, "Popover must render inside macro card");
+    var pop = openCard.children[2];
+    pop.children[1].children[2].dispatch("click"); // Choose Bank 3 (index 2)
+    var popAfterBank = dom.elements["mc-list"].children[0].children[2];
+    var codeInp = popAfterBank.children[0].children[1].children[1];
+    codeInp.value = "Z20S";
+    codeInp.dispatch("input");
+    popAfterBank.children[2].children[4].dispatch("click"); // Choose Slot #5 (index 4)
     await new Promise(function (r) { setTimeout(r, 120); });
     var slotsNow = (await httpReq(bg.port, "GET", "/api/slots", { token: bg.token })).body.slots;
-    assert.equal(slotsNow.banks[0].slots[0].type, "MACRO");
-    assert.equal(slotsNow.banks[0].slots[0].label, "Extreme Builder Macro");
+    assert.equal(slotsNow.banks[2].slots[4].type, "MACRO");
+    assert.equal(slotsNow.banks[2].slots[4].label, "Extreme Builder Macro");
+    assert.equal(slotsNow.banks[2].slots[4].code, "Z20S");
+    assert.equal(slotsNow.banks[0].slots[0].label, "Gaussian Blur", "Bank 1 Slot #1 must remain untouched");
 
-    // Remove it
-    actionsRow.children[3].dispatch("click"); // "Remover"
+    // Remove by ID
+    var cardForDel = dom.elements["mc-list"].children[0];
+    cardForDel.children[1].children[3].dispatch("click"); // "Remover"
     await new Promise(function (r) { setTimeout(r, 120); });
     var savedAfter = (await httpReq(bg.port, "GET", "/api/macros", { token: bg.token })).body.macros.items;
     assert.equal(savedAfter.some(function (m) { return m.name === "Extreme Builder Macro"; }), false);
@@ -1481,4 +1538,176 @@ test("extreme-macro 6: zero emojis in Macros UI, full headless builder flow & ov
   } finally {
     bg.stop();
   }
+});
+
+// ============================================================================
+// BLOCK 7: Live Premiere 2026 regressions (60fps 3600s Adj Layer, 65s, outPoint fallback, PT-BR aliases, 6h cap)
+// ============================================================================
+test("extreme-macro 7: 60fps Adjustment Layer (inPoint=3600s) exact 65s duration, scale keyframes, outPoint fallback & PT-BR preset aliases", function () {
+  var dir = path.join(tempRoot, "block7");
+  fs.mkdirSync(dir, { recursive: true });
+
+  // 7a. Realistic 60fps (timebase 4233600000) Adjustment Layer with inPoint=3600s, initial dur=2s -> durationValue=65s MUST yield 65.0s!
+  var ppro = createExtremePremiere(dir, { timebase: 4233600000, ptBr: true });
+  var base = ppro.makeClip({ name: "Cam60.MOV", startSec: 25.0166666666667, endSec: 30.0 });
+  ppro.addVideoTrack([base]);
+  var v2 = ppro.addVideoTrack([]);
+  // Override overwriteClip to simulate REAL Premiere 2026 Adjustment Layer (inPoint=3600, outPoint=3602, initial len=2s)
+  v2.overwriteClip = function (projItem, timeObj) {
+    var s = Number(timeObj.ticks ? (Number(timeObj.ticks) / TICKS_PER_SEC) : timeObj.seconds);
+    var adj = ppro.makeClip({
+      name: projItem.name,
+      mediaType: "video",
+      startSec: s,
+      endSec: s + 2,
+      inSec: 3600,
+      outSec: 3602,
+      isAdjustmentLayerClip: true
+    });
+    adj.isAdjustmentLayer = function () { return true; };
+    v2.clips.push(adj);
+    v2._qeItems.push({
+      type: "Clip",
+      name: adj.name,
+      get start() { return { ticks: adj.start.ticks }; },
+      get end() { return { ticks: adj.end.ticks }; },
+      appliedEffects: [],
+      appliedTransitions: [],
+      addVideoEffect: function (eff) {
+        this.appliedEffects.push(eff.name);
+        adj.components.push({
+          matchName: "AE.ADBE Geometry2",
+          displayName: "Transformar",
+          properties: Object.defineProperty([
+            {
+              displayName: "Escala",
+              _val: 100, _tv: false, _keys: [],
+              getValue: function () { return this._val; },
+              setValue: function (v) { this._val = v; },
+              isTimeVarying: function () { return this._tv; },
+              setTimeVarying: function (f) { this._tv = Boolean(f); },
+              addKey: function (t) { this._keys.push({ time: Number(t), value: this._val }); },
+              setValueAtKey: function (t, v) {
+                for (var i = 0; i < this._keys.length; i++) {
+                  if (Math.abs(this._keys[i].time - Number(t)) < 0.001) { this._keys[i].value = v; return; }
+                }
+                this._keys.push({ time: Number(t), value: v });
+              }
+            }
+          ], "numItems", { value: 1 })
+        });
+      },
+      addAudioEffect: function () {},
+      addTransition: function () {}
+    });
+    return adj;
+  };
+  ppro.rootChildren.push(ppro.makeProjectItem("Adjustment Layer"));
+  ppro.setSelection([base]);
+
+  var res65 = ppro.call("runMacro", {
+    name: "Zoom -20% slow",
+    targetMode: "adjustment",
+    adjustment: { durationMode: "fixed", durationValue: 65, durationUnit: "seconds", align: "clip_start", scope: "span_selection" },
+    steps: [{
+      type: "applyPreset",
+      presetSource: "premiere",
+      name: "SCALE -20% slow easy",
+      preset: {
+        name: "SCALE -20% slow easy",
+        anchorMode: "scale",
+        components: [{
+          mediaType: "video",
+          matchName: "AE.ADBE Geometry2",
+          displayName: "Transform",
+          params: [{
+            name: "Scale", // EN preset name mapped to PT-BR "Escala"!
+            value: null,
+            keyframes: [
+              { normalizedRatio: 0, value: 100 },
+              { normalizedRatio: 1, value: 120 }
+            ]
+          }]
+        }]
+      },
+      enabled: true
+    }]
+  });
+  assert.equal(res65.ok, true);
+  var placed = v2.clips[0];
+  var actualDur = placed.end.seconds - placed.start.seconds;
+  assert.ok(Math.abs(actualDur - 65) < 0.02, "Adjustment Layer duration MUST be 65s, got: " + actualDur);
+  var trComp = placed.components.find(function (c) { return c.matchName === "AE.ADBE Geometry2"; });
+  assert.ok(trComp, "Transform effect must be applied");
+  var escalaProp = trComp.properties[0];
+  assert.equal(escalaProp._tv, true, "PT-BR alias 'Escala' must match EN 'Scale'");
+  assert.ok(escalaProp._keys.some(function (k) { return Math.abs(k.time - 3665) < 0.05 && k.value === 120; }),
+    "Scale keyframe end must span 65s (3600 + 65 = 3665), NOT lag at 3602! Got: " + JSON.stringify(escalaProp._keys));
+
+  // 7b. Verify validateMacro allows 6h (21600s) and rejects 21601s
+  assert.equal(core.validateMacro({
+    id: "m-6h", name: "6h", targetMode: "adjustment",
+    adjustment: { durationMode: "fixed", durationValue: 21600, durationUnit: "seconds" }, steps: []
+  }).ok, true);
+  assert.equal(core.validateMacro({
+    id: "m-over", name: "Over", targetMode: "adjustment",
+    adjustment: { durationMode: "fixed", durationValue: 21601, durationUnit: "seconds" }, steps: []
+  }).ok, false);
+  assert.equal(core.validateMacro({
+    id: "m-fr-ok", name: "Frames OK", targetMode: "adjustment",
+    adjustment: { durationMode: "fixed", durationValue: 36000, durationUnit: "frames" }, steps: []
+  }).ok, true);
+  assert.equal(core.validateMacro({
+    id: "m-fr-over", name: "Frames Over", targetMode: "adjustment",
+    adjustment: { durationMode: "fixed", durationValue: 36001, durationUnit: "frames" }, steps: []
+  }).ok, false);
+
+  // 7c. Verify outPoint fallback when direct placed.end fails silently until outPoint is extended
+  var pproFb = createExtremePremiere(dir, { fps: 60 });
+  var bf = pproFb.makeClip({ name: "Base.MOV", startSec: 10, endSec: 15 });
+  pproFb.addVideoTrack([bf]);
+  var v2Fb = pproFb.addVideoTrack([]);
+  v2Fb.overwriteClip = function (projItem, timeObj) {
+    var s = Number(timeObj.seconds);
+    var endSec = s + 2;
+    var outSec = 3602;
+    var outExtended = false;
+    var adj = {
+      nodeId: "adj-fb", name: projItem.name, mediaType: "video", isAdjustmentLayerClip: true,
+      get start() { return makeTimeObj(s); },
+      get end() { return makeTimeObj(endSec); },
+      set end(t) {
+        if (!outExtended) return; // Simulate Premiere ignoring direct end until outPoint moves!
+        endSec = Number(t.seconds);
+      },
+      get inPoint() { return { seconds: 3600 }; },
+      get outPoint() { return { seconds: outSec }; },
+      set outPoint(t) {
+        outSec = Number(t.seconds);
+        outExtended = true;
+      },
+      components: Object.defineProperty([], "numItems", { value: 0 }),
+      projectItem: { colorLabel: 0, setColorLabel: function () {} }
+    };
+    v2Fb.clips.push(adj);
+    v2Fb._qeItems.push({
+      type: "Clip", name: adj.name,
+      get start() { return { ticks: adj.start.ticks }; },
+      get end() { return { ticks: adj.end.ticks }; },
+      addVideoEffect: function () {}, addAudioEffect: function () {}, addTransition: function () {}
+    });
+    return adj;
+  };
+  pproFb.rootChildren.push(pproFb.makeProjectItem("Adjustment Layer"));
+  pproFb.setSelection([bf]);
+
+  var rFb = pproFb.call("runMacro", {
+    name: "Fallback OutPoint",
+    targetMode: "adjustment",
+    adjustment: { durationMode: "fixed", durationValue: 65, durationUnit: "seconds", align: "clip_start" },
+    steps: [{ type: "addMarker", name: "OK", enabled: true }]
+  });
+  assert.equal(rFb.ok, true);
+  assert.ok(Math.abs((v2Fb.clips[0].end.seconds - v2Fb.clips[0].start.seconds) - 65) < 0.05,
+    "outPoint fallback must resize Adjustment Layer to 65s");
 });

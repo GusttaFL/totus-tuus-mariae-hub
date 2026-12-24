@@ -148,6 +148,9 @@ if (fs.existsSync(pproJsxPath)) {
   if (pproTxt.indexOf("findOrCreateFreeVideoTrack") === -1 || pproTxt.indexOf("isAdjustmentLayerProjectItem") === -1) {
     failures.push("Macro regression: PPRO.jsx must implement smart non-destructive Adjustment Layer helpers");
   }
+  if (pproTxt.indexOf("t.ticks = ticksStr") === -1) {
+    failures.push("Time precision regression: PPRO.jsx makeTime must assign ticks string before seconds fallback");
+  }
 }
 
 var panelHtmlPath = path.join(ROOT, "plugins", "augustinus", "client", "panel", "index.html");
@@ -164,6 +167,9 @@ if (fs.existsSync(panelJsPath)) {
   var panelTxt = fs.readFileSync(panelJsPath, "utf8");
   if (panelTxt.indexOf("parseNumericToken") === -1) {
     failures.push("Theme regression: panel/app.js must use parseNumericToken so 0% opacity does not reset to 22%");
+  }
+  if (panelTxt.indexOf("syncCatalogAndPickers") === -1 || panelTxt.indexOf("parseHmsToSeconds") === -1) {
+    failures.push("Macro UI regression: panel/app.js must keep syncCatalogAndPickers and parseHmsToSeconds");
   }
 }
 

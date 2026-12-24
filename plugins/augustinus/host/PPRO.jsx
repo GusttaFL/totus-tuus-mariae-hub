@@ -153,17 +153,29 @@ $._TTM_AUGUSTINUS = (function () {
         return best;
     }
 
-    function makeTime(sec) {
+    function makeTime(sec, seq) {
         var s = Number(sec);
         if (isNaN(s) || !isFinite(s) || s < 0) s = 0;
-        if (typeof Time === "function") {
-            try {
-                var t = new Time();
+        var ticksNum = Math.round(s * TICKS_PER_SEC);
+        try {
+            if (seq && seq.timebase) {
+                var frameTicks = Number(seq.timebase);
+                if (frameTicks > 0 && isFinite(frameTicks)) {
+                    ticksNum = Math.round((s * TICKS_PER_SEC) / frameTicks) * frameTicks;
+                    s = ticksNum / TICKS_PER_SEC;
+                }
+            }
+        } catch (eAlign) {}
+        var ticksStr = String(ticksNum);
+        try {
+            var t = new Time();
+            t.ticks = ticksStr;
+            if (isNaN(Number(t.seconds)) || Math.abs(Number(t.seconds) - s) > 0.1) {
                 t.seconds = s;
-                return t;
-            } catch (e) {}
-        }
-        return { seconds: s, ticks: String(Math.round(s * TICKS_PER_SEC)) };
+            }
+            return t;
+        } catch (eTime) {}
+        return { seconds: s, ticks: ticksStr };
     }
 
     function getFrameDurationSec(seq) {
@@ -437,6 +449,7 @@ $._TTM_AUGUSTINUS = (function () {
         var e = Number(endSec);
         if (isNaN(s) || !isFinite(s) || s < 0) s = 0;
         if (isNaN(e) || !isFinite(e) || e < s + frameDur) e = s + frameDur;
+        var desiredDur = Math.max(frameDur, e - s);
 
         var freeIdx = findOrCreateFreeVideoTrack(seq, minTrackIdx, s, e);
         if (freeIdx < 0) {
@@ -449,7 +462,7 @@ $._TTM_AUGUSTINUS = (function () {
         if (!tr || typeof tr.overwriteClip !== "function") {
             return { ok: false, error: "Trilha de vídeo não suporta inserção automática de Camada de Ajuste." };
         }
-        tr.overwriteClip(adjItem, makeTime(s));
+        tr.overwriteClip(adjItem, makeTime(s, seq));
 
         // Find newly inserted clip by closest start time within 1.5 frames (NEVER assume last index!)
         var clipCount = getCollectionCount(tr.clips);
@@ -473,16 +486,47 @@ $._TTM_AUGUSTINUS = (function () {
             };
         }
 
+        // Resize anchored on actual placed start with readback and fallbacks for Premiere 2026 ExtendScript quirks
+        var realStart = s;
         try {
-            placed.end = makeTime(e);
-            if (placed.end && typeof placed.end.seconds === "number" && placed.end.seconds < e - frameDur * 1.5) {
-                if (warnings) {
-                    warnings.push("Camada de Ajuste limitada a " + placed.end.seconds.toFixed(2) + "s (duração máxima da mídia no projeto).");
-                }
+            if (placed.start && typeof placed.start.seconds === "number" && !isNaN(placed.start.seconds)) {
+                realStart = Number(placed.start.seconds);
             }
-        } catch (eEnd) {
-            if (warnings) {
-                warnings.push("Não foi possível ajustar a duração final da Camada de Ajuste: " + eEnd.message);
+        } catch (eRs) {}
+        var targetEnd = realStart + desiredDur;
+        var actualEnd = realStart;
+
+        try {
+            placed.end = makeTime(targetEnd, seq);
+        } catch (eEnd1) {}
+        try { actualEnd = Number(placed.end.seconds); } catch (eRead1) {}
+
+        if (isNaN(actualEnd) || Math.abs(actualEnd - targetEnd) > frameDur * 1.5) {
+            try {
+                var ts = new Time();
+                ts.seconds = targetEnd;
+                placed.end = ts;
+            } catch (eEnd2) {}
+            try { actualEnd = Number(placed.end.seconds); } catch (eRead2) {}
+        }
+
+        if (isNaN(actualEnd) || Math.abs(actualEnd - targetEnd) > frameDur * 1.5) {
+            try {
+                var inSec = (placed.inPoint && typeof placed.inPoint.seconds === "number") ? Number(placed.inPoint.seconds) : 0;
+                placed.outPoint = makeTime(inSec + desiredDur, seq);
+                placed.end = makeTime(targetEnd, seq);
+            } catch (eEnd3) {}
+            try { actualEnd = Number(placed.end.seconds); } catch (eRead3) {}
+        }
+
+        if (warnings && !isNaN(actualEnd)) {
+            var actualDur = actualEnd - realStart;
+            if (Math.abs(actualDur - desiredDur) > frameDur * 2) {
+                if (actualDur < desiredDur) {
+                    warnings.push("Camada de Ajuste limitada a " + actualDur.toFixed(2) + "s (esperado: " + desiredDur.toFixed(2) + "s — duração máxima da mídia no projeto).");
+                } else {
+                    warnings.push("Duração da Camada de Ajuste ficou em " + actualDur.toFixed(2) + "s (esperado: " + desiredDur.toFixed(2) + "s).");
+                }
             }
         }
         return { ok: true, clip: placed, trackIndex: freeIdx };
@@ -671,28 +715,72 @@ $._TTM_AUGUSTINUS = (function () {
         return null;
     }
 
+    var PROP_LOCALE_ALIASES = {
+        "Scale": ["Escala"],
+        "Escala": ["Scale"],
+        "Position": ["Posição", "Posicao"],
+        "Posição": ["Position"],
+        "Posicao": ["Position"],
+        "Opacity": ["Opacidade"],
+        "Opacidade": ["Opacity"],
+        "Rotation": ["Rotação", "Rotacao"],
+        "Rotação": ["Rotation"],
+        "Rotacao": ["Rotation"],
+        "Anchor Point": ["Ponto de ancoragem", "Ponto de Ancoragem"],
+        "Ponto de ancoragem": ["Anchor Point"],
+        "Ponto de Ancoragem": ["Anchor Point"]
+    };
+
+    function findPropertyByExactOrAlias(comp, specName) {
+        if (!comp || !comp.properties || !specName) return null;
+        var pCount = getCollectionCount(comp.properties);
+        for (var i = 0; i < pCount; i++) {
+            var prop = comp.properties[i];
+            if (prop && prop.displayName === specName) return prop;
+        }
+        var aliases = PROP_LOCALE_ALIASES[specName];
+        if (aliases) {
+            for (var a = 0; a < aliases.length; a++) {
+                var targetName = aliases[a];
+                for (var j = 0; j < pCount; j++) {
+                    var prop2 = comp.properties[j];
+                    if (prop2 && prop2.displayName === targetName) return prop2;
+                }
+            }
+        }
+        return null;
+    }
+
     function applyComponentParams(comp, params, clip, anchorMode) {
         var applied = 0;
         var skipped = 0;
         var clipInSec = clip.inPoint.seconds;
         var clipOutSec = (clip.outPoint && typeof clip.outPoint.seconds === "number") ? clip.outPoint.seconds : 0;
-        // Source-media duration handles speed-changed clips (e.g. 200%/50%) accurately
-        var clipDurationSec = clipOutSec - clipInSec;
-        if (clipDurationSec <= 0) {
-            clipDurationSec = clip.end.seconds - clip.start.seconds;
+        var timelineDurSec = 0;
+        try { timelineDurSec = Number(clip.end.seconds) - Number(clip.start.seconds); } catch (eTd) {}
+        var isAdjClip = false;
+        try {
+            if (typeof clip.isAdjustmentLayer === "function" && clip.isAdjustmentLayer()) isAdjClip = true;
+        } catch (eAdj) {}
+        if (!isAdjClip && clip.isAdjustmentLayerClip) isAdjClip = true;
+        if (!isAdjClip && clipInSec >= 3599) isAdjClip = true;
+
+        // Adjustment Layers start at inPoint 3600s and outPoint may lag after resizing end; prefer visible timeline duration
+        var clipDurationSec = 0;
+        if (isAdjClip && timelineDurSec > 0) {
+            clipDurationSec = timelineDurSec;
+        } else {
+            // Source-media duration handles speed-changed clips (e.g. 200%/50%) accurately
+            clipDurationSec = clipOutSec - clipInSec;
+            if (clipDurationSec <= 0) {
+                clipDurationSec = timelineDurSec;
+            }
         }
         if (clipDurationSec <= 0) clipDurationSec = 1;
 
         for (var p = 0; p < params.length; p++) {
             var spec = params[p];
-            var targetProp = null;
-            for (var i = 0; i < comp.properties.numItems; i++) {
-                var prop = comp.properties[i];
-                if (prop.displayName === spec.name) {
-                    targetProp = prop;
-                    break;
-                }
-            }
+            var targetProp = findPropertyByExactOrAlias(comp, spec.name);
             if (!targetProp) {
                 skipped++;
                 continue;

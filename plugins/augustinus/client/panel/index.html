@@ -172,6 +172,28 @@
       border-radius: 3px; border: 1px solid var(--ttm-border-soft); background: rgba(9, 10, 14, 0.78);
     }
     .mc-saved-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+    .mc-slot-popover {
+      display: flex; flex-direction: column; gap: 6px; padding: 8px;
+      border-radius: 3px; border: 1px solid var(--ttm-border-strong);
+      background: rgba(6, 8, 12, 0.94); margin-top: 2px;
+    }
+    .mc-slot-mini-grid {
+      display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 3px;
+    }
+    .mc-slot-mini-btn {
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      padding: 5px 2px; border-radius: 3px; border: 1px solid var(--ttm-border-soft);
+      background: rgba(255, 255, 255, 0.03); color: var(--ttm-muted);
+      font-family: var(--ttm-font-mono); font-size: 9.5px; cursor: pointer; min-width: 0;
+      transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+    }
+    .mc-slot-mini-btn.is-occupied {
+      border-color: var(--ttm-border); background: rgba(91, 154, 255, 0.08); color: var(--ttm-text);
+    }
+    .mc-slot-mini-btn:hover {
+      border-color: var(--ttm-accent); background: var(--ttm-accent-soft); color: var(--ttm-text);
+    }
+    .mc-slot-mini-num { font-size: 8.5px; color: var(--ttm-muted); }
     .mc-editing-bar { display: none; align-items: center; gap: 6px; }
     .mc-editing-bar.is-open { display: inline-flex; }
     @media (max-width: 440px) {
@@ -180,6 +202,7 @@
       .mc-tpl-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .mc-target-grid { grid-template-columns: 1fr; }
       .mc-palette { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .mc-slot-mini-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     }
   </style>
   <script defer src="../shared/theme-engine/theme-engine.js"></script>
@@ -360,17 +383,17 @@
                 <button type="button" data-adj-dur="clip" class="mc-chip is-active">Mesma duracao do clipe</button>
                 <button type="button" data-adj-dur="fixed" class="mc-chip">Tempo fixo</button>
               </div>
-              <div id="mc-adj-fixed-row" style="display:none;align-items:center;gap:5px;flex-wrap:wrap;margin-top:2px;">
-                <input id="mc-adj-dur-val" type="number" min="1" max="3600" step="1" class="ttm-input" style="width:70px;border-radius:3px;" value="15" />
-                <select id="mc-adj-dur-unit" class="ttm-select" style="width:96px;border-radius:3px;">
-                  <option value="frames">frames</option>
-                  <option value="seconds">segundos</option>
-                </select>
-                <button type="button" data-adj-quick="8:frames" class="mc-chip">8f</button>
-                <button type="button" data-adj-quick="15:frames" class="mc-chip">15f</button>
-                <button type="button" data-adj-quick="1:seconds" class="mc-chip">1s</button>
-                <button type="button" data-adj-quick="2:seconds" class="mc-chip">2s</button>
-                <button type="button" data-adj-quick="3:seconds" class="mc-chip">3s</button>
+              <div id="mc-adj-fixed-row" style="display:none;flex-direction:column;gap:5px;margin-top:2px;">
+                <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+                  <input id="mc-adj-dur-val" type="number" min="1" max="36000" step="1" class="ttm-input ttm-mono" style="width:76px;border-radius:3px;" value="15" />
+                  <input id="mc-adj-dur-hms" type="text" maxlength="8" placeholder="00:00:05" class="ttm-input ttm-mono" style="display:none;width:92px;border-radius:3px;text-align:center;" value="00:00:05" />
+                  <select id="mc-adj-dur-unit" class="ttm-select" style="min-width:124px;width:auto;border-radius:3px;">
+                    <option value="frames">frames</option>
+                    <option value="seconds">segundos (HH:MM:SS)</option>
+                  </select>
+                </div>
+                <span id="mc-adj-dur-hint" class="ttm-muted" style="font-size:10px;">Frames inteiros (ex: 15 frames)</span>
+                <div id="mc-adj-quick-row" class="p-chips"></div>
               </div>
             </div>
 
@@ -384,12 +407,15 @@
               </div>
             </div>
 
-            <div style="display:flex;flex-direction:column;gap:4px;">
+            <div id="mc-adj-scope-wrap" style="display:flex;flex-direction:column;gap:4px;">
               <span class="mc-sec-title">Quando varios clipes estiverem selecionados</span>
               <div class="p-chips">
                 <button type="button" data-adj-scope="per_clip" class="mc-chip is-active">1 camada por clipe</button>
                 <button type="button" data-adj-scope="span_selection" class="mc-chip">1 camada cobrindo tudo</button>
               </div>
+            </div>
+            <div id="mc-adj-playhead-note" style="display:none;font-size:10px;color:var(--ttm-muted);padding:4px 7px;border:1px solid var(--ttm-border-soft);border-radius:3px;background:rgba(255,255,255,0.025);">
+              Na agulha (Playhead), cria 1 Camada de Ajuste exatamente onde o cursor azul estiver na timeline.
             </div>
 
             <label style="display:flex;align-items:center;gap:6px;font-size:10.5px;color:var(--ttm-muted);cursor:pointer;">
