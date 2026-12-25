@@ -213,8 +213,21 @@ $._TTM_AUGUSTINUS = (function () {
         return 0;
     }
 
+    function parseTimecodeToSeconds(tcStr, frameDur) {
+        var s = String(tcStr || "").replace(/^\s+|\s+$/g, "");
+        var m = s.match(/^(\d{2}):(\d{2}):(\d{2}):(\d{2})$/);
+        if (!m) return 0;
+        var hh = Number(m[1]);
+        var mm = Number(m[2]);
+        var ss = Number(m[3]);
+        var ff = Number(m[4]);
+        var total = (hh * 3600) + (mm * 60) + ss + (ff * frameDur);
+        if (isNaN(total) || !isFinite(total) || total <= 0) return 0;
+        return total;
+    }
+
     // Match standard DOM clip to QE TrackItem by track index + start/end ticks (NEVER by array index due to track gaps!)
-    function findMatchingQeClip(domClip, seq) {
+    function findMatchingQeClip(domClip, seq, knownTrackIdx) {
         if (!ensureQE() || !domClip || !seq) return null;
         var qeSeq = qe.project.getActiveSequence();
         if (!qeSeq) return null;
@@ -224,8 +237,14 @@ $._TTM_AUGUSTINUS = (function () {
         var isAudio = isAudioTrackItem(domClip);
         var numTracks = isAudio ? qeSeq.numAudioTracks : qeSeq.numVideoTracks;
 
-        // First query the exact DOM track index so stacked clips (e.g. V1 & V2 at identical ticks) never collide
-        var trackIdx = findDomClipTrackIndex(domClip, seq, isAudio);
+        // First query the known or exact DOM track index so stacked clips (e.g. V1 & V2 at identical ticks) never collide
+        var trackIdx = (typeof knownTrackIdx === "number" && knownTrackIdx >= 0) ? knownTrackIdx : -1;
+        if (trackIdx < 0 && domClip._ttmTrackIndex !== undefined && typeof domClip._ttmTrackIndex === "number") {
+            trackIdx = domClip._ttmTrackIndex;
+        }
+        if (trackIdx < 0) {
+            trackIdx = findDomClipTrackIndex(domClip, seq, isAudio);
+        }
         if (trackIdx >= 0 && trackIdx < numTracks) {
             var exactTrack = isAudio ? qeSeq.getAudioTrackAt(trackIdx) : qeSeq.getVideoTrackAt(trackIdx);
             var exactMatch = findQeClipOnTrack(exactTrack, targetStart, targetEnd);
@@ -400,6 +419,8 @@ $._TTM_AUGUSTINUS = (function () {
             if (!c) continue;
             try {
                 var cs = Number(c.start.seconds);
+                // Premiere track clips are sorted chronologically; bail early past target window
+                if (cs >= endSec - 0.001) break;
                 var ce = Number(c.end.seconds);
                 if (cs < endSec - 0.001 && ce > startSec + 0.001) {
                     return true;
@@ -529,6 +550,7 @@ $._TTM_AUGUSTINUS = (function () {
                 }
             }
         }
+        try { placed._ttmTrackIndex = freeIdx; } catch (eHint) {}
         return { ok: true, clip: placed, trackIndex: freeIdx };
     }
 
@@ -611,7 +633,7 @@ $._TTM_AUGUSTINUS = (function () {
         return { ok: true };
     }
 
-    function applyPresetToClips(seq, targetClips, preset) {
+    function applyPresetToClips(seq, targetClips, preset, knownTracks) {
         var components = (preset && preset.components) ? preset.components : [];
         var anchorMode = (preset && preset.anchorMode) ? preset.anchorMode : "anchor_in";
         var appliedEffects = 0;
@@ -619,6 +641,7 @@ $._TTM_AUGUSTINUS = (function () {
         var errors = [];
         for (var c = 0; c < targetClips.length; c++) {
             var clip = targetClips[c];
+            var trackHint = (knownTracks && typeof knownTracks[c] === "number") ? knownTracks[c] : -1;
             var clipIsAudio = isAudioTrackItem(clip);
             for (var i = 0; i < components.length; i++) {
                 var compSpec = components[i];
@@ -626,13 +649,13 @@ $._TTM_AUGUSTINUS = (function () {
                 if (specIsAudio !== clipIsAudio) continue;
                 var isBuiltin = isIntrinsicComponent(compSpec.matchName, compSpec.displayName);
                 if (!isBuiltin) {
-                    var addRes = applyEffectInternal(seq, clip, compSpec.matchName, compSpec.displayName, specIsAudio);
+                    var addRes = applyEffectInternal(seq, clip, compSpec.matchName, compSpec.displayName, specIsAudio, trackHint);
                     if (addRes.ok) appliedEffects++;
                     else errors.push(addRes.error);
                 }
                 var targetComp = findComponentByNameOrMatch(clip, compSpec.matchName, compSpec.displayName);
                 if (targetComp && compSpec.params && compSpec.params.length) {
-                    var pRes = applyComponentParams(targetComp, compSpec.params, clip, anchorMode);
+                    var pRes = applyComponentParams(targetComp, compSpec.params, clip, anchorMode, seq);
                     totalParams += pRes.applied;
                 }
             }
@@ -751,7 +774,7 @@ $._TTM_AUGUSTINUS = (function () {
         return null;
     }
 
-    function applyComponentParams(comp, params, clip, anchorMode) {
+    function applyComponentParams(comp, params, clip, anchorMode, seq) {
         var applied = 0;
         var skipped = 0;
         var clipInSec = clip.inPoint.seconds;
@@ -777,7 +800,10 @@ $._TTM_AUGUSTINUS = (function () {
             }
         }
         if (clipDurationSec <= 0) clipDurationSec = 1;
+        var frameDur = seq ? getFrameDurationSec(seq) : (1 / 60);
 
+        // Queue all writes and flush updateUI=true ONLY on the very last write to avoid N synchronous redraws
+        var pendingWrites = [];
         for (var p = 0; p < params.length; p++) {
             var spec = params[p];
             var targetProp = findPropertyByExactOrAlias(comp, spec.name);
@@ -785,30 +811,55 @@ $._TTM_AUGUSTINUS = (function () {
                 skipped++;
                 continue;
             }
+            if (spec.keyframes && spec.keyframes.length > 0 && typeof targetProp.setTimeVarying === "function") {
+                // Snap to frame grid and deduplicate clamped timestamps (keeps last value per frame)
+                var dedupList = [];
+                var dedupIndexByFrame = {};
+                for (var k = 0; k < spec.keyframes.length; k++) {
+                    var kf = spec.keyframes[k];
+                    var relTime = 0;
+                    if (anchorMode === "anchor_out" && typeof kf.offsetFromOut === "number") {
+                        relTime = clipDurationSec - kf.offsetFromOut;
+                    } else if (anchorMode === "scale" && typeof kf.normalizedRatio === "number") {
+                        relTime = kf.normalizedRatio * clipDurationSec;
+                    } else if (typeof kf.offsetFromIn === "number") {
+                        relTime = kf.offsetFromIn;
+                    } else if (typeof kf.timeSec === "number") {
+                        relTime = kf.timeSec;
+                    }
+                    if (relTime < 0) relTime = 0;
+                    if (relTime > clipDurationSec) relTime = clipDurationSec;
+                    var frameBucket = Math.round(relTime / frameDur);
+                    var absTime = clipInSec + (frameBucket * frameDur);
+                    var bKey = String(frameBucket);
+                    if (dedupIndexByFrame[bKey] !== undefined) {
+                        dedupList[dedupIndexByFrame[bKey]] = { time: absTime, value: kf.value };
+                    } else {
+                        dedupIndexByFrame[bKey] = dedupList.length;
+                        dedupList.push({ time: absTime, value: kf.value });
+                    }
+                }
+                pendingWrites.push({ isKf: true, prop: targetProp, keys: dedupList });
+            } else if (spec.value !== null && spec.value !== undefined) {
+                pendingWrites.push({ isKf: false, prop: targetProp, value: spec.value });
+            }
+        }
+
+        for (var wi = 0; wi < pendingWrites.length; wi++) {
+            var item = pendingWrites[wi];
+            var isLastProp = (wi === pendingWrites.length - 1);
             try {
-                if (spec.keyframes && spec.keyframes.length > 0 && typeof targetProp.setTimeVarying === "function") {
-                    targetProp.setTimeVarying(true);
-                    for (var k = 0; k < spec.keyframes.length; k++) {
-                        var kf = spec.keyframes[k];
-                        var relTime = 0;
-                        if (anchorMode === "anchor_out" && typeof kf.offsetFromOut === "number") {
-                            relTime = clipDurationSec - kf.offsetFromOut;
-                        } else if (anchorMode === "scale" && typeof kf.normalizedRatio === "number") {
-                            relTime = kf.normalizedRatio * clipDurationSec;
-                        } else if (typeof kf.offsetFromIn === "number") {
-                            relTime = kf.offsetFromIn;
-                        } else if (typeof kf.timeSec === "number") {
-                            relTime = kf.timeSec;
-                        }
-                        if (relTime < 0) relTime = 0;
-                        if (relTime > clipDurationSec) relTime = clipDurationSec;
-                        var absTime = clipInSec + relTime;
-                        targetProp.addKey(absTime);
-                        targetProp.setValueAtKey(absTime, kf.value, true);
+                if (item.isKf) {
+                    item.prop.setTimeVarying(true);
+                    var kLen = item.keys.length;
+                    for (var ki = 0; ki < kLen; ki++) {
+                        var isLastWrite = isLastProp && (ki === kLen - 1);
+                        item.prop.addKey(item.keys[ki].time);
+                        item.prop.setValueAtKey(item.keys[ki].time, item.keys[ki].value, isLastWrite);
                     }
                     applied++;
-                } else if (spec.value !== null && spec.value !== undefined) {
-                    targetProp.setValue(spec.value, true);
+                } else {
+                    item.prop.setValue(item.value, isLastProp);
                     applied++;
                 }
             } catch (e) {
@@ -855,8 +906,8 @@ $._TTM_AUGUSTINUS = (function () {
         }
     }
 
-    function applyEffectInternal(seq, clip, matchName, displayName, isAudio) {
-        var qeClip = findMatchingQeClip(clip, seq);
+    function applyEffectInternal(seq, clip, matchName, displayName, isAudio, knownTrackIdx) {
+        var qeClip = findMatchingQeClip(clip, seq, knownTrackIdx);
         if (!qeClip) return { ok: false, error: "Clipe não localizado no QE DOM." };
         var eff = getQeEffect(matchName || displayName, isAudio);
         if (!eff && displayName && matchName) {
@@ -902,8 +953,8 @@ $._TTM_AUGUSTINUS = (function () {
         }
     }
 
-    function applyTransitionInternal(seq, clip, name, position, durationFrames, isAudio) {
-        var qeClip = findMatchingQeClip(clip, seq);
+    function applyTransitionInternal(seq, clip, name, position, durationFrames, isAudio, knownTrackIdx) {
+        var qeClip = findMatchingQeClip(clip, seq, knownTrackIdx);
         if (!qeClip) return { ok: false, error: "Clipe não localizado no QE DOM." };
         var trans = getQeTransition(name, isAudio);
         if (!trans) return { ok: false, error: "Transição não encontrada: " + name };
@@ -1092,13 +1143,21 @@ $._TTM_AUGUSTINUS = (function () {
             var durationMode = adjCfg.durationMode === "fixed" ? "fixed" : "clip";
             var durationValue = Number(adjCfg.durationValue);
             if (isNaN(durationValue) || !isFinite(durationValue) || durationValue <= 0) durationValue = 15;
-            var durationUnit = adjCfg.durationUnit === "seconds" ? "seconds" : "frames";
+            var durationUnit = (adjCfg.durationUnit === "seconds" || adjCfg.durationUnit === "timecode") ? adjCfg.durationUnit : "frames";
             var align = adjCfg.align || "clip_start";
             var scope = adjCfg.scope === "span_selection" ? "span_selection" : "per_clip";
             var fallbackToClip = Boolean(adjCfg.fallbackToClip);
 
             var frameDur = getFrameDurationSec(seq);
-            var fixedDurSec = durationUnit === "seconds" ? durationValue : (durationValue * frameDur);
+            var fixedDurSec = frameDur;
+            if (durationUnit === "timecode" && adjCfg.durationTimecode) {
+                var parsedTc = parseTimecodeToSeconds(adjCfg.durationTimecode, frameDur);
+                fixedDurSec = parsedTc > 0 ? parsedTc : frameDur;
+            } else if (durationUnit === "seconds") {
+                fixedDurSec = durationValue;
+            } else {
+                fixedDurSec = durationValue * frameDur;
+            }
 
             if (useAdjustment) {
                 if (clips.length === 0 && !(align === "playhead" && durationMode === "fixed")) {
@@ -1131,6 +1190,7 @@ $._TTM_AUGUSTINUS = (function () {
             }
 
             var placedAdjClips = [];
+            var videoTargetTracks = [];
             var videoTargets = selectedVideoClips;
             var audioTargets = selectedAudioClips;
             var executed = 0;
@@ -1211,6 +1271,7 @@ $._TTM_AUGUSTINUS = (function () {
                         var pRes = placeAdjustmentLayer(seq, adjItem, rg.minTrackIdx, rg.startSec, rg.endSec, frameDur, warnings);
                         if (pRes.ok) {
                             placedAdjClips.push(pRes.clip);
+                            videoTargetTracks.push(pRes.trackIndex);
                         } else if (!firstPlaceError) {
                             firstPlaceError = pRes.error;
                             if (placedAdjClips.length > 0) warnings.push(pRes.error);
@@ -1237,7 +1298,8 @@ $._TTM_AUGUSTINUS = (function () {
                             var effTargets = effIsAudio ? audioTargets : videoTargets;
                             var effApplied = 0;
                             for (var i = 0; i < effTargets.length; i++) {
-                                var er = applyEffectInternal(seq, effTargets[i], st.matchName, st.displayName || st.name, effIsAudio);
+                                var eTrack = (!effIsAudio && videoTargetTracks[i] !== undefined) ? videoTargetTracks[i] : -1;
+                                var er = applyEffectInternal(seq, effTargets[i], st.matchName, st.displayName || st.name, effIsAudio, eTrack);
                                 if (er.ok) {
                                     effApplied++;
                                     executed++;
@@ -1261,16 +1323,23 @@ $._TTM_AUGUSTINUS = (function () {
                                 else wantsVideo = true;
                             }
                             var prTargets = [];
+                            var prTracks = [];
                             if (wantsVideo) {
-                                for (var vt = 0; vt < videoTargets.length; vt++) prTargets.push(videoTargets[vt]);
+                                for (var vt = 0; vt < videoTargets.length; vt++) {
+                                    prTargets.push(videoTargets[vt]);
+                                    prTracks.push(videoTargetTracks[vt] !== undefined ? videoTargetTracks[vt] : -1);
+                                }
                             }
                             if (wantsAudio) {
-                                for (var at = 0; at < audioTargets.length; at++) prTargets.push(audioTargets[at]);
+                                for (var at = 0; at < audioTargets.length; at++) {
+                                    prTargets.push(audioTargets[at]);
+                                    prTracks.push(-1);
+                                }
                             }
                             if (prTargets.length === 0) {
                                 warnings.push("Nenhum clipe compatível para o preset '" + (st.name || st.preset.name || "") + "'.");
                             } else {
-                                var prRes = applyPresetToClips(seq, prTargets, st.preset);
+                                var prRes = applyPresetToClips(seq, prTargets, st.preset, prTracks);
                                 if (prRes.appliedEffects > 0 || prRes.appliedParams > 0) {
                                     executed++;
                                 }
@@ -1282,7 +1351,8 @@ $._TTM_AUGUSTINUS = (function () {
                             var trIsAudio = st.mediaType === "audio";
                             var trTargets = trIsAudio ? audioTargets : videoTargets;
                             for (var j = 0; j < trTargets.length; j++) {
-                                var tr = applyTransitionInternal(seq, trTargets[j], st.name, st.position, st.durationFrames, trIsAudio);
+                                var trTrack = (!trIsAudio && videoTargetTracks[j] !== undefined) ? videoTargetTracks[j] : -1;
+                                var tr = applyTransitionInternal(seq, trTargets[j], st.name, st.position, st.durationFrames, trIsAudio, trTrack);
                                 if (tr.ok) executed++;
                                 else warnings.push(tr.error);
                             }

@@ -574,6 +574,12 @@ function createHeadlessDom(initialIds, queryString) {
       getAttribute: function (k) { return attrs[k] !== undefined ? attrs[k] : null; },
       removeAttribute: function (k) { delete attrs[k]; },
       appendChild: function (child) {
+        if (child && child._isFragment && Array.isArray(child.children)) {
+          var items = child.children.slice();
+          child.children.length = 0;
+          items.forEach(function (it) { el.appendChild(it); });
+          return child;
+        }
         child.parentNode = el;
         children.push(child);
         return child;
@@ -625,6 +631,14 @@ function createHeadlessDom(initialIds, queryString) {
       return elements[id];
     },
     createElement: function (tag) { return makeEl("", tag); },
+    createDocumentFragment: function () {
+      var fragChildren = [];
+      return {
+        _isFragment: true,
+        children: fragChildren,
+        appendChild: function (c) { fragChildren.push(c); return c; }
+      };
+    },
     createTextNode: function (txt) { return { textContent: String(txt || "") }; },
     querySelectorAll: function (sel) { return bySelector[sel] || []; },
     querySelector: function (sel) { return (bySelector[sel] && bySelector[sel][0]) || null; },

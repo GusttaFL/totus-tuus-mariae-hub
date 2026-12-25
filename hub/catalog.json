@@ -12,11 +12,11 @@
       "fileName": "com.totustuusmariae.augustinus-1.0.0.zip",
       "description": "Console rápido (Ctrl+Espaço) com 5 bancos × 9 slots, Meus Presets unificados, importador .prfpset, macros e snapshot com auto-import.",
       "downloadUrl": "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/augustinus-v1.0.0/com.totustuusmariae.augustinus-1.0.0.zip",
-      "sha256": "792b46b246847238acf4d78b432d1a9e15dc698e43efdb9b33be547dfdc5a0c4",
+      "sha256": "86eea42aaeee4ba9906f1a253b75d35ef5c765fe6e783dff0befbc330dc7c3b9",
       "changelog": [
-        "Filtro de Macros nos Slots sempre sincronizado + botão Limpar busca.",
-        "Seletor visual de Banco (1-5) × Slot (1-9) e sigla no botão Enviar p/ Slot.",
-        "Duração da Camada de Ajuste em segundos no formato HH:MM:SS (até 6h), alinhada por ticks com fallback de outPoint e aliases PT-BR/EN."
+        "Duração fixa de macros no formato 00:00:00:00 (HH:MM:SS:FF, ex: 00:00:01:05).",
+        "Otimizações de desempenho: dedup + batch único de updateUI em keyframes, early-break em trilhas com 600+ clipes, cache de preset no bridge, abertura instantânea do overlay (sem reload HTTP a cada Ctrl+Espaço) e remoção de backdrop-filter.",
+        "Filtro de Macros sincronizado nos Slots e seletor visual Banco × Slot."
       ]
     }
   ]

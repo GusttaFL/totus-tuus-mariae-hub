@@ -611,7 +611,17 @@ function createHeadlessDom(initialIds, queryString) {
       setAttribute: function (k, v) { attrs[k] = String(v); },
       getAttribute: function (k) { return attrs[k] !== undefined ? attrs[k] : null; },
       removeAttribute: function (k) { delete attrs[k]; },
-      appendChild: function (child) { child.parentNode = el; children.push(child); return child; },
+      appendChild: function (child) {
+        if (child && child._isFragment && Array.isArray(child.children)) {
+          var items = child.children.slice();
+          child.children.length = 0;
+          items.forEach(function (it) { el.appendChild(it); });
+          return child;
+        }
+        child.parentNode = el;
+        children.push(child);
+        return child;
+      },
       removeChild: function (child) {
         var idx = children.indexOf(child);
         if (idx !== -1) children.splice(idx, 1);
@@ -646,6 +656,14 @@ function createHeadlessDom(initialIds, queryString) {
       return elements[id];
     },
     createElement: function (tag) { return makeEl("", tag); },
+    createDocumentFragment: function () {
+      var fragChildren = [];
+      return {
+        _isFragment: true,
+        children: fragChildren,
+        appendChild: function (c) { fragChildren.push(c); return c; }
+      };
+    },
     createTextNode: function (txt) { return { textContent: String(txt || "") }; },
     querySelectorAll: function (sel) { return bySelector[sel] || []; },
     querySelector: function (sel) { return (bySelector[sel] && bySelector[sel][0]) || null; },
@@ -1380,22 +1398,22 @@ test("extreme-macro 6: zero emojis in Macros UI, full headless builder flow & ov
     assert.equal(dom.elements["mc-adj-box"].classList.contains("is-open"), true);
     assert.match(dom.elements["mc-live-summary"].textContent, /Camada de Ajuste/);
 
-    // Switch to Fixed + seconds (HH:MM:SS) + cut_center + span_selection
+    // Switch to Fixed + timecode (00:00:00:00) + cut_center + span_selection
     dom.bySelector["[data-adj-dur]"][1].dispatch("click");
     assert.equal(dom.elements["mc-adj-dur-val"].style.display, "block");
     assert.equal(dom.elements["mc-adj-dur-hms"].style.display, "none");
-    dom.elements["mc-adj-dur-unit"].value = "seconds";
+    dom.elements["mc-adj-dur-unit"].value = "timecode";
     dom.elements["mc-adj-dur-unit"].dispatch("change");
     assert.equal(dom.elements["mc-adj-dur-val"].style.display, "none");
     assert.equal(dom.elements["mc-adj-dur-hms"].style.display, "block");
 
-    // Quick chip 2s (index 1 in seconds chips: 1s, 2s, 5s, 10s, 1m)
-    dom.elements["mc-adj-quick-row"].children[1].dispatch("click");
-    assert.equal(dom.elements["mc-adj-dur-hms"].value, "00:00:02");
-    assert.equal(dom.elements["mc-adj-dur-unit"].value, "seconds");
+    // Quick chip "1s 05f" (index 2 in timecode chips: 15f, 1s, 1s 05f, 2s, 5s, 1m)
+    dom.elements["mc-adj-quick-row"].children[2].dispatch("click");
+    assert.equal(dom.elements["mc-adj-dur-hms"].value, "00:00:01:05");
+    assert.equal(dom.elements["mc-adj-dur-unit"].value, "timecode");
     dom.bySelector["[data-adj-align]"][1].dispatch("click");
     dom.bySelector["[data-adj-scope]"][1].dispatch("click");
-    assert.match(dom.elements["mc-live-summary"].textContent, /00:00:02 \(02 s\)/);
+    assert.match(dom.elements["mc-live-summary"].textContent, /00:00:01:05 \(1 s 05 f\)/);
     assert.match(dom.elements["mc-live-summary"].textContent, /centralizada no corte/);
 
     // Verify playhead hides scope selector and shows playhead note (Bug #7)
@@ -1406,15 +1424,15 @@ test("extreme-macro 6: zero emojis in Macros UI, full headless builder flow & ov
     assert.equal(dom.elements["mc-adj-scope-wrap"].style.display, "flex");
     assert.equal(dom.elements["mc-adj-playhead-note"].style.display, "none");
 
-    // Test HH:MM:SS parsing: "65" normalizes to "00:01:05", "00:00:00" rejected on save
+    // Test HH:MM:SS:FF parsing: "65" normalizes to "00:01:05:00", "00:00:00:00" rejected on save
     dom.elements["mc-adj-dur-hms"].value = "65";
     dom.elements["mc-adj-dur-hms"].dispatch("change");
-    assert.equal(dom.elements["mc-adj-dur-hms"].value, "00:01:05");
-    assert.match(dom.elements["mc-live-summary"].textContent, /00:01:05 \(1 min 05 s\)/);
-    dom.elements["mc-adj-dur-hms"].value = "00:00:00";
+    assert.equal(dom.elements["mc-adj-dur-hms"].value, "00:01:05:00");
+    assert.match(dom.elements["mc-live-summary"].textContent, /00:01:05:00 \(1 min 5 s\)/);
+    dom.elements["mc-adj-dur-hms"].value = "00:00:00:00";
     dom.elements["mc-save"].dispatch("click");
-    assert.match(dom.elements["mc-feedback"].textContent, /maior que 00:00:00/i);
-    dom.elements["mc-adj-dur-hms"].value = "00:00:02";
+    assert.match(dom.elements["mc-feedback"].textContent, /maior que 00:00:00:00/i);
+    dom.elements["mc-adj-dur-hms"].value = "00:00:01:05";
     dom.elements["mc-adj-dur-hms"].dispatch("change");
 
     // Open effect picker, filter "Drop", pick Drop Shadow
@@ -1710,4 +1728,176 @@ test("extreme-macro 7: 60fps Adjustment Layer (inPoint=3600s) exact 65s duration
   assert.equal(rFb.ok, true);
   assert.ok(Math.abs((v2Fb.clips[0].end.seconds - v2Fb.clips[0].start.seconds) - 65) < 0.05,
     "outPoint fallback must resize Adjustment Layer to 65s");
+});
+
+// ============================================================================
+// BLOCK 8: Timecode HH:MM:SS:FF, keyframe dedup/batch updateUI, 600-clip perf, overlay zero-reload & CSS GPU check
+// ============================================================================
+test("extreme-macro 8: HH:MM:SS:FF exact math, keyframe dedup + single updateUI, 600-clip perf, overlay cache & no backdrop-filter", async function () {
+  var dir = path.join(tempRoot, "block8");
+  fs.mkdirSync(dir, { recursive: true });
+
+  // 8a. Schema validation for timecode unit
+  assert.equal(core.validateMacro({
+    id: "m-tc-ok", name: "TC 1s05f", targetMode: "adjustment",
+    adjustment: { durationMode: "fixed", durationUnit: "timecode", durationTimecode: "00:00:01:05" }, steps: []
+  }).ok, true);
+  assert.equal(core.validateMacro({
+    id: "m-tc-max", name: "TC 6h", targetMode: "adjustment",
+    adjustment: { durationMode: "fixed", durationUnit: "timecode", durationTimecode: "06:00:00:00" }, steps: []
+  }).ok, true);
+  assert.equal(core.validateMacro({
+    id: "m-tc-zero", name: "TC zero", targetMode: "adjustment",
+    adjustment: { durationMode: "fixed", durationUnit: "timecode", durationTimecode: "00:00:00:00" }, steps: []
+  }).ok, false);
+  assert.equal(core.validateMacro({
+    id: "m-tc-over", name: "TC over", targetMode: "adjustment",
+    adjustment: { durationMode: "fixed", durationUnit: "timecode", durationTimecode: "06:00:00:01" }, steps: []
+  }).ok, false);
+  assert.equal(core.validateMacro({
+    id: "m-tc-bad", name: "TC bad", targetMode: "adjustment",
+    adjustment: { durationMode: "fixed", durationUnit: "timecode", durationTimecode: "00:01:05" }, steps: []
+  }).ok, false);
+
+  // 8b. Exact HH:MM:SS:FF durations across 60fps and 30fps
+  [
+    { fps: 60, tb: 4233600000, tc: "00:00:01:05", expected: 1 + 5 / 60 },
+    { fps: 30, tb: 8467200000, tc: "00:00:01:05", expected: 1 + 5 / 30 },
+    { fps: 60, tb: 4233600000, tc: "00:00:01:47", expected: 1 + 47 / 60 }
+  ].forEach(function (spec) {
+    var pproTc = createExtremePremiere(dir, { timebase: spec.tb });
+    var c = pproTc.makeClip({ name: "Base.MOV", startSec: 10, endSec: 20 });
+    pproTc.addVideoTrack([c]);
+    pproTc.addVideoTrack([]);
+    pproTc.rootChildren.push(pproTc.makeProjectItem("Adjustment Layer"));
+    pproTc.setSelection([c]);
+
+    var r = pproTc.call("runMacro", {
+      name: "TC " + spec.tc,
+      targetMode: "adjustment",
+      adjustment: { durationMode: "fixed", durationUnit: "timecode", durationTimecode: spec.tc, align: "clip_start" },
+      steps: [{ type: "addMarker", name: "TC", enabled: true }]
+    });
+    assert.equal(r.ok, true);
+    var adj = pproTc.domVideoTracks[1].clips[0];
+    var gotDur = adj.end.seconds - adj.start.seconds;
+    assert.ok(Math.abs(gotDur - spec.expected) < 0.02, "Expected " + spec.expected + "s at " + spec.fps + "fps, got " + gotDur);
+  });
+
+  // 8c. 30-keyframe preset deduplication + single updateUI=true flush + 600-clip V1 heavy timeline perf
+  var pproHeavy = createExtremePremiere(dir, { timebase: 4233600000 });
+  var v1Clips = [];
+  for (var i = 0; i < 600; i++) {
+    v1Clips.push(pproHeavy.makeClip({ name: "Cut_" + i + ".MOV", startSec: i * 2, endSec: i * 2 + 2 }));
+  }
+  pproHeavy.addVideoTrack(v1Clips);
+  var v2Heavy = pproHeavy.addVideoTrack([]);
+  var updateUiCalls = [];
+  var recordedKeys = [];
+  v2Heavy.overwriteClip = function (projItem, timeObj) {
+    var s = Number(timeObj.ticks ? (Number(timeObj.ticks) / TICKS_PER_SEC) : timeObj.seconds);
+    var adj = pproHeavy.makeClip({ name: projItem.name, startSec: s, endSec: s + 2, inSec: 3600, outSec: 3602, isAdjustmentLayerClip: true });
+    adj.isAdjustmentLayer = function () { return true; };
+    v2Heavy.clips.push(adj);
+    v2Heavy._qeItems.push({
+      type: "Clip", name: adj.name,
+      get start() { return { ticks: adj.start.ticks }; },
+      get end() { return { ticks: adj.end.ticks }; },
+      addVideoEffect: function () {
+        adj.components.push({
+          matchName: "AE.ADBE Geometry2", displayName: "Transform",
+          properties: Object.defineProperty([{
+            displayName: "Scale Height", _val: 100, _tv: false,
+            getValue: function () { return this._val; },
+            setValue: function (v, ui) { this._val = v; updateUiCalls.push(Boolean(ui)); },
+            isTimeVarying: function () { return this._tv; },
+            setTimeVarying: function (f) { this._tv = Boolean(f); },
+            addKey: function (t) { recordedKeys.push(Number(t)); },
+            setValueAtKey: function (t, v, ui) { updateUiCalls.push(Boolean(ui)); }
+          }], "numItems", { value: 1 })
+        });
+      },
+      addAudioEffect: function () {},
+      addTransition: function () {}
+    });
+    return adj;
+  };
+  pproHeavy.rootChildren.push(pproHeavy.makeProjectItem("Adjustment Layer"));
+  pproHeavy.setSelection([v1Clips[10]]);
+
+  // 30 keyframes spanning 2s applied with anchor_in onto 1s05f (trailing keyframes clamp to same final frame & MUST dedup!)
+  var kfs = [];
+  for (var k = 0; k < 30; k++) {
+    kfs.push({ offsetFromIn: k * 0.07, offsetFromOut: Math.max(0, 2.03 - k * 0.07), normalizedRatio: k / 29, value: 100 + k });
+  }
+  var t0 = Date.now();
+  var rHeavy = pproHeavy.call("runMacro", {
+    name: "Heavy 600 + 30kf",
+    targetMode: "adjustment",
+    adjustment: { durationMode: "fixed", durationUnit: "timecode", durationTimecode: "00:00:01:05", align: "clip_start" },
+    steps: [{
+      type: "applyPreset", presetSource: "premiere", name: "SCALE 20% slow easy",
+      preset: {
+        name: "SCALE 20% slow easy", anchorMode: "anchor_in",
+        components: [{ mediaType: "video", matchName: "AE.ADBE Geometry2", displayName: "Transform", params: [{ name: "Scale Height", value: 100, keyframes: kfs }] }]
+      },
+      enabled: true
+    }]
+  });
+  var elapsedMs = Date.now() - t0;
+  assert.equal(rHeavy.ok, true);
+  assert.ok(elapsedMs < 50, "Heavy 600-clip macro took too long: " + elapsedMs + "ms");
+  assert.ok(recordedKeys.length < 30, "Clamped trailing keyframes must deduplicate (got " + recordedKeys.length + ")");
+  var uniqueBuckets = new Set(recordedKeys.map(function (t) { return Math.round(t * 60); }));
+  assert.equal(uniqueBuckets.size, recordedKeys.length, "No duplicate frame timestamps allowed");
+  var trueUiFlushes = updateUiCalls.filter(Boolean).length;
+  assert.equal(trueUiFlushes, 1, "updateUI=true must flush ONCE at the end, not per keyframe (got " + trueUiFlushes + ")");
+
+  // 8d. overlay/app.js must NOT re-fetch API on 'shown' once dataLoaded; only on 'reload'
+  var ovApiCalls = 0;
+  var ovDom = createHeadlessDom(["search-input", "status-text", "bar-shell", "slots-grid", "bank-dots", "results", "drag-row", "drag-footer", "btn-prev-bank", "btn-next-bank", "btn-snap", "btn-preset", "btn-import", "btn-settings"]);
+  var ovHandler = null;
+  var ovWin = {
+    chrome: {
+      webview: {
+        addEventListener: function (ev, fn) { if (ev === "message") ovHandler = fn; },
+        postMessage: function (msg) {
+          if (msg.action) return;
+          ovApiCalls++;
+          setTimeout(function () {
+            var payload = { ok: true };
+            if (msg.path === "/api/slots") payload = { ok: true, slots: { banks: [] } };
+            if (msg.path === "/api/catalog") payload = { ok: true, catalog: {}, premierePresets: [], externalCommands: [] };
+            if (msg.path === "/api/presets") payload = { ok: true, presets: { items: [] } };
+            if (msg.path === "/api/macros") payload = { ok: true, macros: { items: [] } };
+            if (msg.path === "/api/themes") payload = { ok: true, activeTheme: "christ-is-king", themes: [] };
+            if (ovHandler) ovHandler({ data: { id: msg.id, status: 200, body: payload } });
+          }, 5);
+        }
+      }
+    },
+    TTMThemeEngine: themeEngine,
+    TTMSearch: core,
+    focus: function () {},
+    addEventListener: function () {},
+    removeEventListener: function () {}
+  };
+  var ovCtx = vm.createContext({
+    window: ovWin, document: ovDom.document, setTimeout: setTimeout, clearTimeout: clearTimeout,
+    Promise: Promise, console: console, Array: Array, Object: Object, String: String, Number: Number, Math: Math, RegExp: RegExp, JSON: JSON
+  });
+  vm.runInContext(fs.readFileSync(path.join(ROOT, "plugins", "augustinus", "client", "overlay", "app.js"), "utf8"), ovCtx);
+  await new Promise(function (r) { setTimeout(r, 80); });
+  var afterBootCalls = ovApiCalls;
+  assert.ok(afterBootCalls >= 5, "Initial boot should load state");
+  ovHandler({ data: { event: "shown" } });
+  await new Promise(function (r) { setTimeout(r, 120); });
+  assert.equal(ovApiCalls, afterBootCalls, "Ctrl+Space 'shown' must NOT re-fetch API when already loaded");
+  ovHandler({ data: { event: "reload" } });
+  await new Promise(function (r) { setTimeout(r, 60); });
+  assert.ok(ovApiCalls > afterBootCalls, "'reload' event MUST refresh state");
+
+  // 8e. base.css must NOT contain backdrop-filter (GPU contention with Premiere Mercury Engine)
+  var baseCss = fs.readFileSync(path.join(ROOT, "packages", "theme-engine", "base.css"), "utf8");
+  assert.equal(/backdrop-filter/i.test(baseCss), false, "base.css must not use backdrop-filter");
 });

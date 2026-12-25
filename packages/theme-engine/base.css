@@ -94,11 +94,10 @@ html, body {
 
 .ttm-card {
   position: relative;
-  background: rgba(17, 20, 29, 0.84);
+  background: rgba(15, 18, 26, 0.92);
   border: var(--ttm-border-width) var(--ttm-border-style) var(--ttm-border);
   border-radius: var(--ttm-radius);
   padding: 12px;
-  backdrop-filter: blur(6px);
 }
 
 .ttm-bar-shell {

@@ -151,6 +151,25 @@ if (fs.existsSync(pproJsxPath)) {
   if (pproTxt.indexOf("t.ticks = ticksStr") === -1) {
     failures.push("Time precision regression: PPRO.jsx makeTime must assign ticks string before seconds fallback");
   }
+  if (pproTxt.indexOf("parseTimecodeToSeconds") === -1 || pproTxt.indexOf("isLastWrite") === -1) {
+    failures.push("Macro perf/timecode regression: PPRO.jsx must keep parseTimecodeToSeconds and batched updateUI (isLastWrite)");
+  }
+}
+
+var baseCssPath = path.join(ROOT, "packages", "theme-engine", "base.css");
+if (fs.existsSync(baseCssPath)) {
+  var baseCssTxt = fs.readFileSync(baseCssPath, "utf8");
+  if (/backdrop-filter/i.test(baseCssTxt)) {
+    failures.push("GPU perf regression: base.css must not use backdrop-filter inside Premiere Pro");
+  }
+}
+
+var overlayJsPath = path.join(ROOT, "plugins", "augustinus", "client", "overlay", "app.js");
+if (fs.existsSync(overlayJsPath)) {
+  var overlayTxt = fs.readFileSync(overlayJsPath, "utf8");
+  if (overlayTxt.indexOf("state.dataLoaded") === -1) {
+    failures.push("Overlay perf regression: overlay/app.js must skip loadAll() on 'shown' once dataLoaded");
+  }
 }
 
 var panelHtmlPath = path.join(ROOT, "plugins", "augustinus", "client", "panel", "index.html");

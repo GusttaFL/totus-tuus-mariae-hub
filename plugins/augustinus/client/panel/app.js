@@ -30,6 +30,7 @@
     selectedSlot: 0,
     pickerCategory: "ALL",
     catalogItems: [],
+    catalogDirty: true,
     rawCatalog: null,
     externalCommands: [],
     premierePresets: [],
@@ -96,7 +97,7 @@
       sec.classList.toggle("is-active", sec.id === "tab-" + name);
     });
     updateTabArtwork(name);
-    if (name === "slots") {
+    if (name === "slots" && state.catalogDirty) {
       syncCatalogAndPickers();
     }
   }
@@ -391,6 +392,7 @@
 
   function syncCatalogAndPickers() {
     rebuildPickerCatalog(state.rawCatalog, state.premierePresets, state.presets, state.macros, state.externalCommands);
+    state.catalogDirty = false;
     renderSlotPicker();
     if (state.macroDraft && state.macroDraft.pickerKind) {
       renderMacroPickerItems();
@@ -444,6 +446,7 @@
       return;
     }
 
+    var frag = document.createDocumentFragment();
     res.flat.forEach(function (item) {
       var btn = document.createElement("button");
       btn.type = "button";
@@ -484,8 +487,9 @@
           });
         }
       });
-      listEl.appendChild(btn);
+      frag.appendChild(btn);
     });
+    listEl.appendChild(frag);
   }
 
   function renderBankNameInputs() {
@@ -623,6 +627,7 @@
       durationMode: "clip",
       durationValue: 15,
       durationUnit: "frames",
+      durationTimecode: "00:00:01:05",
       align: "clip_start",
       scope: "per_clip",
       fallbackToClip: false
@@ -667,6 +672,10 @@
     return pad2Time(hh) + ":" + pad2Time(mm) + ":" + pad2Time(ss);
   }
 
+  function formatSecondsToTimecode(totalSec) {
+    return formatSecondsToHms(totalSec) + ":00";
+  }
+
   function formatSecondsHuman(totalSec) {
     var s = Math.round(Number(totalSec));
     if (isNaN(s) || !isFinite(s) || s <= 0) return "0 s";
@@ -680,48 +689,86 @@
     return parts.join(" ");
   }
 
+  function formatTimecodeHuman(tcStr) {
+    var m = String(tcStr || "").trim().match(/^(\d{2}):(\d{2}):(\d{2}):(\d{2})$/);
+    if (!m) return formatSecondsHuman(0);
+    var hh = Number(m[1]);
+    var mm = Number(m[2]);
+    var ss = Number(m[3]);
+    var ff = Number(m[4]);
+    var parts = [];
+    if (hh > 0) parts.push(hh + " h");
+    if (mm > 0) parts.push(mm + " min");
+    if (ss > 0) parts.push(ss + " s");
+    if (ff > 0) parts.push(pad2Time(ff) + " f");
+    return parts.length ? parts.join(" ") : "0 s";
+  }
+
   function parseHmsToSeconds(raw) {
     var str = String(raw === undefined || raw === null ? "" : raw).trim();
-    if (!str) return { ok: false, error: "Informe a duracao no formato 00:00:00 (h:m:s)." };
-    var total = 0;
+    if (!str) return { ok: false, error: "Informe o tempo no formato 00:00:00:00 (h:m:s:f)." };
+    var hh = 0;
+    var mm = 0;
+    var ss = 0;
+    var ff = 0;
     if (/^\d+$/.test(str)) {
-      total = Number(str);
+      var secsOnly = Number(str);
+      hh = Math.floor(secsOnly / 3600);
+      mm = Math.floor((secsOnly % 3600) / 60);
+      ss = Math.floor(secsOnly % 60);
     } else if (/^\d{1,2}:\d{1,2}$/.test(str)) {
       var p2 = str.split(":");
-      var m2 = Number(p2[0]);
-      var s2 = Number(p2[1]);
-      if (s2 >= 60) return { ok: false, error: "Segundos devem ser entre 00 e 59 (ex: 00:01:05)." };
-      total = m2 * 60 + s2;
+      mm = Number(p2[0]);
+      ss = Number(p2[1]);
+      if (ss >= 60) return { ok: false, error: "Segundos devem ser entre 00 e 59 (ex: 00:00:01:05)." };
     } else if (/^\d{1,2}:\d{1,2}:\d{1,2}$/.test(str)) {
       var p3 = str.split(":");
-      var h3 = Number(p3[0]);
-      var m3 = Number(p3[1]);
-      var s3 = Number(p3[2]);
-      if (m3 >= 60 || s3 >= 60) return { ok: false, error: "Minutos e segundos devem ser entre 00 e 59 (ex: 00:01:05)." };
-      total = h3 * 3600 + m3 * 60 + s3;
+      hh = Number(p3[0]);
+      mm = Number(p3[1]);
+      ss = Number(p3[2]);
+      if (mm >= 60 || ss >= 60) return { ok: false, error: "Minutos e segundos devem ser entre 00 e 59 (ex: 00:01:05:00)." };
+    } else if (/^\d{1,2}:\d{1,2}:\d{1,2}:\d{1,2}$/.test(str)) {
+      var p4 = str.split(":");
+      hh = Number(p4[0]);
+      mm = Number(p4[1]);
+      ss = Number(p4[2]);
+      ff = Number(p4[3]);
+      if (mm >= 60 || ss >= 60 || ff >= 100) {
+        return { ok: false, error: "Use HH:MM:SS:FF valido (ex: 00:00:01:05)." };
+      }
     } else {
-      return { ok: false, error: "Formato invalido. Use 00:00:00 (horas:minutos:segundos)." };
+      return { ok: false, error: "Formato invalido. Use 00:00:00:00 (horas:minutos:segundos:frames)." };
     }
-    if (!isFinite(total) || total <= 0) {
-      return { ok: false, error: "A duracao deve ser maior que 00:00:00." };
+    if (hh > 6 || (hh === 6 && (mm > 0 || ss > 0 || ff > 0))) {
+      return { ok: false, error: "Duracao maxima permitida: 06:00:00:00 (6 horas)." };
     }
-    if (total > 21600) {
-      return { ok: false, error: "Duracao maxima permitida: 06:00:00 (6 horas)." };
+    if (hh === 0 && mm === 0 && ss === 0 && ff === 0) {
+      return { ok: false, error: "A duracao deve ser maior que 00:00:00:00." };
     }
-    return { ok: true, seconds: total, formatted: formatSecondsToHms(total) };
+    var totalWhole = hh * 3600 + mm * 60 + ss;
+    var formatted = pad2Time(hh) + ":" + pad2Time(mm) + ":" + pad2Time(ss) + ":" + pad2Time(ff);
+    return {
+      ok: true,
+      seconds: Math.max(1, totalWhole),
+      frames: ff,
+      timecode: formatted,
+      formatted: formatted
+    };
   }
 
   function renderMacroQuickChips() {
     var row = document.getElementById("mc-adj-quick-row");
     if (!row) return;
     var unit = state.macroDraft.adjustment.durationUnit;
-    var presets = unit === "seconds"
+    var isTime = (unit === "timecode" || unit === "seconds");
+    var presets = isTime
       ? [
-        { label: "1s", val: 1 },
-        { label: "2s", val: 2 },
-        { label: "5s", val: 5 },
-        { label: "10s", val: 10 },
-        { label: "1m", val: 60 }
+        { label: "15f", tc: "00:00:00:15", val: 1 },
+        { label: "1s", tc: "00:00:01:00", val: 1 },
+        { label: "1s 05f", tc: "00:00:01:05", val: 1 },
+        { label: "2s", tc: "00:00:02:00", val: 2 },
+        { label: "5s", tc: "00:00:05:00", val: 5 },
+        { label: "1m", tc: "00:01:00:00", val: 60 }
       ]
       : [
         { label: "8f", val: 8 },
@@ -733,12 +780,19 @@
     presets.forEach(function (item) {
       var b = document.createElement("button");
       b.type = "button";
-      b.className = "mc-chip" + (Number(state.macroDraft.adjustment.durationValue) === item.val ? " is-active" : "");
+      var active = isTime
+        ? (state.macroDraft.adjustment.durationTimecode === item.tc)
+        : (Number(state.macroDraft.adjustment.durationValue) === item.val);
+      b.className = "mc-chip" + (active ? " is-active" : "");
       b.textContent = item.label;
-      b.title = unit === "seconds" ? formatSecondsToHms(item.val) : (item.val + " frames");
+      b.title = isTime ? item.tc : (item.val + " frames");
       b.addEventListener("click", function () {
         state.macroDraft.adjustment.durationMode = "fixed";
         state.macroDraft.adjustment.durationValue = item.val;
+        if (isTime) {
+          state.macroDraft.adjustment.durationUnit = "timecode";
+          state.macroDraft.adjustment.durationTimecode = item.tc;
+        }
         updateMacroTargetUI();
       });
       row.appendChild(b);
@@ -749,8 +803,9 @@
     var hintEl = document.getElementById("mc-adj-dur-hint");
     if (!hintEl) return;
     var adj = state.macroDraft.adjustment;
-    if (adj.durationUnit === "seconds") {
-      hintEl.textContent = "Formato 00:00:00 (h:m:s) • atual: " + formatSecondsHuman(adj.durationValue);
+    if (adj.durationUnit === "timecode" || adj.durationUnit === "seconds") {
+      var tc = adj.durationTimecode || formatSecondsToTimecode(adj.durationValue);
+      hintEl.textContent = "Formato 00:00:00:00 (h:m:s:frames) • atual: " + formatTimecodeHuman(tc);
     } else {
       hintEl.textContent = "Frames inteiros (ex: " + Math.round(Number(adj.durationValue) || 15) + " frames)";
     }
@@ -770,19 +825,22 @@
     var fixedRow = document.getElementById("mc-adj-fixed-row");
     if (fixedRow) fixedRow.style.display = d.adjustment.durationMode === "fixed" ? "flex" : "none";
 
-    var isSec = d.adjustment.durationUnit === "seconds";
+    var isTime = (d.adjustment.durationUnit === "timecode" || d.adjustment.durationUnit === "seconds");
+    if (isTime && !d.adjustment.durationTimecode) {
+      d.adjustment.durationTimecode = formatSecondsToTimecode(d.adjustment.durationValue);
+    }
     var durValEl = document.getElementById("mc-adj-dur-val");
     if (durValEl) {
-      durValEl.style.display = isSec ? "none" : "block";
-      if (!isSec) durValEl.value = String(Math.round(Number(d.adjustment.durationValue) || 15));
+      durValEl.style.display = isTime ? "none" : "block";
+      if (!isTime) durValEl.value = String(Math.round(Number(d.adjustment.durationValue) || 15));
     }
     var durHmsEl = document.getElementById("mc-adj-dur-hms");
     if (durHmsEl) {
-      durHmsEl.style.display = isSec ? "block" : "none";
-      if (isSec) durHmsEl.value = formatSecondsToHms(d.adjustment.durationValue);
+      durHmsEl.style.display = isTime ? "block" : "none";
+      if (isTime) durHmsEl.value = d.adjustment.durationTimecode || formatSecondsToTimecode(d.adjustment.durationValue);
     }
     var durUnitEl = document.getElementById("mc-adj-dur-unit");
-    if (durUnitEl) durUnitEl.value = d.adjustment.durationUnit;
+    if (durUnitEl) durUnitEl.value = isTime ? "timecode" : "frames";
     updateMacroDurationHint();
     renderMacroQuickChips();
 
@@ -860,9 +918,12 @@
     if (d.targetMode === "adjustment") {
       var durTxt = "mesma duracao do clipe";
       if (d.adjustment.durationMode === "fixed") {
-        durTxt = d.adjustment.durationUnit === "seconds"
-          ? (formatSecondsToHms(d.adjustment.durationValue) + " (" + formatSecondsHuman(d.adjustment.durationValue) + ")")
-          : (Math.round(Number(d.adjustment.durationValue) || 15) + " frames");
+        if (d.adjustment.durationUnit === "timecode" || d.adjustment.durationUnit === "seconds") {
+          var tcShow = d.adjustment.durationTimecode || formatSecondsToTimecode(d.adjustment.durationValue);
+          durTxt = tcShow + " (" + formatTimecodeHuman(tcShow) + ")";
+        } else {
+          durTxt = Math.round(Number(d.adjustment.durationValue) || 15) + " frames";
+        }
       }
       var alignMap = {
         clip_start: "no inicio do clipe",
@@ -1270,14 +1331,17 @@
     if (!name) return { ok: false, error: "Informe um nome para a macro." };
     var d = state.macroDraft;
     var durVal = Number(d.adjustment.durationValue);
-    var durUnit = d.adjustment.durationUnit === "seconds" ? "seconds" : "frames";
+    var durUnit = (d.adjustment.durationUnit === "timecode" || d.adjustment.durationUnit === "seconds") ? "timecode" : "frames";
+    var durTc = d.adjustment.durationTimecode || "";
     if (d.targetMode === "adjustment" && d.adjustment.durationMode === "fixed") {
-      if (durUnit === "seconds") {
+      if (durUnit === "timecode") {
         var hmsEl = document.getElementById("mc-adj-dur-hms");
-        var hmsParsed = parseHmsToSeconds(hmsEl ? hmsEl.value : formatSecondsToHms(durVal));
+        var hmsParsed = parseHmsToSeconds(hmsEl ? hmsEl.value : (durTc || formatSecondsToTimecode(durVal)));
         if (!hmsParsed.ok) return { ok: false, error: hmsParsed.error };
         durVal = hmsParsed.seconds;
+        durTc = hmsParsed.timecode;
         d.adjustment.durationValue = durVal;
+        d.adjustment.durationTimecode = durTc;
         if (hmsEl) hmsEl.value = hmsParsed.formatted;
       } else {
         var frEl = document.getElementById("mc-adj-dur-val");
@@ -1286,10 +1350,12 @@
           return { ok: false, error: "Frames devem ser numero inteiro entre 1 e 36000." };
         }
         durVal = frRaw;
+        durTc = "";
         d.adjustment.durationValue = durVal;
+        d.adjustment.durationTimecode = "";
       }
-    } else if (isNaN(durVal) || !isFinite(durVal) || durVal <= 0 || durVal > (durUnit === "seconds" ? 21600 : 36000)) {
-      durVal = durUnit === "seconds" ? 5 : 15;
+    } else if (isNaN(durVal) || !isFinite(durVal) || durVal <= 0 || durVal > (durUnit === "timecode" ? 21600 : 36000)) {
+      durVal = durUnit === "timecode" ? 1 : 15;
     }
     var steps = d.steps.filter(function (s) { return s.type !== "adjustmentLayer"; });
     if (!steps.length && d.targetMode !== "adjustment") {
@@ -1306,6 +1372,7 @@
           durationMode: d.adjustment.durationMode,
           durationValue: durVal,
           durationUnit: durUnit,
+          durationTimecode: durUnit === "timecode" ? (durTc || formatSecondsToTimecode(durVal)) : "",
           align: d.adjustment.align,
           scope: d.adjustment.scope,
           fallbackToClip: Boolean(d.adjustment.fallbackToClip)
@@ -1322,7 +1389,12 @@
     var hasLegacyAdj = rawSteps.some(function (s) { return s.type === "adjustmentLayer" && s.enabled !== false; });
     state.macroDraft.editingId = m.id || null;
     state.macroDraft.targetMode = m.targetMode || (hasLegacyAdj ? "adjustment" : "clip");
-    state.macroDraft.adjustment = Object.assign(defaultAdjState(), m.adjustment || {});
+    var nextAdj = Object.assign(defaultAdjState(), m.adjustment || {});
+    if (nextAdj.durationUnit === "seconds") {
+      nextAdj.durationUnit = "timecode";
+      nextAdj.durationTimecode = formatSecondsToTimecode(nextAdj.durationValue);
+    }
+    state.macroDraft.adjustment = nextAdj;
     state.macroDraft.steps = rawSteps.filter(function (s) { return s.type !== "adjustmentLayer"; });
     closeMacroPicker();
     updateMacroTargetUI();
@@ -1611,6 +1683,7 @@
         var parsed = parseHmsToSeconds(durHmsEl.value);
         if (parsed.ok) {
           state.macroDraft.adjustment.durationValue = parsed.seconds;
+          state.macroDraft.adjustment.durationTimecode = parsed.timecode;
           updateMacroDurationHint();
           renderMacroQuickChips();
           updateMacroSummary();
@@ -1620,6 +1693,7 @@
         var parsed = parseHmsToSeconds(durHmsEl.value);
         if (parsed.ok) {
           state.macroDraft.adjustment.durationValue = parsed.seconds;
+          state.macroDraft.adjustment.durationTimecode = parsed.timecode;
           durHmsEl.value = parsed.formatted;
           updateMacroDurationHint();
           renderMacroQuickChips();
@@ -1632,10 +1706,16 @@
     var durUnitEl = document.getElementById("mc-adj-dur-unit");
     if (durUnitEl) {
       durUnitEl.addEventListener("change", function () {
-        var nextUnit = durUnitEl.value === "seconds" ? "seconds" : "frames";
+        var nextUnit = (durUnitEl.value === "timecode" || durUnitEl.value === "seconds") ? "timecode" : "frames";
         if (nextUnit !== state.macroDraft.adjustment.durationUnit) {
           state.macroDraft.adjustment.durationUnit = nextUnit;
-          state.macroDraft.adjustment.durationValue = nextUnit === "seconds" ? 5 : 15;
+          if (nextUnit === "timecode") {
+            state.macroDraft.adjustment.durationValue = 1;
+            state.macroDraft.adjustment.durationTimecode = "00:00:01:05";
+          } else {
+            state.macroDraft.adjustment.durationValue = 15;
+            state.macroDraft.adjustment.durationTimecode = "";
+          }
           updateMacroTargetUI();
         }
       });

@@ -19,7 +19,8 @@ var MAX_MACROS = 200;
 var MAX_MACRO_STEPS = 50;
 var ALLOWED_MACRO_TARGETS = { clip: true, adjustment: true };
 var ALLOWED_ADJ_DURATION_MODES = { clip: true, fixed: true };
-var ALLOWED_ADJ_UNITS = { frames: true, seconds: true };
+var ALLOWED_ADJ_UNITS = { frames: true, seconds: true, timecode: true };
+var TIMECODE_RE = /^\d{2}:\d{2}:\d{2}:\d{2}$/;
 var ALLOWED_ADJ_ALIGNS = { clip_start: true, cut_center: true, clip_end: true, playhead: true };
 var ALLOWED_ADJ_SCOPES = { per_clip: true, span_selection: true };
 var ALLOWED_TRANS_POSITIONS = { start: true, end: true, both: true };
@@ -342,6 +343,7 @@ function defaultMacroAdjustment() {
     durationMode: "clip",
     durationValue: 15,
     durationUnit: "frames",
+    durationTimecode: "",
     align: "clip_start",
     scope: "per_clip",
     fallbackToClip: false
@@ -590,11 +592,32 @@ function validateMacro(rawMacro) {
     }
     if (ra.durationUnit !== undefined) {
       if (typeof ra.durationUnit !== "string" || !ALLOWED_ADJ_UNITS[ra.durationUnit]) {
-        return { ok: false, error: "durationUnit inválido (use 'frames' ou 'seconds')." };
+        return { ok: false, error: "durationUnit inválido (use 'frames', 'seconds' ou 'timecode')." };
       }
       adj.durationUnit = ra.durationUnit;
     }
-    if (ra.durationValue !== undefined) {
+    if (adj.durationUnit === "timecode") {
+      var tcRaw = typeof ra.durationTimecode === "string" ? ra.durationTimecode.trim() : "";
+      if (!TIMECODE_RE.test(tcRaw)) {
+        return { ok: false, error: "durationTimecode deve estar no formato HH:MM:SS:FF (ex: 00:00:01:05)." };
+      }
+      var tcParts = tcRaw.split(":");
+      var tcH = Number(tcParts[0]);
+      var tcM = Number(tcParts[1]);
+      var tcS = Number(tcParts[2]);
+      var tcF = Number(tcParts[3]);
+      if (tcH > 6 || tcM >= 60 || tcS >= 60 || tcF >= 100) {
+        return { ok: false, error: "durationTimecode fora da faixa permitida (máximo 06:00:00:00)." };
+      }
+      if (tcH === 6 && (tcM > 0 || tcS > 0 || tcF > 0)) {
+        return { ok: false, error: "durationTimecode excede o limite de 06:00:00:00." };
+      }
+      if (tcH === 0 && tcM === 0 && tcS === 0 && tcF === 0) {
+        return { ok: false, error: "durationTimecode deve ser maior que 00:00:00:00." };
+      }
+      adj.durationTimecode = tcRaw;
+      adj.durationValue = Math.max(1, tcH * 3600 + tcM * 60 + tcS);
+    } else if (ra.durationValue !== undefined) {
       var maxDur = adj.durationUnit === "seconds" ? 21600 : 36000;
       if (typeof ra.durationValue !== "number" || !isFinite(ra.durationValue) || ra.durationValue <= 0 || ra.durationValue > maxDur) {
         return { ok: false, error: "durationValue deve ser número entre >0 e " + maxDur + " (" + adj.durationUnit + ")." };

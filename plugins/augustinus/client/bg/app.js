@@ -374,10 +374,22 @@
       });
     }
 
-    function findPremiereUserPresetsFile() {
+    var presetFilePathCache = { filePath: "", checkedAtMs: 0 };
+    var PRESET_PATH_TTL_MS = 30000;
+    var PRESET_STAT_TTL_MS = 2000;
+    var presetStatCheckedAtMs = 0;
+
+    function findPremiereUserPresetsFile(forceScan) {
+      var now = Date.now();
+      if (!forceScan && presetFilePathCache.filePath && (now - presetFilePathCache.checkedAtMs) < PRESET_PATH_TTL_MS) {
+        return presetFilePathCache.filePath;
+      }
       try {
         var docsBase = path.join(os.homedir(), "Documents", "Adobe", "Premiere Pro");
-        if (!fs.existsSync(docsBase)) return null;
+        if (!fs.existsSync(docsBase)) {
+          presetFilePathCache = { filePath: "", checkedAtMs: now };
+          return null;
+        }
         var versions = fs.readdirSync(docsBase).filter(function (name) {
           return /^\d+(\.\d+)?$/.test(name);
         });
@@ -389,25 +401,38 @@
           for (var s = 0; s < subs.length; s++) {
             if (subs[s].indexOf("Profile-") !== 0) continue;
             var candidate = path.join(vDir, subs[s], "Effect Presets and Custom Items.prfpset");
-            if (fs.existsSync(candidate)) return candidate;
+            if (fs.existsSync(candidate)) {
+              presetFilePathCache = { filePath: candidate, checkedAtMs: now };
+              return candidate;
+            }
           }
         }
       } catch (_err) {}
+      presetFilePathCache = { filePath: "", checkedAtMs: now };
       return null;
     }
 
     function loadPremiereUserPresets(forceReload) {
-      var found = findPremiereUserPresetsFile();
+      var now = Date.now();
+      if (!forceReload && premierePresetsCache.filePath && (now - presetStatCheckedAtMs) < PRESET_STAT_TTL_MS) {
+        return premierePresetsCache;
+      }
+      var found = findPremiereUserPresetsFile(Boolean(forceReload));
       if (!found) {
         premierePresetsCache = { filePath: "", mtimeMs: 0, fullItems: [], summaryItems: [] };
+        presetStatCheckedAtMs = now;
         return premierePresetsCache;
       }
       var stat;
       try {
         stat = fs.statSync(found);
       } catch (_e) {
+        // File vanished; invalidate cached path so next call re-scans
+        presetFilePathCache = { filePath: "", checkedAtMs: 0 };
+        presetStatCheckedAtMs = 0;
         return premierePresetsCache;
       }
+      presetStatCheckedAtMs = now;
       if (!forceReload && premierePresetsCache.filePath === found && premierePresetsCache.mtimeMs === stat.mtimeMs) {
         return premierePresetsCache;
       }

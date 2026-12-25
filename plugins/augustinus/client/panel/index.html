@@ -386,10 +386,10 @@
               <div id="mc-adj-fixed-row" style="display:none;flex-direction:column;gap:5px;margin-top:2px;">
                 <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
                   <input id="mc-adj-dur-val" type="number" min="1" max="36000" step="1" class="ttm-input ttm-mono" style="width:76px;border-radius:3px;" value="15" />
-                  <input id="mc-adj-dur-hms" type="text" maxlength="8" placeholder="00:00:05" class="ttm-input ttm-mono" style="display:none;width:92px;border-radius:3px;text-align:center;" value="00:00:05" />
-                  <select id="mc-adj-dur-unit" class="ttm-select" style="min-width:124px;width:auto;border-radius:3px;">
-                    <option value="frames">frames</option>
-                    <option value="seconds">segundos (HH:MM:SS)</option>
+                  <input id="mc-adj-dur-hms" type="text" maxlength="11" placeholder="00:00:01:05" class="ttm-input ttm-mono" style="display:none;width:108px;border-radius:3px;text-align:center;" value="00:00:01:05" />
+                  <select id="mc-adj-dur-unit" class="ttm-select" style="min-width:148px;width:auto;border-radius:3px;">
+                    <option value="frames">frames (inteiro)</option>
+                    <option value="timecode">tempo (00:00:00:00)</option>
                   </select>
                 </div>
                 <span id="mc-adj-dur-hint" class="ttm-muted" style="font-size:10px;">Frames inteiros (ex: 15 frames)</span>

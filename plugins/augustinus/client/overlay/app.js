@@ -11,7 +11,8 @@
     searchItems: [],
     flatResults: [],
     selectedIndex: 0,
-    themesPayload: null
+    themesPayload: null,
+    dataLoaded: false
   };
 
   function apiCall(method, path, body) {
@@ -51,7 +52,11 @@
         var inp = document.getElementById("search-input");
         inp.value = "";
         forceFocusSearch();
-        loadAll();
+        if (!state.dataLoaded) {
+          loadAll();
+        } else {
+          renderResults();
+        }
         setTimeout(forceFocusSearch, 35);
         setTimeout(forceFocusSearch, 90);
       } else if (msg.event === "focusInput") {
@@ -163,6 +168,7 @@
       var presets = results[3].body && results[3].body.presets ? results[3].body.presets.items : [];
       var macros = results[4].body && results[4].body.macros ? results[4].body.macros.items : [];
       buildSearchIndex(catalog, premierePresets, presets, macros, extCmds);
+      state.dataLoaded = true;
       renderSlots();
       renderResults();
       syncResize();
@@ -176,6 +182,7 @@
     dots.innerHTML = "";
 
     var bank = state.banks[state.activeBank] || { name: "Edição", slots: [] };
+    var slotFrag = document.createDocumentFragment();
     for (var i = 0; i < 9; i++) {
       (function (idx) {
         var slot = bank.slots[idx] || { code: "SL" + (idx + 1), type: "EMPTY", label: "Livre" };
@@ -201,10 +208,12 @@
         btn.appendChild(codeSpan);
         btn.appendChild(numSpan);
         btn.addEventListener("click", function () { triggerSlot(idx); });
-        grid.appendChild(btn);
+        slotFrag.appendChild(btn);
       })(i);
     }
+    grid.appendChild(slotFrag);
 
+    var dotFrag = document.createDocumentFragment();
     for (var b = 0; b < 5; b++) {
       (function (bi) {
         var dot = document.createElement("button");
@@ -215,9 +224,10 @@
           state.activeBank = bi;
           renderSlots();
         });
-        dots.appendChild(dot);
+        dotFrag.appendChild(dot);
       })(b);
     }
+    dots.appendChild(dotFrag);
 
     setStatus("Banco " + (state.activeBank + 1) + "/5 • " + (bank.name || ("Banco " + (state.activeBank + 1))));
   }
@@ -277,13 +287,14 @@
 
     if (state.selectedIndex >= res.flat.length) state.selectedIndex = 0;
 
+    var resFrag = document.createDocumentFragment();
     var flatIdx = 0;
     for (var g = 0; g < res.groups.length; g++) {
       var grp = res.groups[g];
       var header = document.createElement("div");
       header.className = "aug-group-title";
       header.textContent = grp.title;
-      box.appendChild(header);
+      resFrag.appendChild(header);
 
       for (var i = 0; i < grp.items.length; i++) {
         (function (item, myIdx) {
@@ -306,11 +317,12 @@
           row.appendChild(title);
           row.appendChild(right);
           row.addEventListener("click", function () { applyItem(item); });
-          box.appendChild(row);
+          resFrag.appendChild(row);
         })(grp.items[i], flatIdx);
         flatIdx++;
       }
     }
+    box.appendChild(resFrag);
 
     var activeRow = box.querySelector(".aug-result-item.is-selected");
     if (activeRow && activeRow.scrollIntoView) {
