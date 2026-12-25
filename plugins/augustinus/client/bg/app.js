@@ -462,6 +462,114 @@
       return premierePresetsCache;
     }
 
+    var prefsFilePathCache = { filePath: "", checkedAtMs: 0 };
+    var prefsStatCheckedAtMs = 0;
+    var premierePrefsLabelsCache = { filePath: "", mtimeMs: 0, labels: null, foundCount: 0 };
+
+    function findPremierePrefsFile(forceScan) {
+      var now = Date.now();
+      if (!forceScan && prefsFilePathCache.filePath && (now - prefsFilePathCache.checkedAtMs) < PRESET_PATH_TTL_MS) {
+        return prefsFilePathCache.filePath;
+      }
+      try {
+        var docsBase = path.join(os.homedir(), "Documents", "Adobe", "Premiere Pro");
+        if (!fs.existsSync(docsBase)) {
+          prefsFilePathCache = { filePath: "", checkedAtMs: now };
+          return null;
+        }
+        var versions = fs.readdirSync(docsBase).filter(function (name) {
+          return /^\d+(\.\d+)?$/.test(name);
+        });
+        versions.sort(function (a, b) { return parseFloat(b) - parseFloat(a); });
+        for (var v = 0; v < versions.length; v++) {
+          var vDir = path.join(docsBase, versions[v]);
+          var subs;
+          try { subs = fs.readdirSync(vDir); } catch (_e) { continue; }
+          var bestPath = "";
+          var bestMtime = -1;
+          for (var s = 0; s < subs.length; s++) {
+            if (subs[s].indexOf("Profile-") !== 0) continue;
+            var candidate = path.join(vDir, subs[s], "Adobe Premiere Pro Prefs");
+            if (!fs.existsSync(candidate)) continue;
+            try {
+              var st = fs.statSync(candidate);
+              if (st.isFile() && st.mtimeMs > bestMtime) {
+                bestMtime = st.mtimeMs;
+                bestPath = candidate;
+              }
+            } catch (_stErr) {}
+          }
+          if (bestPath) {
+            prefsFilePathCache = { filePath: bestPath, checkedAtMs: now };
+            return bestPath;
+          }
+        }
+      } catch (_err) {}
+      prefsFilePathCache = { filePath: "", checkedAtMs: now };
+      return null;
+    }
+
+    function loadPremierePrefsLabelsFromDisk(forceReload) {
+      var now = Date.now();
+      if (!forceReload && premierePrefsLabelsCache.labels && (now - prefsStatCheckedAtMs) < PRESET_STAT_TTL_MS) {
+        return premierePrefsLabelsCache;
+      }
+      var found = findPremierePrefsFile(Boolean(forceReload));
+      if (!found) {
+        premierePrefsLabelsCache = { filePath: "", mtimeMs: 0, labels: core.DEFAULT_PREMIERE_LABELS, foundCount: 0 };
+        prefsStatCheckedAtMs = now;
+        return premierePrefsLabelsCache;
+      }
+      var stat;
+      try {
+        stat = fs.statSync(found);
+      } catch (_e) {
+        prefsFilePathCache = { filePath: "", checkedAtMs: 0 };
+        prefsStatCheckedAtMs = 0;
+        return premierePrefsLabelsCache;
+      }
+      prefsStatCheckedAtMs = now;
+      if (!forceReload && premierePrefsLabelsCache.filePath === found && premierePrefsLabelsCache.mtimeMs === stat.mtimeMs && premierePrefsLabelsCache.labels) {
+        return premierePrefsLabelsCache;
+      }
+      try {
+        var xml = fs.readFileSync(found, "utf8");
+        var parsed = core.parsePremierePrefsLabels(xml);
+        premierePrefsLabelsCache = {
+          filePath: found,
+          mtimeMs: stat.mtimeMs,
+          labels: parsed.labels,
+          foundCount: parsed.foundCount
+        };
+      } catch (err) {
+        LOGGER.warn("Falha ao ler Label Colors das preferências do Premiere", err.message);
+        if (!premierePrefsLabelsCache.labels) {
+          premierePrefsLabelsCache = { filePath: found, mtimeMs: 0, labels: core.DEFAULT_PREMIERE_LABELS, foundCount: 0 };
+        }
+      }
+      return premierePrefsLabelsCache;
+    }
+
+    function loadPremiereLabels(forceReload) {
+      var disk = loadPremierePrefsLabelsFromDisk(Boolean(forceReload));
+      return evalHostFunction("getLabelColors").then(function (liveRes) {
+        var normalized;
+        if (liveRes && liveRes.ok && liveRes.data && liveRes.data.foundCount > 0 && Array.isArray(liveRes.data.labels)) {
+          normalized = core.normalizeLabelList(liveRes.data.labels, disk.labels || core.DEFAULT_PREMIERE_LABELS, "premiere_live");
+        } else if (disk && disk.foundCount > 0 && Array.isArray(disk.labels)) {
+          normalized = core.normalizeLabelList(disk.labels, core.DEFAULT_PREMIERE_LABELS, "prefs_file");
+        } else {
+          normalized = core.normalizeLabelList([], core.DEFAULT_PREMIERE_LABELS, "default");
+        }
+        return {
+          ok: true,
+          labels: normalized.labels,
+          source: normalized.source,
+          updatedAt: new Date().toISOString()
+        };
+      });
+    }
+
     function reloadCatalog() {
       var pproPresets = loadPremiereUserPresets(true);
       return evalHostFunction("getCatalog").then(function (res) {
@@ -562,6 +670,10 @@
             premierePresets: pproPresets.summaryItems || [],
             externalCommands: HUB_BUS.listExternalCommands()
           };
+        },
+        "GET /api/labels": function (ctx) {
+          var force = Boolean(ctx && ctx.query && ctx.query.force === "1");
+          return loadPremiereLabels(force);
         },
         "POST /api/service/reload-effects": function () {
           return reloadCatalog();

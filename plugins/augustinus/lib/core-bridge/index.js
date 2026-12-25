@@ -6,6 +6,7 @@ var prfpset = require("./prfpset-parser");
 var hubBus = require("./hub-bus");
 var security = require("./security");
 var search = require("./search");
+var labelColors = require("./label-colors");
 
 module.exports = {
   createLogger: logger.createLogger,
@@ -32,5 +33,9 @@ module.exports = {
   normalizeText: search.normalizeText,
   scoreMatch: search.scoreMatch,
   searchCatalog: search.searchCatalog,
-  suggestSlotCode: search.suggestSlotCode
+  suggestSlotCode: search.suggestSlotCode,
+  DEFAULT_PREMIERE_LABELS: labelColors.DEFAULT_PREMIERE_LABELS,
+  decodePremiereLabelColor: labelColors.decodePremiereLabelColor,
+  parsePremierePrefsLabels: labelColors.parsePremierePrefsLabels,
+  normalizeLabelList: labelColors.normalizeLabelList
 };

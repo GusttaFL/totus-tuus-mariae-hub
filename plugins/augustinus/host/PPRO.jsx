@@ -1502,9 +1502,43 @@ $._TTM_AUGUSTINUS = (function () {
         }
     }
 
+    function getLabelColors() {
+        var items = [];
+        var foundCount = 0;
+        var hasProps = (typeof app !== "undefined" && app && app.properties && typeof app.properties.getProperty === "function");
+        for (var i = 0; i < 16; i++) {
+            var nameVal = "";
+            var colorVal = "";
+            if (hasProps) {
+                try {
+                    var rn = app.properties.getProperty("BE.Prefs.LabelNames." + i);
+                    if (rn !== undefined && rn !== null && String(rn).replace(/^\s+|\s+$/g, "") !== "") {
+                        nameVal = String(rn);
+                    }
+                } catch (_en) {}
+                try {
+                    var rc = app.properties.getProperty("BE.Prefs.LabelColors." + i);
+                    if (rc !== undefined && rc !== null && String(rc).replace(/^\s+|\s+$/g, "") !== "") {
+                        colorVal = String(rc);
+                    }
+                } catch (_ec) {}
+            }
+            if (nameVal !== "" || colorVal !== "") {
+                foundCount++;
+            }
+            items.push({ idx: i, name: nameVal, rawColor: colorVal });
+        }
+        return ok({
+            labels: items,
+            foundCount: foundCount,
+            source: foundCount > 0 ? "premiere_live" : "unavailable"
+        });
+    }
+
     return {
         ping: ping,
         getCatalog: getCatalog,
+        getLabelColors: getLabelColors,
         applyEffect: applyEffect,
         applyTransition: applyTransition,
         captureClipPreset: captureClipPreset,

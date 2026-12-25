@@ -417,7 +417,7 @@
 
   document.getElementById("btn-preset").addEventListener("click", function () { nativeAction("openManager", { tab: "presets" }); });
   document.getElementById("btn-import").addEventListener("click", function () { nativeAction("openManager", { tab: "presets" }); });
-  document.getElementById("btn-settings").addEventListener("click", function () { nativeAction("openManager", { tab: "settings" }); });
+  document.getElementById("btn-settings").addEventListener("click", function () { nativeAction("openManager", { tab: "slots" }); });
 
   var input = document.getElementById("search-input");
   input.addEventListener("input", function () {

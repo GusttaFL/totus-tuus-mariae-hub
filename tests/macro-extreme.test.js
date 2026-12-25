@@ -1901,3 +1901,196 @@ test("extreme-macro 8: HH:MM:SS:FF exact math, keyframe dedup + single updateUI,
   var baseCss = fs.readFileSync(path.join(ROOT, "packages", "theme-engine", "base.css"), "utf8");
   assert.equal(/backdrop-filter/i.test(baseCss), false, "base.css must not use backdrop-filter");
 });
+
+// ============================================================================
+// BLOCK 9: Live Premiere Pro Label Colors (16 swatches) + default tab "slots"
+// ============================================================================
+test("extreme-macro 9: PPRO getLabelColors, live 16-swatch UI sync, and default tab slots", async function () {
+  var dir = path.join(tempRoot, "block9");
+  fs.mkdirSync(dir, { recursive: true });
+
+  // 9a. PPRO.jsx getLabelColors with live app.properties and without app.properties
+  var pproNoProps = createExtremePremiere(dir);
+  var rNone = pproNoProps.call("getLabelColors");
+  assert.equal(rNone.ok, true);
+  assert.equal(rNone.data.foundCount, 0);
+  assert.equal(rNone.data.source, "unavailable");
+  assert.equal(rNone.data.labels.length, 16);
+
+  var pproLive = createExtremePremiere(dir);
+  var jsxSrc = fs.readFileSync(path.join(ROOT, "plugins", "augustinus", "host", "PPRO.jsx"), "utf8")
+    .replace(/^\s*#include\s+.*$/gm, "");
+  var liveProps = {
+    "BE.Prefs.LabelNames.0": "A-CAM",
+    "BE.Prefs.LabelColors.0": "1976040",
+    "BE.Prefs.LabelNames.4": "AJUSTE",
+    "BE.Prefs.LabelColors.4": "12414503",
+    "BE.Prefs.LabelNames.15": "CORRECAO",
+    "BE.Prefs.LabelColors.15": "16711689"
+  };
+  var liveCtx = vm.createContext({
+    app: {
+      properties: {
+        getProperty: function (k) { return Object.prototype.hasOwnProperty.call(liveProps, k) ? liveProps[k] : ""; }
+      }
+    },
+    $: {},
+    JSON: JSON,
+    Math: Math,
+    Number: Number,
+    String: String,
+    Array: Array,
+    Object: Object,
+    Boolean: Boolean,
+    isNaN: isNaN,
+    RegExp: RegExp
+  });
+  vm.runInContext(jsxSrc, liveCtx, { filename: "PPRO.jsx" });
+  var rLive = JSON.parse(liveCtx.$._TTM_AUGUSTINUS.getLabelColors());
+  assert.equal(rLive.ok, true);
+  assert.equal(rLive.data.source, "premiere_live");
+  assert.equal(rLive.data.foundCount, 3);
+  assert.equal(rLive.data.labels.length, 16);
+  assert.equal(rLive.data.labels[0].name, "A-CAM");
+  assert.equal(rLive.data.labels[0].rawColor, "1976040");
+  assert.equal(rLive.data.labels[4].name, "AJUSTE");
+  assert.equal(rLive.data.labels[15].name, "CORRECAO");
+
+  // 9b. Headless panel/app.js: default tab = "slots" + live 16 swatches + dynamic refresh
+  var panelJs = fs.readFileSync(path.join(ROOT, "plugins", "augustinus", "client", "panel", "app.js"), "utf8");
+  var dom = createHeadlessDom([
+    "conn-badge", "st-bridge", "st-overlay", "st-port", "st-fx", "rec-log",
+    "sl-bank-title", "sl-active-num", "sl-grid", "sl-code", "sl-type", "sl-label", "sl-target", "sl-bg-img",
+    "sl-picker-search", "sl-picker-list", "sl-picker-count",
+    "cfg-auto-import", "cfg-bin-name", "cfg-auto-create-bin", "cfg-snap-dir", "cfg-snap-fmt", "cfg-snap-pattern", "cfg-templates",
+    "th-select", "th-opacity-range", "th-op-label", "th-tracery-range", "th-tr-label", "th-accent",
+    "th-bar-art", "th-art-slots", "th-art-presets", "th-art-settings", "th-art-status", "th-art-hub", "th-art-tracery",
+    "th-ornaments", "th-animations", "th-apply",
+    "pr-list", "pr-count", "pr-file-path", "pr-browse", "pr-name", "pr-anchor", "pr-capture", "pr-import",
+    "cfg-browse-snap", "cfg-save", "sl-prev", "sl-next", "sl-save",
+    "rec-restart", "rec-show", "rec-reload-fx", "rec-ping", "bank-names",
+    "mc-name", "mc-target-clip", "mc-target-adj", "mc-adj-box", "mc-adj-dur-mode-clip", "mc-adj-dur-mode-fixed",
+    "mc-adj-dur-row", "mc-adj-dur-val", "mc-adj-dur-unit", "mc-adj-fallback", "mc-adj-scope-row",
+    "mc-tpl-status", "mc-browse-tpl", "mc-steps-list", "mc-step-count", "mc-live-summary",
+    "mc-feedback", "mc-picker-drawer", "mc-picker-title", "mc-picker-search", "mc-picker-list", "mc-picker-close",
+    "mc-save", "mc-test", "mc-clear", "mc-saved-list", "mc-saved-count",
+    "tab-slots", "tab-presets", "tab-macros", "tab-settings", "tab-recovery"
+  ]);
+  function makeBtns(sel, attr, vals) {
+    dom.bySelector[sel] = vals.map(function (v) {
+      var b = dom.document.createElement("button");
+      b.setAttribute(attr, v);
+      return b;
+    });
+  }
+  makeBtns("[data-mctpl]", "data-mctpl", ["zoom", "adjBlur", "look", "voice", "blank"]);
+  makeBtns("[data-adj-dur]", "data-adj-dur", ["clip", "fixed"]);
+  makeBtns("[data-adj-preset]", "data-adj-preset", ["15f", "1s", "1s05f", "2s", "5s", "1m"]);
+  makeBtns("[data-adj-align]", "data-adj-align", ["clip_start", "cut_center", "clip_end", "playhead"]);
+  makeBtns("[data-adj-scope]", "data-adj-scope", ["per_clip", "span_selection"]);
+  makeBtns("[data-mcadd]", "data-mcadd", ["effect", "preset", "transition", "motion", "color", "marker"]);
+  makeBtns("[data-pcat]", "data-pcat", ["ALL", "MY_PRESETS", "FX_VIDEO", "FX_AUDIO", "TRANS", "MACRO"]);
+  makeBtns(".p-tab", "data-tab", ["slots", "presets", "macros", "settings", "recovery"]);
+  dom.bySelector[".p-section"] = ["tab-slots", "tab-presets", "tab-macros", "tab-settings", "tab-recovery"].map(function (id) {
+    dom.elements[id].id = id;
+    return dom.elements[id];
+  });
+
+  var dynamicLabels = core.DEFAULT_PREMIERE_LABELS.map(function (x) { return Object.assign({}, x); });
+  dynamicLabels[5] = { idx: 5, name: "OURO VIVO", hex: "#e2b857" };
+  var currentLabelSource = "prefs_file";
+  var panHandler = null;
+  var panWin = {
+    chrome: {
+      webview: {
+        addEventListener: function (ev, fn) { if (ev === "message") panHandler = fn; },
+        postMessage: function (msg) {
+          if (msg.action) return;
+          setTimeout(function () {
+            var body = { ok: true };
+            if (msg.path === "/api/health") body = { ok: true, overlayStatus: "running", port: 50000, catalogCount: 0 };
+            if (msg.path === "/api/slots") body = { ok: true, slots: { banks: [] } };
+            if (msg.path === "/api/catalog") body = { ok: true, catalog: {}, premierePresets: [], externalCommands: [] };
+            if (msg.path === "/api/presets") body = { ok: true, presets: { items: [] } };
+            if (msg.path === "/api/macros") body = { ok: true, macros: { items: [] } };
+            if (msg.path === "/api/config") body = { ok: true, config: { snapshot: {} } };
+            if (msg.path === "/api/themes") body = { ok: true, activeTheme: "christ-is-king", themes: [] };
+            if (msg.path.indexOf("/api/labels") === 0) body = { ok: true, labels: dynamicLabels.map(function (x) { return Object.assign({}, x); }), source: currentLabelSource };
+            if (panHandler) panHandler({ data: { id: msg.id, status: 200, body: body } });
+          }, 5);
+        }
+      }
+    },
+    location: { search: "" },
+    URLSearchParams: URLSearchParams,
+    TTMThemeEngine: themeEngine,
+    TTMSearch: core,
+    addEventListener: function () {},
+    removeEventListener: function () {}
+  };
+  var panCtx = vm.createContext({
+    window: panWin, document: dom.document, URLSearchParams: URLSearchParams,
+    setTimeout: setTimeout, clearTimeout: clearTimeout, setInterval: setInterval, clearInterval: clearInterval,
+    Promise: Promise, console: console, Date: Date, Array: Array, Object: Object, String: String, Number: Number,
+    Math: Math, RegExp: RegExp, JSON: JSON, parseFloat: parseFloat, isNaN: isNaN, isFinite: isFinite
+  });
+  vm.runInContext(panelJs, panCtx, { filename: "panel/app.js" });
+  await new Promise(function (r) { setTimeout(r, 80); });
+
+  // Default tab must be "slots" (NOT "settings")
+  assert.equal(dom.elements["tab-slots"].classList.contains("is-active"), true, "Default tab must be slots");
+  assert.equal(dom.elements["tab-settings"].classList.contains("is-active"), false, "Settings must not be active by default");
+
+  // Add color step (index 5 defaults) -> must render 16 swatches with live label "OURO VIVO"
+  dom.bySelector["[data-mcadd]"][4].dispatch("click");
+  function findAll(node, pred, out) {
+    if (!node) return out;
+    if (pred(node)) out.push(node);
+    (node.children || []).forEach(function (ch) { findAll(ch, pred, out); });
+    return out;
+  }
+  var swatches = findAll(dom.elements["mc-steps-list"], function (n) { return typeof n.className === "string" && n.className.split(/\s+/).indexOf("mc-swatch") !== -1; }, []);
+  assert.equal(swatches.length, 16, "Must render all 16 Premiere Label swatches");
+  assert.equal(swatches[5].style.backgroundColor, "#e2b857");
+  assert.match(swatches[5].title, /OURO VIVO/);
+  assert.match(dom.elements["mc-live-summary"].textContent, /OURO VIVO/);
+
+  // Simulate user changing Label #5 in Premiere Pro and clicking "Atualizar cores"
+  dynamicLabels[5] = { idx: 5, name: "ROXO REAL", hex: "#6b38a3" };
+  currentLabelSource = "premiere_live";
+  var refreshBtns = findAll(dom.elements["mc-steps-list"], function (n) { return n.textContent === "Atualizar cores"; }, []);
+  assert.equal(refreshBtns.length, 1, "Must render Atualizar cores button");
+  refreshBtns[0].dispatch("click");
+  await new Promise(function (r) { setTimeout(r, 60); });
+
+  var swatchesAfter = findAll(dom.elements["mc-steps-list"], function (n) { return typeof n.className === "string" && n.className.split(/\s+/).indexOf("mc-swatch") !== -1; }, []);
+  assert.equal(swatchesAfter[5].style.backgroundColor, "#6b38a3");
+  assert.match(swatchesAfter[5].title, /ROXO REAL/);
+  assert.match(dom.elements["mc-live-summary"].textContent, /ROXO REAL/);
+
+  // 9c. overlay/app.js #btn-settings must request tab: "slots"
+  var sentActions = [];
+  var ovDom = createHeadlessDom(["search-input", "status-text", "bar-shell", "slots-grid", "bank-dots", "results", "drag-row", "drag-footer", "btn-prev-bank", "btn-next-bank", "btn-snap", "btn-preset", "btn-import", "btn-settings"]);
+  var ovWin = {
+    chrome: {
+      webview: {
+        addEventListener: function () {},
+        postMessage: function (msg) { if (msg.action) sentActions.push(msg); }
+      }
+    },
+    TTMThemeEngine: themeEngine,
+    TTMSearch: core,
+    focus: function () {},
+    addEventListener: function () {},
+    removeEventListener: function () {}
+  };
+  var ovCtx = vm.createContext({
+    window: ovWin, document: ovDom.document, setTimeout: setTimeout, clearTimeout: clearTimeout,
+    Promise: Promise, console: console, Array: Array, Object: Object, String: String, Number: Number, Math: Math, RegExp: RegExp, JSON: JSON
+  });
+  vm.runInContext(fs.readFileSync(path.join(ROOT, "plugins", "augustinus", "client", "overlay", "app.js"), "utf8"), ovCtx);
+  ovDom.elements["btn-settings"].dispatch("click");
+  var mgrAction = sentActions.find(function (a) { return a.action === "openManager"; });
+  assert.ok(mgrAction, "Clicking gear icon must emit openManager");
+  assert.equal(mgrAction.tab, "slots", "Gear icon must open tab 'slots' by default");
+});

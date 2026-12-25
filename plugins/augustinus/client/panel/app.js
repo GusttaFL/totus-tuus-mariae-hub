@@ -39,6 +39,26 @@
     config: null,
     themesPayload: null,
     accent2Override: "#6b38a3",
+    labelColors: [
+      { idx: 0, name: "Violet", hex: "#9b70c7" },
+      { idx: 1, name: "Iris", hex: "#7285d6" },
+      { idx: 2, name: "Caribbean", hex: "#29c5c9" },
+      { idx: 3, name: "Lavender", hex: "#c795e0" },
+      { idx: 4, name: "Cerulean", hex: "#4a90e2" },
+      { idx: 5, name: "Forest", hex: "#3ca35c" },
+      { idx: 6, name: "Rose", hex: "#e673a8" },
+      { idx: 7, name: "Mango", hex: "#e89b3c" },
+      { idx: 8, name: "Purple", hex: "#8c4bb8" },
+      { idx: 9, name: "Blue", hex: "#3b6fd8" },
+      { idx: 10, name: "Teal", hex: "#1f9e9e" },
+      { idx: 11, name: "Magenta", hex: "#c8429e" },
+      { idx: 12, name: "Tan", hex: "#c2a278" },
+      { idx: 13, name: "Green", hex: "#2e9e4f" },
+      { idx: 14, name: "Brown", hex: "#8c5a3c" },
+      { idx: 15, name: "Yellow", hex: "#e6c84f" }
+    ],
+    labelSource: "default",
+    lastLabelFetchMs: 0,
     slotPickerMacroId: null,
     slotPickerBank: 0,
     slotPickerCode: "",
@@ -99,6 +119,8 @@
     updateTabArtwork(name);
     if (name === "slots" && state.catalogDirty) {
       syncCatalogAndPickers();
+    } else if (name === "macros") {
+      refreshPremiereLabels(false);
     }
   }
 
@@ -268,7 +290,8 @@
       apiCall("GET", "/api/presets"),
       apiCall("GET", "/api/macros"),
       apiCall("GET", "/api/config"),
-      apiCall("GET", "/api/themes")
+      apiCall("GET", "/api/themes"),
+      apiCall("GET", "/api/labels")
     ]).then(function (rs) {
       var h = rs[0];
       var badge = document.getElementById("conn-badge");
@@ -293,6 +316,12 @@
       }
       if (rs[3] && rs[3].ok && rs[3].presets) {
         state.presets = rs[3].presets.items || [];
+      }
+      if (rs[7] && rs[7].ok && Array.isArray(rs[7].labels) && rs[7].labels.length === 16) {
+        state.labelColors = rs[7].labels;
+        state.labelSource = rs[7].source || "default";
+        state.lastLabelFetchMs = Date.now();
+        renderMacroSteps();
       }
       if (rs[4] && rs[4].ok && rs[4].macros) {
         state.macros = rs[4].macros.items || [];
@@ -563,17 +592,59 @@
     arrowDown: "<svg class=\"mc-ico\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"><path d=\"M12 5v14M7 14l5 5 5-5\"/></svg>"
   };
 
-  var MC_LABEL_COLORS = [
-    { idx: 0, name: "Violeta", hex: "#8b5cf6" },
-    { idx: 1, name: "Iris", hex: "#6366f1" },
-    { idx: 2, name: "Caribe", hex: "#22d3ee" },
-    { idx: 3, name: "Lavanda", hex: "#c084fc" },
-    { idx: 4, name: "Ceruleo", hex: "#38bdf8" },
-    { idx: 5, name: "Floresta", hex: "#22c55e" },
-    { idx: 6, name: "Rosa", hex: "#f472b6" },
-    { idx: 7, name: "Manga", hex: "#f59e0b" },
-    { idx: 8, name: "Azul", hex: "#3b82f6" }
+  var DEFAULT_MC_LABEL_COLORS = [
+    { idx: 0, name: "Violet", hex: "#9b70c7" },
+    { idx: 1, name: "Iris", hex: "#7285d6" },
+    { idx: 2, name: "Caribbean", hex: "#29c5c9" },
+    { idx: 3, name: "Lavender", hex: "#c795e0" },
+    { idx: 4, name: "Cerulean", hex: "#4a90e2" },
+    { idx: 5, name: "Forest", hex: "#3ca35c" },
+    { idx: 6, name: "Rose", hex: "#e673a8" },
+    { idx: 7, name: "Mango", hex: "#e89b3c" },
+    { idx: 8, name: "Purple", hex: "#8c4bb8" },
+    { idx: 9, name: "Blue", hex: "#3b6fd8" },
+    { idx: 10, name: "Teal", hex: "#1f9e9e" },
+    { idx: 11, name: "Magenta", hex: "#c8429e" },
+    { idx: 12, name: "Tan", hex: "#c2a278" },
+    { idx: 13, name: "Green", hex: "#2e9e4f" },
+    { idx: 14, name: "Brown", hex: "#8c5a3c" },
+    { idx: 15, name: "Yellow", hex: "#e6c84f" }
   ];
+
+  function getLabelColor(idx) {
+    var list = (Array.isArray(state.labelColors) && state.labelColors.length === 16)
+      ? state.labelColors
+      : DEFAULT_MC_LABEL_COLORS;
+    var n = Number(idx);
+    if (!isNaN(n) && Math.floor(n) === n && n >= 0 && n <= 15 && list[n]) {
+      return list[n];
+    }
+    return list[0];
+  }
+
+  function refreshPremiereLabels(force) {
+    var now = Date.now();
+    if (!force && state.lastLabelFetchMs > 0 && (now - state.lastLabelFetchMs) < 2000) {
+      return Promise.resolve(null);
+    }
+    state.lastLabelFetchMs = now;
+    var endpoint = force ? "/api/labels?force=1" : "/api/labels";
+    return apiCall("GET", endpoint).then(function (r) {
+      if (r && r.ok && Array.isArray(r.labels) && r.labels.length === 16) {
+        state.labelColors = r.labels;
+        state.labelSource = r.source || "default";
+        renderMacroSteps();
+        updateMacroSummary();
+        if (force) {
+          var srcTxt = state.labelSource === "premiere_live"
+            ? "Premiere ao vivo"
+            : (state.labelSource === "prefs_file" ? "Preferencias do Premiere" : "padrao");
+          showMacroFeedback("Cores de Label atualizadas (" + srcTxt + ").");
+        }
+      }
+      return r;
+    });
+  }
 
   var MC_TEMPLATES = {
     zoom: {
@@ -899,7 +970,7 @@
       return "ajusta " + pLabel + " para " + st.value + unit;
     }
     if (st.type === "setColorLabel") {
-      var lc = MC_LABEL_COLORS[st.colorIndex] || MC_LABEL_COLORS[0];
+      var lc = getLabelColor(st.colorIndex);
       return "muda a cor para " + lc.name;
     }
     return "cria o marcador \"" + (st.name || "Augustinus") + "\"";
@@ -1108,7 +1179,7 @@
         var propTitle = st.property === "Opacity" ? "Opacidade: " : (st.property === "Rotation" ? "Rotacao: " : "Escala: ");
         title.textContent = propTitle + st.value + (st.property === "Rotation" ? " deg" : "%");
       } else if (st.type === "setColorLabel") {
-        var lc = MC_LABEL_COLORS[st.colorIndex] || MC_LABEL_COLORS[0];
+        var lc = getLabelColor(st.colorIndex);
         title.textContent = "Cor na Timeline: " + lc.name;
       } else {
         title.textContent = "Marcador: " + (st.name || "Augustinus");
@@ -1274,18 +1345,69 @@
       } else if (st.type === "setColorLabel") {
         var cBody = document.createElement("div");
         cBody.className = "mc-step-body";
-        MC_LABEL_COLORS.forEach(function (lcObj) {
+        var swGrid = document.createElement("div");
+        swGrid.className = "mc-swatch-grid";
+        var labelList = (Array.isArray(state.labelColors) && state.labelColors.length === 16)
+          ? state.labelColors
+          : DEFAULT_MC_LABEL_COLORS;
+        labelList.forEach(function (lcObj) {
           var sw = document.createElement("button");
           sw.type = "button";
           sw.className = "mc-swatch" + (st.colorIndex === lcObj.idx ? " is-active" : "");
-          sw.title = lcObj.name;
+          sw.title = "#" + lcObj.idx + " — " + lcObj.name;
+          sw.setAttribute("data-label-idx", String(lcObj.idx));
           sw.style.backgroundColor = lcObj.hex;
           sw.addEventListener("click", function () {
             st.colorIndex = lcObj.idx;
             renderMacroSteps();
           });
-          cBody.appendChild(sw);
+          swGrid.appendChild(sw);
         });
+        cBody.appendChild(swGrid);
+
+        var activeLc = getLabelColor(st.colorIndex);
+        var metaRow = document.createElement("div");
+        metaRow.className = "mc-label-meta";
+        var selInfo = document.createElement("span");
+        selInfo.className = "mc-label-selected";
+        var dot = document.createElement("span");
+        dot.className = "mc-label-dot";
+        dot.style.backgroundColor = activeLc.hex;
+        var selTxt = document.createElement("span");
+        selTxt.textContent = activeLc.name + " (Label #" + activeLc.idx + ")";
+        selInfo.appendChild(dot);
+        selInfo.appendChild(selTxt);
+
+        var syncWrap = document.createElement("span");
+        syncWrap.style.display = "inline-flex";
+        syncWrap.style.alignItems = "center";
+        syncWrap.style.gap = "6px";
+        var srcBadge = document.createElement("span");
+        srcBadge.className = "mc-tag";
+        srcBadge.textContent = state.labelSource === "premiere_live"
+          ? "Premiere ao vivo"
+          : (state.labelSource === "prefs_file" ? "Preferencias" : "Padrao");
+        var refreshBtn = document.createElement("button");
+        refreshBtn.type = "button";
+        refreshBtn.className = "mc-btn mc-btn-sm";
+        refreshBtn.textContent = "Atualizar cores";
+        refreshBtn.addEventListener("click", function () {
+          refreshPremiereLabels(true);
+        });
+        syncWrap.appendChild(srcBadge);
+        syncWrap.appendChild(refreshBtn);
+
+        metaRow.appendChild(selInfo);
+        metaRow.appendChild(syncWrap);
+        cBody.appendChild(metaRow);
+
+        if (state.macroDraft.targetMode === "adjustment") {
+          var adjColorNote = document.createElement("div");
+          adjColorNote.className = "mc-adj-note";
+          adjColorNote.style.width = "100%";
+          adjColorNote.textContent = "No Premiere Pro, a cor de Label e aplicada ao item da Camada de Ajuste no projeto.";
+          cBody.appendChild(adjColorNote);
+        }
         card.appendChild(cBody);
       } else if (st.type === "addMarker") {
         var mkBody = document.createElement("div");
@@ -2158,6 +2280,12 @@
     switchTab(getInitialTab());
     window.addEventListener("error", function (ev) {
       logLine("Erro UI: " + (ev.message || "desconhecido"));
+    });
+    window.addEventListener("focus", function () {
+      var macrosSec = document.getElementById("tab-macros");
+      if (macrosSec && macrosSec.classList.contains("is-active")) {
+        refreshPremiereLabels(false);
+      }
     });
     if (!isWebView2 && window.__adobe_cep__) {
       window.__adobe_cep__.addEventListener(PLUGIN_ID + ".bg.ready", function (e) {

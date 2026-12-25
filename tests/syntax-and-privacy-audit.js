@@ -154,6 +154,9 @@ if (fs.existsSync(pproJsxPath)) {
   if (pproTxt.indexOf("parseTimecodeToSeconds") === -1 || pproTxt.indexOf("isLastWrite") === -1) {
     failures.push("Macro perf/timecode regression: PPRO.jsx must keep parseTimecodeToSeconds and batched updateUI (isLastWrite)");
   }
+  if (pproTxt.indexOf("getLabelColors: getLabelColors") === -1) {
+    failures.push("Label colors regression: PPRO.jsx must export getLabelColors");
+  }
 }
 
 var baseCssPath = path.join(ROOT, "packages", "theme-engine", "base.css");
@@ -169,6 +172,27 @@ if (fs.existsSync(overlayJsPath)) {
   var overlayTxt = fs.readFileSync(overlayJsPath, "utf8");
   if (overlayTxt.indexOf("state.dataLoaded") === -1) {
     failures.push("Overlay perf regression: overlay/app.js must skip loadAll() on 'shown' once dataLoaded");
+  }
+  if (/btn-settings[\s\S]{0,160}tab\s*:\s*["']settings["']/.test(overlayTxt) || overlayTxt.indexOf("openManager\", { tab: \"slots\" }") === -1) {
+    failures.push("Default tab regression: overlay/app.js #btn-settings must open tab 'slots'");
+  }
+}
+
+var overlayCsPath = path.join(ROOT, "packages", "overlay-host", "src", "OverlayHost.cs");
+if (fs.existsSync(overlayCsPath)) {
+  var overlayCsTxt = fs.readFileSync(overlayCsPath, "utf8");
+  if (overlayCsTxt.indexOf('_pendingTab = "slots"') === -1 || overlayCsTxt.indexOf(': "slots";') === -1) {
+    failures.push("Default tab regression: OverlayHost.cs must default _pendingTab/tab to 'slots'");
+  }
+}
+
+var labelColorsPath = path.join(ROOT, "packages", "core-bridge", "label-colors.js");
+if (!fs.existsSync(labelColorsPath)) {
+  failures.push("Label colors regression: packages/core-bridge/label-colors.js is missing");
+} else {
+  var lcTxt = fs.readFileSync(labelColorsPath, "utf8");
+  if (/new\s+RegExp\([^)]*LabelNames|LabelColors[^)]*\[\\s\\S\]/.test(lcTxt)) {
+    failures.push("Label colors security regression: label-colors.js must parse XML linearly without backtracking regex");
   }
 }
 
@@ -200,6 +224,9 @@ if (fs.existsSync(bgJsPath)) {
   }
   if (/validateOutputPath\s*\(\s*path\.join\s*\(\s*(outputDir|sdir)\b/.test(bgTxt)) {
     failures.push("Path validation regression: bg/app.js must validate raw outputDir/sdir with validateCommonPath BEFORE path.join");
+  }
+  if (bgTxt.indexOf('"GET /api/labels"') === -1) {
+    failures.push("Label colors regression: bg/app.js must expose GET /api/labels");
   }
 }
 

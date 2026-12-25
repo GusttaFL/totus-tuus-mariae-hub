@@ -1,7 +1,7 @@
 {
   "hub": "Totus Tuus Mariae",
   "schemaVersion": 1,
-  "updatedAt": "2026-12-24T00:00:00Z",
+  "updatedAt": "2026-12-25T21:40:00Z",
   "plugins": [
     {
       "id": "com.totustuusmariae.augustinus",
@@ -11,7 +11,7 @@
       "minPremiere": "24.0",
       "description": "Console rápido (Ctrl+Espaço) com 5 bancos × 9 slots, presets próprios, importador .prfpset, macros e snapshot automático.",
       "downloadUrl": "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/augustinus-v1.0.0/com.totustuusmariae.augustinus-1.0.0.zip",
-      "sha256": "86eea42aaeee4ba9906f1a253b75d35ef5c765fe6e783dff0befbc330dc7c3b9",
+      "sha256": "61f14ad881cce16e0636deac496e9b22ced9c6972f631acd43dd6745de2ca1c6",
       "changelog": [
         "Lançamento inicial V1 com arquitetura preparada para o Totus Tuus Mariae HUB.",
         "Motor de temas compartilhado com suporte a imagens de fundo em botões e slots."

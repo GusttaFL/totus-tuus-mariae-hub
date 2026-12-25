@@ -118,7 +118,7 @@ namespace TotusTuusMariae.OverlayHost
         private readonly WebView2 _webView;
         private readonly Action _showOverlayCallback;
         private bool _ready = false;
-        private string _pendingTab = "settings";
+        private string _pendingTab = "slots";
 
         public ManagerForm(StartupConfig config, CoreWebView2Environment env, HttpClient http, Action showOverlayCallback)
         {
@@ -192,7 +192,7 @@ namespace TotusTuusMariae.OverlayHost
 
         public void ShowOnScreen(Screen targetScreen, string tab)
         {
-            _pendingTab = string.IsNullOrEmpty(tab) ? "settings" : tab;
+            _pendingTab = string.IsNullOrEmpty(tab) ? "slots" : tab;
             Rectangle wa = targetScreen.WorkingArea;
             int w = Math.Min(Width, wa.Width - 40);
             int h = Math.Min(Height, wa.Height - 40);
@@ -839,7 +839,7 @@ namespace TotusTuusMariae.OverlayHost
             }
             else if (action == "openManager" || action == "openPanel")
             {
-                string tab = msg.ContainsKey("tab") ? Convert.ToString(msg["tab"]) : "settings";
+                string tab = msg.ContainsKey("tab") ? Convert.ToString(msg["tab"]) : "slots";
                 OpenManagerOnCurrentScreen(tab);
             }
         }
