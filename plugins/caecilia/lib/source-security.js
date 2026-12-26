@@ -35,13 +35,18 @@ var PROVIDER_ALLOWLIST = {
   iconify: ["api.iconify.design"],
   simpleicons: ["cdn.jsdelivr.net", "cdn.simpleicons.org", "raw.githubusercontent.com"],
   nasa: ["images-api.nasa.gov", "images-assets.nasa.gov", "api.nasa.gov"],
-  pixabay: ["pixabay.com", "cdn.pixabay.com"],
+  pixabay: ["pixabay.com", "cdn.pixabay.com", ".pixabay.com"],
   pexels: ["api.pexels.com", "images.pexels.com", "videos.pexels.com", ".pexels.com"],
   freesound: ["freesound.org", "cdn.freesound.org"],
   jamendo: ["api.jamendo.com", "prod-1.storage.jamendo.com", ".jamendo.com"],
   smithsonian: ["api.si.edu", "ids.si.edu", ".si.edu"],
   unsplash: ["api.unsplash.com", "images.unsplash.com", ".unsplash.com"],
-  gemini: ["generativelanguage.googleapis.com"]
+  gemini: ["generativelanguage.googleapis.com"],
+  lexicon_wiktionary_pt: ["pt.wiktionary.org"],
+  lexicon_wiktionary_en: ["en.wiktionary.org"],
+  lexicon_mymemory: ["api.mymemory.translated.net"],
+  lexicon_dictionaryapi: ["api.dictionaryapi.dev"],
+  lexicon_datamuse: ["api.datamuse.com"]
 };
 
 var WATCHDOG_PROBES = {
@@ -531,6 +536,8 @@ function secureRequest(urlStr, opts) {
   var maxBytes = o.maxBytes || MAX_DOWNLOAD_BYTES_BY_KIND[o.kind || "json"] || (8 * 1024 * 1024);
   var timeoutMs = o.timeoutMs || DEFAULT_TIMEOUT_MS;
   var redirectsLeft = typeof o.redirectsLeft === "number" ? o.redirectsLeft : MAX_REDIRECTS;
+  var onProgress = typeof o.onProgress === "function" ? o.onProgress : null;
+  var abortRef = (o.abortRef && typeof o.abortRef === "object") ? o.abortRef : null;
   var headers = Object.assign({
     "User-Agent": "TotusTuusMariae-Caecilia/1.0 (+https://github.com/GusttaFL/totus-tuus-mariae-hub)",
     "Accept": o.accept || "*/*"
@@ -544,51 +551,94 @@ function secureRequest(urlStr, opts) {
     return Promise.reject(err);
   }
 
+  if (abortRef && abortRef.aborted) {
+    var preAbortErr = new Error("Requisição cancelada.");
+    preAbortErr.code = "TTM_ABORTED";
+    return Promise.reject(preAbortErr);
+  }
+
   // Testable mock transport hook (never changes security validation above!)
   if (typeof o.transport === "function") {
-    return Promise.resolve().then(function () {
-      return o.transport(check.url.toString(), {
-        method: method,
-        headers: headers,
-        providerId: providerId,
-        body: o.body,
-        maxBytes: maxBytes
-      });
-    }).then(function (res) {
-      if (!res) throw new Error("Resposta vazia do transporte.");
-      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers && res.headers.location) {
-        if (redirectsLeft <= 0) {
-          var rErr = new Error("Limite de redirecionamentos excedido.");
-          rErr.code = "TTM_REDIRECT_LIMIT";
-          throw rErr;
+    return new Promise(function (resolve, reject) {
+      var settled = false;
+      function doneOk(v) { if (!settled) { settled = true; resolve(v); } }
+      function doneErr(e) { if (!settled) { settled = true; reject(e); } }
+      if (abortRef) {
+        abortRef.abort = function () {
+          abortRef.aborted = true;
+          var aErr = new Error("Requisição cancelada.");
+          aErr.code = "TTM_ABORTED";
+          doneErr(aErr);
+        };
+      }
+      Promise.resolve().then(function () {
+        return o.transport(check.url.toString(), {
+          method: method,
+          headers: headers,
+          providerId: providerId,
+          body: o.body,
+          maxBytes: maxBytes,
+          abortRef: abortRef
+        });
+      }).then(function (res) {
+        if (settled) return;
+        if (!res) throw new Error("Resposta vazia do transporte.");
+        if (abortRef && abortRef.aborted) {
+          var aErr2 = new Error("Requisição cancelada.");
+          aErr2.code = "TTM_ABORTED";
+          throw aErr2;
         }
-        var nextUrl = new URL(res.headers.location, check.url).toString();
-        return secureRequest(nextUrl, Object.assign({}, o, {
-          redirectsLeft: redirectsLeft - 1,
-          headers: o.headers // never blindly carry sensitive headers if cross-host
-        }));
-      }
-      var buf = Buffer.isBuffer(res.body) ? res.body : Buffer.from(String(res.body || ""), "utf8");
-      if (buf.length > maxBytes) {
-        var bErr = new Error("Resposta excede limite de " + maxBytes + " bytes.");
-        bErr.code = "TTM_SIZE_LIMIT";
-        throw bErr;
-      }
-      return {
-        statusCode: res.statusCode || 200,
-        headers: res.headers || {},
-        body: buf,
-        finalUrl: check.url.toString()
-      };
+        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers && res.headers.location) {
+          if (redirectsLeft <= 0) {
+            var rErr = new Error("Limite de redirecionamentos excedido.");
+            rErr.code = "TTM_REDIRECT_LIMIT";
+            throw rErr;
+          }
+          var nextUrl = new URL(res.headers.location, check.url).toString();
+          return secureRequest(nextUrl, Object.assign({}, o, {
+            redirectsLeft: redirectsLeft - 1,
+            headers: o.headers // never blindly carry sensitive headers if cross-host
+          })).then(doneOk, doneErr);
+        }
+        var buf = Buffer.isBuffer(res.body) ? res.body : Buffer.from(String(res.body || ""), "utf8");
+        if (buf.length > maxBytes) {
+          var bErr = new Error("Resposta excede limite de " + maxBytes + " bytes.");
+          bErr.code = "TTM_SIZE_LIMIT";
+          throw bErr;
+        }
+        if (onProgress) {
+          try { onProgress(buf.length, buf.length); } catch (_p) {}
+        }
+        doneOk({
+          statusCode: res.statusCode || 200,
+          headers: res.headers || {},
+          body: buf,
+          finalUrl: check.url.toString()
+        });
+      }).catch(doneErr);
     });
   }
 
   return new Promise(function (resolve, reject) {
     var finished = false;
+    var req = null;
     function doneErr(e) {
       if (finished) return;
       finished = true;
       reject(e);
+    }
+    if (abortRef) {
+      abortRef.abort = function () {
+        abortRef.aborted = true;
+        if (finished) return;
+        finished = true;
+        if (req) {
+          try { req.destroy(); } catch (_d) {}
+        }
+        var aErr = new Error("Requisição cancelada.");
+        aErr.code = "TTM_ABORTED";
+        reject(aErr);
+      };
     }
 
     var reqOpts = {
@@ -604,7 +654,7 @@ function secureRequest(urlStr, opts) {
       lookup: createSafeDnsLookup(o.dnsLookup)
     };
 
-    var req = https.request(reqOpts, function (res) {
+    req = https.request(reqOpts, function (res) {
       var code = res.statusCode || 0;
       if (code >= 300 && code < 400 && res.headers && res.headers.location) {
         res.resume();
@@ -633,7 +683,8 @@ function secureRequest(urlStr, opts) {
         } catch (_h) {}
         return resolve(secureRequest(nextUrl, Object.assign({}, o, {
           redirectsLeft: redirectsLeft - 1,
-          headers: nextHeaders
+          headers: nextHeaders,
+          abortRef: abortRef
         })));
       }
 
@@ -644,10 +695,12 @@ function secureRequest(urlStr, opts) {
         clErr.code = "TTM_SIZE_LIMIT";
         return doneErr(clErr);
       }
+      var totalHint = (isFinite(contentLen) && contentLen > 0) ? contentLen : maxBytes;
 
       var chunks = [];
       var total = 0;
       res.on("data", function (chunk) {
+        if (finished) return;
         total += chunk.length;
         if (total > maxBytes) {
           res.destroy();
@@ -656,6 +709,9 @@ function secureRequest(urlStr, opts) {
           return doneErr(szErr);
         }
         chunks.push(chunk);
+        if (onProgress) {
+          try { onProgress(total, totalHint); } catch (_p) {}
+        }
       });
       res.on("error", doneErr);
       res.on("end", function () {
@@ -715,7 +771,7 @@ function secureRequestPreview(urlStr, opts) {
   var kind = (o.kind === "video") ? "video" : "audio";
   var maxPreviewBytes = Math.max(
     128 * 1024,
-    Number(o.maxPreviewBytes || (kind === "video" ? 6 * 1024 * 1024 : 2 * 1024 * 1024))
+    Number(o.maxPreviewBytes || (kind === "video" ? 6 * 1024 * 1024 : 640 * 1024))
   );
   var timeoutMs = o.timeoutMs || 15000;
   var redirectsLeft = typeof o.redirectsLeft === "number" ? o.redirectsLeft : MAX_REDIRECTS;
@@ -745,6 +801,11 @@ function secureRequestPreview(urlStr, opts) {
     }
     var contentRange = String((resHeaders && (resHeaders["content-range"] || resHeaders["Content-Range"])) || "");
     var isPartial = Boolean(forcedPartial || statusCode === 206 || contentRange.indexOf("bytes ") === 0);
+    var totalRangeBytes = 0;
+    var crMatch = contentRange.match(/\/(\d+)\s*$/);
+    if (crMatch) totalRangeBytes = Number(crMatch[1]) || 0;
+    var contentLenHeader = Number(resHeaders && (resHeaders["content-length"] || resHeaders["Content-Length"])) || buf.length;
+    if (totalRangeBytes > 0 && buf.length >= totalRangeBytes) isPartial = false;
     var finalBuf = buf;
     if (magic.detectedExt === ".wav" && isPartial) {
       finalBuf = patchTruncatedWavHeader(buf);
@@ -755,7 +816,9 @@ function secureRequestPreview(urlStr, opts) {
       body: finalBuf,
       finalUrl: finalUrl,
       detectedExt: magic.detectedExt,
-      partial: isPartial
+      partial: isPartial,
+      contentLength: contentLenHeader,
+      totalRangeBytes: totalRangeBytes
     };
   }
 

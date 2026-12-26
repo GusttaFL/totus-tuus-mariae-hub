@@ -1,7 +1,7 @@
 {
   "hub": "Totus Tuus Mariae",
   "schemaVersion": 1,
-  "updatedAt": "2026-12-26T17:40:00Z",
+  "updatedAt": "2026-12-26T19:20:00Z",
   "plugins": [
     {
       "id": "com.totustuusmariae.augustinus",
@@ -43,18 +43,20 @@
     {
       "id": "com.totustuusmariae.caecilia",
       "name": "Caecilia",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "kind": "cep-panel",
       "minPremiere": "24.0",
-      "fileName": "com.totustuusmariae.caecilia-1.0.0.zip",
+      "fileName": "com.totustuusmariae.caecilia-1.1.0.zip",
       "description": "Biblioteca segura e atualizada de músicas, SFX, vídeos, fotos, acervo histórico, ícones e logos livres de copyright (com separação clara CC0/PD vs CC BY), Watchdog anti-comprometimento e sugestão por IA híbrida (Local, MCP e Gemini).",
-      "downloadUrl": "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/caecilia/com.totustuusmariae.caecilia-1.0.0.zip",
-      "sizeBytes": 5555573,
-      "sha256": "0e93c777d6f7d936b61744dd07edad761432fa60cd99a93601c18ff01d47f5b9",
+      "downloadUrl": "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/caecilia/com.totustuusmariae.caecilia-1.1.0.zip",
+      "sizeBytes": 5576742,
+      "sha256": "bff3ae41c1cf16340d890f49f8d0c547f90ea4a4dc77f4700eb4772a9445de24",
       "changelog": [
-        "Lançamento inicial v1.0.0 com 17 fontes oficiais (incluindo Incompetech com 1.443 faixas CC BY 4.0), acervo histórico CC0/PD e busca bilíngue por sentimento com Bússola Emocional 2D.",
-        "UI Clean estilo Augustinus com busca em tempo real, cache em memória, drawers recolhíveis e separação clara entre 100% Gratuitas (Sem Crédito) e CC BY (Requer Crédito).",
-        "Watchdog contínuo anti-comprometimento com quarentena automática, validação de magic bytes, sanitizador SVG linear O(N), preview rápido via Range e IA Híbrida (Local, Ponte MCP e Gemini opt-in)."
+        "Busca PT-BR ↔ EN reformulada com léxico curado (~150+ termos), morfologia PT-BR e consenso ponderado multi-dicionário (Wiktionary PT/EN + MyMemory + confirmação DictionaryAPI/Datamuse em cache de 30 dias).",
+        "Isolamento real Música vs SFX (Openverse category=music/sound_effect, Archive.org sem SFX/audiobook, Freesound fora de Música), mapa de gêneros Incompetech e família funny (engraçada -> funny).",
+        "Player dual-deck com preview rápido (640 KB), download automático da faixa completa em segundo plano e crossfade suave de 160ms preservando o tempo.",
+        "Preview de vídeo com clamp seguro no buffered (evita zerar contador ao avançar) + upgrade em segundo plano e parada estrita de áudio ao sair de Explorar/trocar filtros.",
+        "Busca progressiva (onPartial) com prewarm do Incompetech, transição suave ccResultsSlideIn, Bússola de clima mais intuitiva e verificador ao vivo de chaves API Nível 2 (Pixabay, Pexels, Freesound, Jamendo, NASA, Smithsonian, Unsplash e Gemini)."
       ]
     }
   ]

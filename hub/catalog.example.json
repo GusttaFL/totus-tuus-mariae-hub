@@ -1,7 +1,7 @@
 {
   "hub": "Totus Tuus Mariae",
   "schemaVersion": 1,
-  "updatedAt": "2026-12-26T17:40:00Z",
+  "updatedAt": "2026-12-26T19:20:00Z",
   "plugins": [
     {
       "id": "com.totustuusmariae.augustinus",
@@ -38,16 +38,16 @@
     {
       "id": "com.totustuusmariae.caecilia",
       "name": "Caecilia",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "kind": "cep-panel",
       "minPremiere": "24.0",
-      "fileName": "com.totustuusmariae.caecilia-1.0.0.zip",
+      "fileName": "com.totustuusmariae.caecilia-1.1.0.zip",
       "description": "Biblioteca segura e atualizada de músicas, SFX, vídeos, fotos, acervo histórico, ícones e logos livres de copyright (com separação clara CC0/PD vs CC BY), Watchdog anti-comprometimento e sugestão por IA híbrida (Local, MCP e Gemini).",
-      "downloadUrl": "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/caecilia/com.totustuusmariae.caecilia-1.0.0.zip",
-      "sizeBytes": 5555573,
-      "sha256": "0e93c777d6f7d936b61744dd07edad761432fa60cd99a93601c18ff01d47f5b9",
+      "downloadUrl": "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/caecilia/com.totustuusmariae.caecilia-1.1.0.zip",
+      "sizeBytes": 5576742,
+      "sha256": "bff3ae41c1cf16340d890f49f8d0c547f90ea4a4dc77f4700eb4772a9445de24",
       "changelog": [
-        "Lançamento inicial v1.0.0 com 17 fontes oficiais, UI Clean e Watchdog anti-comprometimento."
+        "Busca PT-BR ↔ EN com consenso multi-dicionário, isolamento Música vs SFX, player dual-deck com faixa completa (crossfade 160ms), seek seguro de vídeo e verificação ao vivo de chaves API."
       ]
     }
   ]

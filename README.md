@@ -8,7 +8,7 @@ Ecossistema modular de extensões para **Adobe Premiere Pro** (Windows), com **1
 |---|---|---|---|
 | **Augustinus** | `v1.1.0` | `cep-overlay` | [Augustinus — Releases](https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/tag/augustinus) |
 | **Aquinas** | `v1.0.0` | `cep-panel` | [Aquinas — Releases](https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/tag/aquinas) |
-| **Caecilia** | `v1.0.0` | `cep-panel` | [Caecilia — Releases](https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/tag/caecilia) |
+| **Caecilia** | `v1.1.0` | `cep-panel` | [Caecilia — Releases](https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/tag/caecilia) |
 
 ---
 

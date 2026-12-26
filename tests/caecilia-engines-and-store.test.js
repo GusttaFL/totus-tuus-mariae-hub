@@ -442,3 +442,117 @@ test("media-providers: resolves NASA collection.json MP4 videos and Archive.org 
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("sentiment-engine: papel -> paper (no vintage/BPM), engraçada -> funny, rock -> rock music genre", function () {
+  var papelExp = sentiment.expandSentimentQuery("papel", "texture");
+  assert.equal(papelExp.searchQuery, "paper");
+  assert.equal(papelExp.bpmRange, null, "texture category must never show BPM");
+  assert.equal(papelExp.matchedFamilies.some(function (f) { return f.id === "vintage"; }), false, "papel must NOT expand to vintage");
+  assert.ok(papelExp.expandedTerms.indexOf("paper") !== -1);
+  assert.ok(papelExp.expandedTerms.indexOf("parchment") !== -1);
+
+  var funnyExp = sentiment.expandSentimentQuery("engraçada", "music");
+  assert.equal(funnyExp.searchQuery, "funny");
+  assert.ok(funnyExp.matchedFamilies.some(function (f) { return f.id === "funny"; }));
+  assert.ok(funnyExp.expandedTerms.indexOf("humorous") !== -1);
+  assert.ok(funnyExp.bpmRange && funnyExp.bpmRange[0] >= 90);
+
+  var rockExp = sentiment.expandSentimentQuery("rock", "music");
+  assert.equal(rockExp.searchQuery, "rock");
+  assert.equal(rockExp.apiMusicQuery, "rock music");
+  assert.ok(rockExp.matchedGenres && rockExp.matchedGenres[0].incompetechGenres.indexOf("19") !== -1);
+
+  // Compass zone description
+  var z1 = sentiment.describeCompassZone(0.8, 0.7);
+  assert.ok(z1.label.indexOf("Alegre") !== -1);
+  var z2 = sentiment.describeCompassZone(-0.8, -0.7);
+  assert.ok(z2.label.indexOf("Triste") !== -1);
+});
+
+test("lexicon-consensus: multi-dictionary weighted vote picks consensus term and caches result", async function () {
+  var lexicon = require(path.join(ROOT, "plugins", "caecilia", "lib", "lexicon-consensus.js"));
+  var tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ttm-cc-lex-"));
+  try {
+    var st = storeMod.createCaeciliaStore({ core: core, baseDir: tmp });
+    var vote = lexicon.computeConsensus([
+      { source: "wiktionary_pt", weight: 2, terms: ["paper", "role"] },
+      { source: "wiktionary_en", weight: 2, terms: ["paper", "document"] },
+      { source: "mymemory", weight: 1, terms: ["debt security", "paper"] }
+    ]);
+    assert.equal(vote.en, "paper");
+    assert.equal(vote.sourcesAgreed, 3);
+
+    var hits = 0;
+    var resolved = await lexicon.resolveWordConsensus("caderno", {
+      store: st,
+      transport: function (url) {
+        hits++;
+        if (url.indexOf("pt.wiktionary.org") !== -1) {
+          return { statusCode: 200, body: JSON.stringify({ parse: { wikitext: { "*": "{{trad|en|notebook}}\n{{trad|en|pad}}" } } }) };
+        }
+        if (url.indexOf("en.wiktionary.org") !== -1) {
+          return { statusCode: 200, body: JSON.stringify({ parse: { wikitext: { "*": "==Portuguese==\n# [[notebook]]\n# [[exercise book]]" } } }) };
+        }
+        if (url.indexOf("api.mymemory.translated.net") !== -1) {
+          return { statusCode: 200, body: JSON.stringify({ responseData: { translatedText: "notebook" }, matches: [{ translation: "notebook" }] }) };
+        }
+        if (url.indexOf("api.dictionaryapi.dev") !== -1) {
+          return { statusCode: 200, body: JSON.stringify([{ word: "notebook", meanings: [{ synonyms: ["journal", "notepad"] }] }]) };
+        }
+        if (url.indexOf("api.datamuse.com") !== -1) {
+          return { statusCode: 200, body: JSON.stringify([{ word: "diary" }, { word: "pad" }]) };
+        }
+        return { statusCode: 404, body: "{}" };
+      }
+    });
+    assert.ok(resolved);
+    assert.equal(resolved.en, "notebook");
+    assert.equal(resolved.sourcesAgreed, 3);
+    assert.equal(resolved.verifiedByDict, true);
+    assert.ok(resolved.synonyms.indexOf("journal") !== -1);
+
+    // Second call uses persistent cache (0 network hits)
+    var hitsBefore = hits;
+    var cached = await lexicon.resolveWordConsensus("caderno", { store: st });
+    assert.equal(hits, hitsBefore);
+    assert.equal(cached.en, "notebook");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("verifyApiKey: Pixabay valid/invalid/rate_limited and Gemini header-only without secret leak", async function () {
+  var okRes = await providersMod.verifyApiKey("pixabay", "FAKE-KEY-123", {
+    transport: function (url) {
+      assert.ok(url.indexOf("pixabay.com/api/") !== -1);
+      return { statusCode: 200, body: JSON.stringify({ hits: [{ id: 1 }, { id: 2 }, { id: 3 }] }) };
+    }
+  });
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.status, "valid");
+  assert.equal(okRes.sampleCount, 3);
+  assert.ok(okRes.scopePtBr.indexOf("Vídeos") !== -1);
+
+  var invRes = await providersMod.verifyApiKey("pixabay", "BAD-KEY-999", {
+    transport: function () { return { statusCode: 400, body: JSON.stringify({ error: "invalid key" }) }; }
+  });
+  assert.equal(invRes.ok, false);
+  assert.equal(invRes.status, "invalid");
+
+  var rlRes = await providersMod.verifyApiKey("pixabay", "LIMIT-KEY-999", {
+    transport: function () { return { statusCode: 429, body: "{}" }; }
+  });
+  assert.equal(rlRes.ok, false);
+  assert.equal(rlRes.status, "rate_limited");
+
+  var gemSecret = "VERY-FAKE-GEM-SECRET-000";
+  var gemRes = await providersMod.verifyApiKey("gemini", gemSecret, {
+    transport: function (url, reqOpts) {
+      assert.equal(url.indexOf(gemSecret), -1, "Gemini key must NEVER be in URL query string");
+      assert.equal(reqOpts.headers["x-goog-api-key"], gemSecret);
+      throw new Error("Network boom with " + gemSecret);
+    }
+  });
+  assert.equal(gemRes.ok, false);
+  assert.equal(gemRes.message.indexOf(gemSecret), -1, "Error message must scrub API key");
+});

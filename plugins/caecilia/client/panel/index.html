@@ -84,29 +84,35 @@
 
           <div id="cc-compass-wrap" class="cc-compass-wrap">
             <svg id="cc-compass-svg" class="cc-compass-svg" viewBox="0 0 200 150" aria-label="Bússola Emocional 2D">
-              <line x1="100" y1="12" x2="100" y2="138" stroke="rgba(255,255,255,0.16)" stroke-dasharray="3 3"/>
-              <line x1="12" y1="75" x2="188" y2="75" stroke="rgba(255,255,255,0.16)" stroke-dasharray="3 3"/>
+              <line x1="100" y1="14" x2="100" y2="136" stroke="rgba(255,255,255,0.16)" stroke-dasharray="3 3"/>
+              <line x1="10" y1="75" x2="190" y2="75" stroke="rgba(255,255,255,0.16)" stroke-dasharray="3 3"/>
               <circle cx="100" cy="75" r="28" fill="none" stroke="rgba(255,255,255,0.08)"/>
               <circle cx="100" cy="75" r="54" fill="none" stroke="rgba(255,255,255,0.06)"/>
-              <text x="100" y="10" text-anchor="middle" fill="#b0a4a0" font-size="8">ÉPICO / INTENSO</text>
-              <text x="100" y="147" text-anchor="middle" fill="#b0a4a0" font-size="8">CALMO / CONTEMPLATIVO</text>
-              <text x="8" y="71" fill="#b0a4a0" font-size="7.5">SOMBRIO</text>
-              <text x="192" y="71" text-anchor="end" fill="#b0a4a0" font-size="7.5">LUMINOSO</text>
+              <text x="100" y="11" text-anchor="middle" fill="#cbd5e1" font-size="7.5" font-weight="600">AGITADO / INTENSO</text>
+              <text x="100" y="146" text-anchor="middle" fill="#cbd5e1" font-size="7.5" font-weight="600">CALMO / SUAVE</text>
+              <text x="6" y="71" fill="#cbd5e1" font-size="6.8" font-weight="600">TRISTE / TENSO</text>
+              <text x="194" y="71" text-anchor="end" fill="#cbd5e1" font-size="6.8" font-weight="600">ALEGRE / POSITIVO</text>
+              <text x="52" y="42" text-anchor="middle" fill="rgba(203,213,225,0.45)" font-size="6.5">Tenso / Ação</text>
+              <text x="148" y="42" text-anchor="middle" fill="rgba(203,213,225,0.45)" font-size="6.5">Alegre / Épico</text>
+              <text x="52" y="112" text-anchor="middle" fill="rgba(203,213,225,0.45)" font-size="6.5">Triste / Melancólico</text>
+              <text x="148" y="112" text-anchor="middle" fill="rgba(203,213,225,0.45)" font-size="6.5">Calmo / Leve</text>
               <g id="cc-compass-target" style="display:none">
                 <circle cx="100" cy="75" r="10" fill="none" stroke="var(--ttm-accent)" stroke-dasharray="2 2"/>
                 <circle cx="100" cy="75" r="3.5" fill="var(--ttm-accent)" stroke="#fff" stroke-width="1"/>
               </g>
             </svg>
             <div style="display:flex;flex-direction:column;gap:5px">
-              <div style="font-size:10.5px;font-weight:600">Bússola Emocional 2D</div>
-              <div id="cc-compass-label" style="font-size:10px;color:var(--ttm-muted)">Alvo: Livre (clique no gráfico para filtrar por proximidade emocional).</div>
+              <div style="font-size:10.5px;font-weight:600">Bússola de Clima Musical</div>
+              <div id="cc-compass-label" style="font-size:10px;color:var(--ttm-muted)">Alvo: Livre (clique em uma região ou atalho abaixo).</div>
               <div class="cc-chips">
-                <button type="button" class="cc-chip js-mood-shortcut" data-q="sagrado">Sagrado</button>
+                <button type="button" class="cc-chip js-mood-shortcut" data-q="alegre">Alegre</button>
+                <button type="button" class="cc-chip js-mood-shortcut" data-q="engracada">Engraçado</button>
                 <button type="button" class="cc-chip js-mood-shortcut" data-q="epico">Épico</button>
-                <button type="button" class="cc-chip js-mood-shortcut" data-q="triste">Triste</button>
-                <button type="button" class="cc-chip js-mood-shortcut" data-q="tensao">Tensão</button>
-                <button type="button" class="cc-chip js-mood-shortcut" data-q="medieval">Medieval</button>
                 <button type="button" class="cc-chip js-mood-shortcut" data-q="calmo">Calmo</button>
+                <button type="button" class="cc-chip js-mood-shortcut" data-q="triste">Triste</button>
+                <button type="button" class="cc-chip js-mood-shortcut" data-q="suspense">Suspense</button>
+                <button type="button" class="cc-chip js-mood-shortcut" data-q="acao">Ação</button>
+                <button type="button" class="cc-chip js-mood-shortcut" data-q="sagrado">Sagrado</button>
               </div>
               <div>
                 <button id="btn-reset-compass" type="button" class="ttm-btn cc-btn-sm">Resetar Bússola</button>
@@ -163,7 +169,10 @@
               </button>
             </div>
             <div class="cc-player-meta">
-              <div id="cc-audio-title" class="cc-player-title">Preview</div>
+              <div style="display:flex;align-items:center;gap:5px;min-width:0">
+                <div id="cc-audio-title" class="cc-player-title">Preview</div>
+                <span id="cc-audio-quality" class="cc-badge cc-badge-muted" style="display:none;font-size:8.5px;padding:1px 5px"></span>
+              </div>
               <div id="cc-audio-state" class="cc-player-sub">Carregando...</div>
             </div>
             <div class="cc-player-vol">
@@ -181,6 +190,7 @@
             <span id="lbl-audio-dur" class="cc-player-time">00:00</span>
           </div>
           <audio id="cc-audio-el" preload="auto" style="display:none"></audio>
+          <audio id="cc-audio-el-b" preload="auto" style="display:none"></audio>
         </div>
 
         <!-- Custom Catholic Gothic Themed Video Preview Player (shares global 50% saved volume) -->
@@ -196,7 +206,10 @@
               </button>
             </div>
             <div class="cc-player-meta">
-              <div id="cc-video-title" class="cc-player-title">Preview de Vídeo</div>
+              <div style="display:flex;align-items:center;gap:5px;min-width:0">
+                <div id="cc-video-title" class="cc-player-title">Preview de Vídeo</div>
+                <span id="cc-video-quality" class="cc-badge cc-badge-muted" style="display:none;font-size:8.5px;padding:1px 5px"></span>
+              </div>
               <div id="cc-video-state" class="cc-player-sub">Carregando...</div>
             </div>
             <div class="cc-player-vol">
@@ -216,32 +229,34 @@
           </div>
         </div>
 
-        <div id="cc-status" class="cc-status">Pronto. Busque em até 16 fontes confiáveis livres de copyright.</div>
+        <div id="cc-status" class="cc-status">Pronto. Busque em até 17 fontes confiáveis livres de copyright.</div>
 
         <!-- Strictly separated License Tiers -->
-        <div id="cc-free-section" class="cc-tier-block is-free">
-          <div class="cc-tier-head">
-            <div>
-              <div class="cc-tier-title">100% Gratuitas — Sem Crédito Obrigatório</div>
-              <div class="cc-tier-sub">CC0, Domínio Público, Pixabay, Pexels, MIT / Simple Icons • Uso comercial liberado</div>
+        <div id="cc-results-stage" class="cc-results-stage">
+          <div id="cc-free-section" class="cc-tier-block is-free">
+            <div class="cc-tier-head">
+              <div>
+                <div class="cc-tier-title">100% Gratuitas — Sem Crédito Obrigatório</div>
+                <div class="cc-tier-sub">CC0, Domínio Público, Pixabay, Pexels, MIT / Simple Icons • Uso comercial liberado</div>
+              </div>
+              <span id="cc-free-count" class="cc-badge cc-badge-free">0</span>
             </div>
-            <span id="cc-free-count" class="cc-badge cc-badge-free">0</span>
+            <div id="cc-free-grid" class="cc-assets-grid">
+              <div class="cc-empty" style="grid-column:1/-1">Faça uma busca acima para consultar os bancos verificados.</div>
+            </div>
           </div>
-          <div id="cc-free-grid" class="cc-assets-grid">
-            <div class="cc-empty" style="grid-column:1/-1">Faça uma busca acima para consultar os bancos verificados.</div>
-          </div>
-        </div>
 
-        <div id="cc-by-section" class="cc-tier-block is-by">
-          <div class="cc-tier-head">
-            <div>
-              <div class="cc-tier-title">CC BY / Unsplash — Requer Crédito na Descrição</div>
-              <div class="cc-tier-sub">Uso comercial liberado • Basta colar o crédito pronto (1 clique) na descrição do vídeo</div>
+          <div id="cc-by-section" class="cc-tier-block is-by">
+            <div class="cc-tier-head">
+              <div>
+                <div class="cc-tier-title">CC BY / Unsplash — Requer Crédito na Descrição</div>
+                <div class="cc-tier-sub">Uso comercial liberado • Basta colar o crédito pronto (1 clique) na descrição do vídeo</div>
+              </div>
+              <span id="cc-by-count" class="cc-badge cc-badge-by">0</span>
             </div>
-            <span id="cc-by-count" class="cc-badge cc-badge-by">0</span>
-          </div>
-          <div id="cc-by-grid" class="cc-assets-grid">
-            <div class="cc-empty" style="grid-column:1/-1">Nenhum item CC BY carregado ainda.</div>
+            <div id="cc-by-grid" class="cc-assets-grid">
+              <div class="cc-empty" style="grid-column:1/-1">Nenhum item CC BY carregado ainda.</div>
+            </div>
           </div>
         </div>
       </section>
@@ -526,21 +541,24 @@
           </button>
           <div class="cc-acc-body">
             <p style="margin:0;font-size:9.8px;color:var(--ttm-muted);line-height:1.4">
-              Dica: adicionar chaves gratuitas do <strong>Freesound</strong>, <strong>Pixabay</strong> e <strong>Jamendo</strong> multiplica muito o acervo de SFX e Música! As chaves ficam em <code>caecilia-secrets.json</code> (nunca exportadas).
+              <strong>Pixabay</strong> (Fotos, Texturas e Vídeos) • <strong>Pexels</strong> (Vídeos e Fotos) • <strong>Freesound</strong> (SFX e Ambientes) • <strong>Jamendo</strong> (Música). As chaves ficam isoladas em <code>caecilia-secrets.json</code> (nunca exportadas).
             </p>
-            <div class="cc-row-tight">
-              <button type="button" class="ttm-btn cc-btn-sm js-open-ext" data-ext="freesound">Chave Freesound</button>
-              <button type="button" class="ttm-btn cc-btn-sm js-open-ext" data-ext="pixabay">Chave Pixabay</button>
-              <button type="button" class="ttm-btn cc-btn-sm js-open-ext" data-ext="pexels">Chave Pexels</button>
-              <button type="button" class="ttm-btn cc-btn-sm js-open-ext" data-ext="jamendo">Chave Jamendo</button>
+            <div class="cc-row">
+              <div class="cc-row-tight">
+                <button type="button" class="ttm-btn cc-btn-sm js-open-ext" data-ext="freesound">Chave Freesound</button>
+                <button type="button" class="ttm-btn cc-btn-sm js-open-ext" data-ext="pixabay">Chave Pixabay</button>
+                <button type="button" class="ttm-btn cc-btn-sm js-open-ext" data-ext="pexels">Chave Pexels</button>
+                <button type="button" class="ttm-btn cc-btn-sm js-open-ext" data-ext="jamendo">Chave Jamendo</button>
+              </div>
+              <button id="btn-test-all-keys" type="button" class="ttm-btn cc-btn-sm">Testar Todas</button>
             </div>
-            <div id="cc-keys-grid" class="cc-grid-2"></div>
+            <div id="cc-keys-grid" class="cc-keys-list"></div>
             <div class="cc-row">
               <label class="cc-field" style="flex-direction:row;align-items:center;gap:6px">
                 <span>Modelo Gemini:</span>
                 <input id="cfg-gemini-model" class="ttm-input" style="width:170px" value="gemini-2.5-flash" />
               </label>
-              <button id="btn-save-keys" type="button" class="ttm-btn ttm-btn-primary cc-btn-sm">Salvar Chaves</button>
+              <button id="btn-save-keys" type="button" class="ttm-btn ttm-btn-primary cc-btn-sm">Salvar e Testar Chaves</button>
             </div>
           </div>
         </div>

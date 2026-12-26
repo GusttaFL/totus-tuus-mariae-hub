@@ -5,7 +5,7 @@ var path = require("path");
 
 var PLUGIN_ID = "com.totustuusmariae.caecilia";
 var PLUGIN_NAME = "Caecilia";
-var PLUGIN_VERSION = "1.0.0";
+var PLUGIN_VERSION = "1.1.0";
 var MAX_FAVORITES = 200;
 var MAX_CREDITS = 500;
 var MAX_HUB_COMMANDS = 200;
@@ -548,6 +548,44 @@ function createCaeciliaStore(options) {
     writeJsonAtomic("search-cache.json", raw);
   }
 
+  // ---- Multi-Dictionary Lexicon Consensus Cache (30-day TTL, max 500 entries) ----
+  function getLexiconEntry(word) {
+    var key = String(word || "").trim().toLowerCase();
+    if (!key) return null;
+    var raw = readJsonSafe("lexicon-cache.json", function () { return { entries: {} }; });
+    if (!raw.entries || typeof raw.entries !== "object" || hasProtoKey(raw.entries)) return null;
+    var entry = raw.entries[key];
+    if (!entry || typeof entry !== "object") return null;
+    if (Date.now() > Number(entry.expiresAt || 0)) return null;
+    return entry.data || null;
+  }
+
+  function setLexiconEntry(word, entryData, ttlMs) {
+    var key = String(word || "").trim().toLowerCase();
+    if (!key || key === "__proto__" || key === "constructor" || key === "prototype") return;
+    var raw = readJsonSafe("lexicon-cache.json", function () { return { entries: {} }; });
+    if (!raw.entries || typeof raw.entries !== "object" || hasProtoKey(raw.entries)) raw.entries = {};
+    var now = Date.now();
+    var keys = Object.keys(raw.entries);
+    for (var i = 0; i < keys.length; i++) {
+      if (now > Number((raw.entries[keys[i]] && raw.entries[keys[i]].expiresAt) || 0)) {
+        delete raw.entries[keys[i]];
+      }
+    }
+    keys = Object.keys(raw.entries);
+    if (keys.length >= 500) {
+      keys.sort(function (a, b) {
+        return Number((raw.entries[a] && raw.entries[a].expiresAt) || 0) - Number((raw.entries[b] && raw.entries[b].expiresAt) || 0);
+      });
+      for (var d = 0; d < keys.length - 420; d++) delete raw.entries[keys[d]];
+    }
+    raw.entries[key] = {
+      expiresAt: now + Math.max(60000, Number(ttlMs || (30 * 24 * 60 * 60 * 1000))),
+      data: entryData
+    };
+    writeJsonAtomic("lexicon-cache.json", raw);
+  }
+
   function buildHubBusPayload() {
     var commands = [
       { id: "open-panel", name: "Caecilia: Abrir Biblioteca", description: "Abre o painel de músicas, SFX, vídeos e acervo histórico livres." },
@@ -607,6 +645,8 @@ function createCaeciliaStore(options) {
     clearMediaCache: clearMediaCache,
     getSearchCacheEntry: getSearchCacheEntry,
     setSearchCacheEntry: setSearchCacheEntry,
+    getLexiconEntry: getLexiconEntry,
+    setLexiconEntry: setLexiconEntry,
     getHubConfig: function () { return storage.getHubConfig(); },
     saveHubConfig: function (cfg) { return storage.saveHubConfig(cfg); },
     buildHubBusPayload: buildHubBusPayload

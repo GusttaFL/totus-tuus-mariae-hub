@@ -51,11 +51,12 @@
     ],
     music: [
       { label: "Fundo para Narração", query: "musica de fundo", cat: "music", reason: "Instrumental" },
+      { label: "Engraçado / Comédia", query: "engracada", cat: "music", reason: "Divertida" },
+      { label: "Rock / Energia", query: "rock", cat: "music", reason: "Guitarras" },
       { label: "Piano Emocionante", query: "piano emocionante", cat: "music", reason: "Melodia" },
       { label: "Épico Cinematográfico", query: "epico cinema", cat: "music", reason: "Grandioso" },
       { label: "Calmo / Lo-Fi", query: "calmo lofi", cat: "music", reason: "Suave" },
-      { label: "Tensão & Suspense", query: "tensao suspense", cat: "music", reason: "Clima tenso" },
-      { label: "Sagrado & Orquestral", query: "sagrado orquestral", cat: "music", reason: "Solene" }
+      { label: "Tensão & Suspense", query: "tensao suspense", cat: "music", reason: "Clima tenso" }
     ],
     sfx: [
       { label: "Transição (Whoosh)", query: "som de transicao", cat: "sfx", reason: "Passagem rápida" },
@@ -175,11 +176,38 @@
       y: -0.78
     },
     {
+      id: "funny",
+      label: "Engraçado & Comédia",
+      termsPt: ["engracado", "engracada", "comedia", "divertido", "divertida", "comico", "comica", "humor", "zoeira", "meme", "palhacada", "brincalhao", "trapalhada", "circo", "desenho"],
+      termsEn: ["funny", "comedy", "humorous", "bouncy", "playful", "quirky", "comical", "goofy", "whimsical", "cartoon", "lighthearted"],
+      bpm: [104, 142],
+      x: 0.78,
+      y: 0.55
+    },
+    {
+      id: "romantic",
+      label: "Romântico & Amor",
+      termsPt: ["romantico", "romantica", "amor", "casamento", "carinho", "ternura", "paixao", "doce"],
+      termsEn: ["romantic", "love", "warm", "tender", "sweet", "wedding", "affection"],
+      bpm: [66, 94],
+      x: 0.62,
+      y: -0.30
+    },
+    {
+      id: "corporate",
+      label: "Corporativo & Negócios",
+      termsPt: ["corporativo", "negocios", "empresa", "apresentacao", "institucional", "comercial", "marketing", "startup"],
+      termsEn: ["corporate", "business", "modern", "clean", "upbeat", "presentation", "commercial"],
+      bpm: [102, 128],
+      x: 0.52,
+      y: 0.25
+    },
+    {
       id: "hope",
-      label: "Esperança & Luminoso",
-      termsPt: ["esperanca", "alegre", "feliz", "amanhecer", "luz", "positivo", "otimista", "superacao", "renovacao", "sorriso", "luminoso", "motivacao", "viva"],
-      termsEn: ["hopeful", "uplifting", "bright", "sunrise", "dawn", "positive", "joyful", "happy", "inspiring", "warm", "optimistic", "light"],
-      bpm: [88, 122],
+      label: "Alegre & Positivo",
+      termsPt: ["esperanca", "alegre", "alegria", "feliz", "animado", "animada", "amanhecer", "luz", "positivo", "otimista", "superacao", "renovacao", "sorriso", "luminoso", "motivacao", "motivacional", "inspirador", "viva"],
+      termsEn: ["happy", "upbeat", "cheerful", "uplifting", "joyful", "bright", "positive", "hopeful", "optimistic", "inspiring", "sunrise", "warm"],
+      bpm: [88, 124],
       x: 0.82,
       y: 0.18
     },
@@ -221,9 +249,9 @@
     },
     {
       id: "energy",
-      label: "Energia & Ritmo",
-      termsPt: ["energia", "energetico", "rapido", "dinamico", "acao", "esporte", "vibrante", "batida", "frenetico", "empolgante", "viral", "shorts", "reels"],
-      termsEn: ["energetic", "upbeat", "fast", "action", "dynamic", "percussion", "groove", "punchy", "beat", "driving", "active"],
+      label: "Energia & Ação",
+      termsPt: ["energia", "energetico", "rapido", "dinamico", "acao", "adrenalina", "agitado", "corrida", "esporte", "vibrante", "batida", "frenetico", "empolgante", "viral", "shorts", "reels"],
+      termsEn: ["energetic", "upbeat", "fast", "action", "dynamic", "percussion", "groove", "punchy", "beat", "driving", "intense"],
       bpm: [118, 152],
       x: 0.55,
       y: 0.82
@@ -248,85 +276,227 @@
     },
     {
       id: "vintage",
-      label: "Vintage, Filme & Textura",
-      termsPt: ["vintage", "retro", "analogico", "vinil", "fita", "grao", "textura", "papel", "35mm", "super 8", "preto e branco", "sepia", "poeira"],
-      termsEn: ["vintage", "retro", "analog", "vinyl", "tape", "film grain", "texture", "paper", "35mm", "scratch", "sepia", "dust", "overlay", "grunge"],
+      label: "Vintage, Filme & Vinil",
+      termsPt: ["vintage", "retro", "analogico", "vinil", "fita", "grao", "35mm", "super 8", "preto e branco", "sepia", "poeira"],
+      termsEn: ["vintage", "retro", "analog", "vinyl", "tape", "film grain", "35mm", "scratch", "sepia", "dust", "overlay", "grunge"],
       bpm: [68, 96],
       x: -0.20,
       y: -0.40
     }
   ];
 
-  // Quick PT-BR -> EN direct translation hints for non-mood concrete nouns
-  var NOUN_HINTS = {
-    "sino": "bell",
-    "sinos": "bells",
-    "vela": "candle",
-    "velas": "candles",
-    "espada": "sword",
-    "cruz": "cross",
-    "livro": "book",
-    "mapa": "map",
-    "mapas": "maps",
-    "pintura": "painting",
-    "quadro": "painting",
-    "estatua": "statue",
-    "escultura": "sculpture",
-    "navio": "ship",
-    "cavalo": "horse",
-    "cidade": "city",
-    "noite": "night",
-    "sol": "sun",
-    "lua": "moon",
-    "estrelas": "stars",
-    "passos": "footsteps",
-    "porta": "door",
-    "vento": "wind",
-    "chuva": "rain",
-    "trovao": "thunder",
-    "coracao": "heartbeat",
-    "relogio": "clock",
-    "transicao": "whoosh transition",
-    "impacto": "impact hit",
-    "explosao": "explosion",
-    "floresta": "forest",
-    "mar": "ocean",
-    "fogo": "fire",
-    "violino": "violin",
-    "violoncelo": "cello",
-    "orgao": "organ",
-    "flauta": "flute",
-    "harpa": "harp",
-    "guitarra": "guitar",
-    "tambor": "drum",
-    "icone": "icon",
-    "logotipo": "logo",
-    "piano": "piano",
-    "instrumental": "instrumental",
-    "orquestra": "orchestral",
-    "bateria": "drums",
-    "baixo": "bass",
-    "ambiente": "ambient",
-    "paisagem": "landscape",
-    "espaco": "space",
-    "natureza": "nature",
-    "igreja": "church",
-    "catedral": "cathedral",
-    "rain": "rain",
-    "forest": "forest",
-    "space": "space",
-    "nature": "nature",
-    "city": "city",
-    "landscape": "landscape",
-    "ocean": "ocean",
-    "wind": "wind",
-    "fire": "fire",
-    "bell": "bell",
-    "whoosh": "whoosh",
-    "paper": "paper",
-    "map": "map",
-    "medieval": "medieval"
+  // Disambiguated music genres (prevents literal noun hits like "rocks crumbling" for "rock")
+  var MUSIC_GENRES = {
+    "rock": { en: "rock", musicDisambiguated: "rock music", synonyms: ["rock", "electric guitar", "rock band", "driving"], incompetechGenres: ["19"], bpm: [110, 145], polysemous: true },
+    "pop": { en: "pop", musicDisambiguated: "pop music", synonyms: ["pop", "upbeat", "catchy", "modern"], incompetechGenres: ["16"], bpm: [105, 128], polysemous: true },
+    "jazz": { en: "jazz", musicDisambiguated: "jazz music", synonyms: ["jazz", "saxophone", "swing", "piano jazz"], incompetechGenres: ["11"], bpm: [80, 130], polysemous: false },
+    "blues": { en: "blues", musicDisambiguated: "blues music", synonyms: ["blues", "guitar blues", "soulful"], incompetechGenres: ["11", "19"], bpm: [70, 108], polysemous: true },
+    "metal": { en: "metal", musicDisambiguated: "heavy metal music", synonyms: ["metal", "heavy metal", "electric guitar", "aggressive"], incompetechGenres: ["19"], bpm: [120, 170], polysemous: true },
+    "hiphop": { en: "hip hop", musicDisambiguated: "hip hop beat", synonyms: ["hip hop", "rap", "beat", "groove"], incompetechGenres: ["7"], bpm: [80, 105], polysemous: false },
+    "rap": { en: "rap", musicDisambiguated: "rap beat", synonyms: ["rap", "hip hop", "beat", "urban"], incompetechGenres: ["7"], bpm: [82, 104], polysemous: false },
+    "eletronica": { en: "electronic", musicDisambiguated: "electronic music", synonyms: ["electronic", "synth", "edm", "beat"], incompetechGenres: ["7", "16"], bpm: [118, 135], polysemous: false },
+    "electronic": { en: "electronic", musicDisambiguated: "electronic music", synonyms: ["electronic", "synth", "edm", "beat"], incompetechGenres: ["7", "16"], bpm: [118, 135], polysemous: false },
+    "edm": { en: "edm", musicDisambiguated: "edm music", synonyms: ["edm", "electronic", "dance", "synth"], incompetechGenres: ["7", "16"], bpm: [122, 134], polysemous: false },
+    "house": { en: "house", musicDisambiguated: "house music", synonyms: ["house", "electronic", "dance", "groove"], incompetechGenres: ["7"], bpm: [118, 128], polysemous: true },
+    "techno": { en: "techno", musicDisambiguated: "techno music", synonyms: ["techno", "electronic", "synth", "driving"], incompetechGenres: ["7"], bpm: [125, 140], polysemous: false },
+    "classica": { en: "classical", musicDisambiguated: "classical music", synonyms: ["classical", "orchestral", "piano", "strings"], incompetechGenres: ["4", "24"], bpm: [60, 118], polysemous: false },
+    "classical": { en: "classical", musicDisambiguated: "classical music", synonyms: ["classical", "orchestral", "piano", "strings"], incompetechGenres: ["4", "24"], bpm: [60, 118], polysemous: false },
+    "orquestra": { en: "orchestral", musicDisambiguated: "orchestral music", synonyms: ["orchestral", "strings", "brass", "symphony"], incompetechGenres: ["22", "23", "4"], bpm: [70, 124], polysemous: false },
+    "lofi": { en: "lofi", musicDisambiguated: "lofi chill", synonyms: ["lofi", "chill", "relaxed", "study beat"], incompetechGenres: ["26", "13"], bpm: [68, 92], polysemous: false },
+    "lo-fi": { en: "lofi", musicDisambiguated: "lofi chill", synonyms: ["lofi", "chill", "relaxed", "study beat"], incompetechGenres: ["26", "13"], bpm: [68, 92], polysemous: false },
+    "reggae": { en: "reggae", musicDisambiguated: "reggae music", synonyms: ["reggae", "dub", "groove", "relaxed"], incompetechGenres: ["18"], bpm: [72, 95], polysemous: false },
+    "ska": { en: "ska", musicDisambiguated: "ska music", synonyms: ["ska", "brass", "bouncy", "upbeat"], incompetechGenres: ["21"], bpm: [120, 155], polysemous: false },
+    "funk": { en: "funk", musicDisambiguated: "funk music", synonyms: ["funk", "groove", "bass", "brass"], incompetechGenres: ["8", "6"], bpm: [95, 125], polysemous: false },
+    "disco": { en: "disco", musicDisambiguated: "disco music", synonyms: ["disco", "funk", "dance", "bright"], incompetechGenres: ["6"], bpm: [110, 128], polysemous: true },
+    "soul": { en: "soul", musicDisambiguated: "soul music", synonyms: ["soul", "warm", "groove", "rnb"], incompetechGenres: ["8", "11"], bpm: [75, 108], polysemous: true },
+    "folk": { en: "folk", musicDisambiguated: "folk music", synonyms: ["folk", "acoustic", "guitar", "warm"], incompetechGenres: ["5"], bpm: [78, 118], polysemous: false },
+    "country": { en: "country", musicDisambiguated: "country music", synonyms: ["country", "acoustic guitar", "folk"], incompetechGenres: ["5"], bpm: [85, 125], polysemous: true },
+    "bossa": { en: "bossa nova", musicDisambiguated: "bossa nova", synonyms: ["bossa nova", "latin", "guitar", "relaxed"], incompetechGenres: ["12"], bpm: [80, 120], polysemous: false },
+    "samba": { en: "samba", musicDisambiguated: "samba music", synonyms: ["samba", "latin", "percussion", "bouncy"], incompetechGenres: ["12"], bpm: [95, 130], polysemous: false },
+    "latin": { en: "latin", musicDisambiguated: "latin music", synonyms: ["latin", "bossa nova", "percussion", "groove"], incompetechGenres: ["12"], bpm: [90, 128], polysemous: false },
+    "latina": { en: "latin", musicDisambiguated: "latin music", synonyms: ["latin", "bossa nova", "percussion", "groove"], incompetechGenres: ["12"], bpm: [90, 128], polysemous: false },
+    "acustico": { en: "acoustic", musicDisambiguated: "acoustic music", synonyms: ["acoustic", "guitar", "folk", "warm"], incompetechGenres: ["5"], bpm: [72, 112], polysemous: false },
+    "acoustic": { en: "acoustic", musicDisambiguated: "acoustic music", synonyms: ["acoustic", "guitar", "folk", "warm"], incompetechGenres: ["5"], bpm: [72, 112], polysemous: false },
+    "polka": { en: "polka", musicDisambiguated: "polka music", synonyms: ["polka", "bouncy", "humorous", "funny"], incompetechGenres: ["15"], bpm: [115, 145], polysemous: false },
+    "ragtime": { en: "ragtime", musicDisambiguated: "ragtime piano", synonyms: ["ragtime", "funny", "bouncy", "silent film"], incompetechGenres: ["20"], bpm: [100, 138], polysemous: false },
+    "valsa": { en: "waltz", musicDisambiguated: "waltz music", synonyms: ["waltz", "classical", "piano", "graceful"], incompetechGenres: ["4", "24"], bpm: [80, 120], polysemous: false },
+    "waltz": { en: "waltz", musicDisambiguated: "waltz music", synonyms: ["waltz", "classical", "piano", "graceful"], incompetechGenres: ["4", "24"], bpm: [80, 120], polysemous: false },
+    "trilha": { en: "soundtrack", musicDisambiguated: "cinematic soundtrack", synonyms: ["soundtrack", "cinematic", "underscore", "orchestral"], incompetechGenres: ["22"], bpm: [75, 120], polysemous: false },
+    "soundtrack": { en: "soundtrack", musicDisambiguated: "cinematic soundtrack", synonyms: ["soundtrack", "cinematic", "underscore", "orchestral"], incompetechGenres: ["22"], bpm: [75, 120], polysemous: false }
   };
+
+  // Comprehensive Oxford / Cambridge / WordNet-aligned PT-BR <-> EN curated lexicon
+  var CURATED_LEXICON = {
+    "papel": { en: "paper", synonyms: ["parchment", "sheet", "cardboard", "stationery"], pt: "papel" },
+    "pergaminho": { en: "parchment", synonyms: ["paper", "manuscript", "vellum"], pt: "pergaminho" },
+    "textura": { en: "texture", synonyms: ["surface", "grain", "background", "pattern"], pt: "textura" },
+    "madeira": { en: "wood", synonyms: ["wooden", "timber", "plank"], pt: "madeira" },
+    "pedra": { en: "stone", synonyms: ["rock", "pebble", "masonry"], pt: "pedra" },
+    "marmore": { en: "marble", synonyms: ["stone", "granite", "surface"], pt: "marmore" },
+    "metal": { en: "metal", synonyms: ["steel", "iron", "metallic"], pt: "metal" },
+    "concreto": { en: "concrete", synonyms: ["cement", "wall", "grunge"], pt: "concreto" },
+    "tecido": { en: "fabric", synonyms: ["cloth", "textile", "linen"], pt: "tecido" },
+    "couro": { en: "leather", synonyms: ["hide", "vintage texture", "brown"], pt: "couro" },
+    "vidro": { en: "glass", synonyms: ["crystal", "window", "transparent"], pt: "vidro" },
+    "ouro": { en: "gold", synonyms: ["golden", "gilded", "luxury"], pt: "ouro" },
+    "prata": { en: "silver", synonyms: ["metallic", "chrome", "shine"], pt: "prata" },
+    "fumaca": { en: "smoke", synonyms: ["fog", "mist", "haze"], pt: "fumaca" },
+    "poeira": { en: "dust", synonyms: ["particles", "grain", "specks"], pt: "poeira" },
+    "grao": { en: "film grain", synonyms: ["grain", "noise", "overlay"], pt: "grao" },
+    "luz": { en: "light", synonyms: ["glow", "beam", "rays"], pt: "luz" },
+    "sombra": { en: "shadow", synonyms: ["shade", "silhouette", "darkness"], pt: "sombra" },
+    "nuvem": { en: "clouds", synonyms: ["cloud", "sky", "mist"], pt: "nuvem" },
+    "ceu": { en: "sky", synonyms: ["clouds", "horizon", "atmosphere"], pt: "ceu" },
+    "montanha": { en: "mountain", synonyms: ["peak", "alps", "landscape"], pt: "montanha" },
+    "praia": { en: "beach", synonyms: ["coast", "sand", "shore"], pt: "praia" },
+    "sol": { en: "sun", synonyms: ["sunlight", "sunrise", "sunset"], pt: "sol" },
+    "lua": { en: "moon", synonyms: ["lunar", "night", "crescent"], pt: "lua" },
+    "estrela": { en: "star", synonyms: ["stars", "galaxy", "night sky"], pt: "estrela" },
+    "estrelas": { en: "stars", synonyms: ["star", "galaxy", "night sky"], pt: "estrelas" },
+    "galaxia": { en: "galaxy", synonyms: ["nebula", "cosmos", "space"], pt: "galaxia" },
+    "planeta": { en: "planet", synonyms: ["earth", "globe", "space"], pt: "planeta" },
+    "agua": { en: "water", synonyms: ["liquid", "stream", "ripples"], pt: "agua" },
+    "neve": { en: "snow", synonyms: ["winter", "frost", "snowfall"], pt: "neve" },
+    "gelo": { en: "ice", synonyms: ["frost", "frozen", "crystal"], pt: "gelo" },
+    "flor": { en: "flower", synonyms: ["blossom", "petal", "floral"], pt: "flor" },
+    "arvore": { en: "tree", synonyms: ["forest", "branch", "oak"], pt: "arvore" },
+    "folha": { en: "leaf", synonyms: ["foliage", "autumn", "plant"], pt: "folha" },
+    "cachorro": { en: "dog", synonyms: ["puppy", "canine", "bark"], pt: "cachorro" },
+    "gato": { en: "cat", synonyms: ["kitten", "feline", "meow"], pt: "gato" },
+    "leao": { en: "lion", synonyms: ["roar", "wildlife", "safari"], pt: "leao" },
+    "aguia": { en: "eagle", synonyms: ["hawk", "bird", "wings"], pt: "aguia" },
+    "pomba": { en: "dove", synonyms: ["pigeon", "peace", "bird"], pt: "pomba" },
+    "passaro": { en: "bird", synonyms: ["birds", "chirping", "wing"], pt: "passaro" },
+    "passaros": { en: "birds", synonyms: ["bird", "chirping", "forest"], pt: "passaros" },
+    "borboleta": { en: "butterfly", synonyms: ["wings", "insect", "nature"], pt: "borboleta" },
+    "cavalo": { en: "horse", synonyms: ["gallop", "stallion", "hooves"], pt: "cavalo" },
+    "carro": { en: "car", synonyms: ["vehicle", "engine", "traffic"], pt: "carro" },
+    "aviao": { en: "airplane", synonyms: ["plane", "flight", "jet"], pt: "aviao" },
+    "trem": { en: "train", synonyms: ["rail", "locomotive", "railway"], pt: "trem" },
+    "navio": { en: "ship", synonyms: ["boat", "vessel", "sailing"], pt: "navio" },
+    "relogio": { en: "clock", synonyms: ["watch", "ticking", "time"], pt: "relogio" },
+    "ampulheta": { en: "hourglass", synonyms: ["sandglass", "time", "timer"], pt: "ampulheta" },
+    "telefone": { en: "phone", synonyms: ["telephone", "ring", "call"], pt: "telefone" },
+    "teclado": { en: "keyboard", synonyms: ["typing", "keys", "computer"], pt: "teclado" },
+    "camera": { en: "camera", synonyms: ["shutter", "lens", "photo"], pt: "camera" },
+    "microfone": { en: "microphone", synonyms: ["mic", "audio", "podcast"], pt: "microfone" },
+    "dinheiro": { en: "money", synonyms: ["cash", "bills", "currency"], pt: "dinheiro" },
+    "moeda": { en: "coin", synonyms: ["coins", "currency", "gold"], pt: "moeda" },
+    "coroa": { en: "crown", synonyms: ["royal", "king", "gold"], pt: "coroa" },
+    "castelo": { en: "castle", synonyms: ["fortress", "medieval", "tower"], pt: "castelo" },
+    "ponte": { en: "bridge", synonyms: ["arch", "viaduct", "river"], pt: "ponte" },
+    "estrada": { en: "road", synonyms: ["highway", "path", "street"], pt: "estrada" },
+    "fogo": { en: "fire", synonyms: ["flames", "bonfire", "burn"], pt: "fogo" },
+    "explosao": { en: "explosion", synonyms: ["blast", "boom", "detonation"], pt: "explosao" },
+    "tiro": { en: "gunshot", synonyms: ["shot", "rifle", "bang"], pt: "tiro" },
+    "risada": { en: "laugh", synonyms: ["laughter", "giggle", "chuckle"], pt: "risada" },
+    "aplausos": { en: "applause", synonyms: ["clapping", "ovations", "crowd"], pt: "aplausos" },
+    "palmas": { en: "clap", synonyms: ["clapping", "applause", "hands"], pt: "palmas" },
+    "choro": { en: "cry", synonyms: ["crying", "sobbing", "tears"], pt: "choro" },
+    "grito": { en: "scream", synonyms: ["shout", "yell", "cry"], pt: "grito" },
+    "sirene": { en: "siren", synonyms: ["alarm", "police", "ambulance"], pt: "sirene" },
+    "alarme": { en: "alarm", synonyms: ["bell", "alert", "siren"], pt: "alarme" },
+    "notificacao": { en: "notification", synonyms: ["alert", "chime", "ping"], pt: "notificacao" },
+    "clique": { en: "click", synonyms: ["button", "tap", "mouse"], pt: "clique" },
+    "digitando": { en: "typing", synonyms: ["keyboard", "keys", "writing"], pt: "digitando" },
+    "rasgar": { en: "tear", synonyms: ["rip", "paper tear", "shred"], pt: "rasgar" },
+    "passos": { en: "footsteps", synonyms: ["walking", "steps", "foley"], pt: "passos" },
+    "porta": { en: "door", synonyms: ["knock", "slam", "creak"], pt: "porta" },
+    "chuva": { en: "rain", synonyms: ["drizzle", "raindrop", "downpour"], pt: "chuva" },
+    "trovao": { en: "thunder", synonyms: ["storm", "lightning", "rumble"], pt: "trovao" },
+    "vento": { en: "wind", synonyms: ["breeze", "gust", "howling"], pt: "vento" },
+    "onda": { en: "waves", synonyms: ["wave", "surf", "ocean"], pt: "onda" },
+    "floresta": { en: "forest", synonyms: ["woods", "trees", "jungle"], pt: "floresta" },
+    "rio": { en: "river", synonyms: ["stream", "creek", "water"], pt: "rio" },
+    "cachoeira": { en: "waterfall", synonyms: ["cascade", "river", "nature"], pt: "cachoeira" },
+    "lareira": { en: "fireplace", synonyms: ["hearth", "crackling fire", "cozy"], pt: "lareira" },
+    "multidao": { en: "crowd", synonyms: ["people", "audience", "murmur"], pt: "multidao" },
+    "cafe": { en: "coffee", synonyms: ["cafe", "espresso", "cup"], pt: "cafe" },
+    "livro": { en: "book", synonyms: ["page", "library", "reading"], pt: "livro" },
+    "biblia": { en: "bible", synonyms: ["scripture", "book", "gospel"], pt: "biblia" },
+    "mapa": { en: "map", synonyms: ["cartography", "atlas", "chart"], pt: "mapa" },
+    "mapas": { en: "maps", synonyms: ["map", "cartography", "atlas"], pt: "mapas" },
+    "globo": { en: "globe", synonyms: ["earth", "world", "sphere"], pt: "globo" },
+    "bussola": { en: "compass", synonyms: ["navigation", "direction", "north"], pt: "bussola" },
+    "cruz": { en: "cross", synonyms: ["crucifix", "symbol", "faith"], pt: "cruz" },
+    "vela": { en: "candle", synonyms: ["flame", "wax", "candlelight"], pt: "vela" },
+    "velas": { en: "candles", synonyms: ["candle", "flame", "wax"], pt: "velas" },
+    "sino": { en: "bell", synonyms: ["chime", "church bell", "ring"], pt: "sino" },
+    "sinos": { en: "bells", synonyms: ["bell", "chimes", "ringing"], pt: "sinos" },
+    "espada": { en: "sword", synonyms: ["blade", "knight", "metal"], pt: "espada" },
+    "escudo": { en: "shield", synonyms: ["armor", "defense", "crest"], pt: "escudo" },
+    "coracao": { en: "heart", synonyms: ["heartbeat", "love", "pulse"], pt: "coracao" },
+    "seta": { en: "arrow", synonyms: ["pointer", "direction", "cursor"], pt: "seta" },
+    "casa": { en: "home", synonyms: ["house", "building", "roof"], pt: "casa" },
+    "usuario": { en: "user", synonyms: ["person", "profile", "account"], pt: "usuario" },
+    "lupa": { en: "search", synonyms: ["magnifying glass", "zoom", "find"], pt: "lupa" },
+    "engrenagem": { en: "settings", synonyms: ["gear", "cog", "config"], pt: "engrenagem" },
+    "calendario": { en: "calendar", synonyms: ["date", "schedule", "month"], pt: "calendario" },
+    "grafico": { en: "chart", synonyms: ["graph", "analytics", "stats"], pt: "grafico" },
+    "cadeado": { en: "lock", synonyms: ["padlock", "security", "safe"], pt: "cadeado" },
+    "chave": { en: "key", synonyms: ["unlock", "access", "security"], pt: "chave" },
+    "mensagem": { en: "message", synonyms: ["chat", "envelope", "mail"], pt: "mensagem" },
+    "pasta": { en: "folder", synonyms: ["directory", "archive", "file"], pt: "pasta" },
+    "arquivo": { en: "file", synonyms: ["document", "page", "record"], pt: "arquivo" },
+    "lixeira": { en: "trash", synonyms: ["delete", "bin", "garbage"], pt: "lixeira" },
+    "lapis": { en: "pencil", synonyms: ["pen", "draw", "sketch"], pt: "lapis" },
+    "pintura": { en: "painting", synonyms: ["art", "canvas", "oil painting"], pt: "pintura" },
+    "quadro": { en: "painting", synonyms: ["frame", "artwork", "canvas"], pt: "quadro" },
+    "estatua": { en: "statue", synonyms: ["sculpture", "marble", "monument"], pt: "estatua" },
+    "escultura": { en: "sculpture", synonyms: ["statue", "bust", "carving"], pt: "escultura" },
+    "retrato": { en: "portrait", synonyms: ["face", "headshot", "painting"], pt: "retrato" },
+    "guerra": { en: "war", synonyms: ["battle", "army", "conflict"], pt: "guerra" },
+    "roma": { en: "rome", synonyms: ["roman", "colosseum", "italy"], pt: "roma" },
+    "egito": { en: "egypt", synonyms: ["pyramid", "pharaoh", "nile"], pt: "egito" },
+    "grecia": { en: "greece", synonyms: ["greek", "athens", "temple"], pt: "grecia" },
+    "brasil": { en: "brazil", synonyms: ["rio", "south america", "map"], pt: "brasil" },
+    "europa": { en: "europe", synonyms: ["european", "continent", "map"], pt: "europa" },
+    "america": { en: "america", synonyms: ["continent", "map", "americas"], pt: "america" },
+    "cidade": { en: "city", synonyms: ["urban", "skyline", "street"], pt: "cidade" },
+    "noite": { en: "night", synonyms: ["evening", "dark", "moonlight"], pt: "noite" },
+    "transicao": { en: "whoosh transition", synonyms: ["whoosh", "swoosh", "swish"], pt: "transicao" },
+    "impacto": { en: "impact hit", synonyms: ["hit", "boom", "slam"], pt: "impacto" },
+    "mar": { en: "ocean", synonyms: ["sea", "waves", "coast"], pt: "mar" },
+    "violino": { en: "violin", synonyms: ["strings", "bow", "fiddle"], pt: "violino" },
+    "violoncelo": { en: "cello", synonyms: ["strings", "orchestra", "solo"], pt: "violoncelo" },
+    "orgao": { en: "organ", synonyms: ["pipe organ", "cathedral", "keys"], pt: "orgao" },
+    "flauta": { en: "flute", synonyms: ["woodwind", "recorder", "melody"], pt: "flauta" },
+    "harpa": { en: "harp", synonyms: ["strings", "angelic", "plucked"], pt: "harpa" },
+    "guitarra": { en: "guitar", synonyms: ["electric guitar", "acoustic guitar", "strings"], pt: "guitarra" },
+    "tambor": { en: "drum", synonyms: ["drums", "percussion", "beat"], pt: "tambor" },
+    "icone": { en: "icon", synonyms: ["symbol", "svg", "ui"], pt: "icone" },
+    "logotipo": { en: "logo", synonyms: ["brand", "emblem", "mark"], pt: "logotipo" },
+    "piano": { en: "piano", synonyms: ["grand piano", "keys", "melody"], pt: "piano" },
+    "instrumental": { en: "instrumental", synonyms: ["no vocals", "background", "score"], pt: "instrumental" },
+    "bateria": { en: "drums", synonyms: ["drum kit", "percussion", "beat"], pt: "bateria" },
+    "baixo": { en: "bass", synonyms: ["bass guitar", "low end", "groove"], pt: "baixo" },
+    "ambiente": { en: "ambient", synonyms: ["ambience", "atmosphere", "background"], pt: "ambiente" },
+    "paisagem": { en: "landscape", synonyms: ["scenery", "nature", "panorama"], pt: "paisagem" },
+    "espaco": { en: "space", synonyms: ["cosmos", "universe", "nasa"], pt: "espaco" },
+    "natureza": { en: "nature", synonyms: ["outdoors", "forest", "wildlife"], pt: "natureza" },
+    "igreja": { en: "church", synonyms: ["chapel", "cathedral", "parish"], pt: "igreja" },
+    "catedral": { en: "cathedral", synonyms: ["church", "gothic", "chapel"], pt: "catedral" },
+    "rain": { en: "rain", synonyms: ["drizzle", "storm"], pt: "chuva" },
+    "forest": { en: "forest", synonyms: ["woods", "trees"], pt: "floresta" },
+    "space": { en: "space", synonyms: ["cosmos", "galaxy"], pt: "espaco" },
+    "nature": { en: "nature", synonyms: ["outdoors", "landscape"], pt: "natureza" },
+    "city": { en: "city", synonyms: ["urban", "street"], pt: "cidade" },
+    "landscape": { en: "landscape", synonyms: ["scenery", "nature"], pt: "paisagem" },
+    "ocean": { en: "ocean", synonyms: ["sea", "waves"], pt: "mar" },
+    "wind": { en: "wind", synonyms: ["breeze", "gust"], pt: "vento" },
+    "fire": { en: "fire", synonyms: ["flames", "bonfire"], pt: "fogo" },
+    "bell": { en: "bell", synonyms: ["chime", "ring"], pt: "sino" },
+    "whoosh": { en: "whoosh", synonyms: ["swoosh", "transition"], pt: "transicao" },
+    "paper": { en: "paper", synonyms: ["parchment", "sheet"], pt: "papel" },
+    "map": { en: "map", synonyms: ["atlas", "cartography"], pt: "mapa" },
+    "medieval": { en: "medieval", synonyms: ["middle ages", "historical"], pt: "medieval" }
+  };
+
+  // Backwards-compatible alias
+  var NOUN_HINTS = {};
+  Object.keys(CURATED_LEXICON).forEach(function (k) {
+    NOUN_HINTS[k] = CURATED_LEXICON[k].en;
+  });
 
   // Conceptual bilingual PT-BR <-> EN editorial phrases (NOT literal word-for-word translation)
   var CONCEPT_PHRASES = [
@@ -368,9 +538,99 @@
     "archival": "medieval",
     "vintage": "vintage",
     "retro": "vintage",
+    "funny": "funny",
+    "humorous": "funny",
+    "comical": "funny",
+    "quirky": "funny",
+    "playful": "funny",
+    "bouncy": "funny",
     "bell": "sacred",
     "bells": "sacred"
   };
+
+  var PT_SPECIAL_MORPH = {
+    "papeis": "papel",
+    "coracoes": "coracao",
+    "passaros": "passaro",
+    "nuvens": "nuvem",
+    "arvores": "arvore",
+    "flores": "flor",
+    "luzes": "luz",
+    "sons": "som",
+    "mar": "mar",
+    "mares": "mar",
+    "cores": "cor",
+    "trovoes": "trovao",
+    "leoes": "leao",
+    "avioes": "aviao",
+    "trens": "trem",
+    "homens": "homem",
+    "cruzada": "cruzada",
+    "engracada": "engracado",
+    "engracadas": "engracado",
+    "engracados": "engracado",
+    "divertida": "divertido",
+    "divertidas": "divertido",
+    "divertidos": "divertido",
+    "animada": "animado",
+    "animadas": "animado",
+    "animados": "animado",
+    "comica": "comico",
+    "comicas": "comico",
+    "comicos": "comico",
+    "romantica": "romantico",
+    "romanticas": "romantico",
+    "romanticos": "romantico",
+    "corporativa": "corporativo",
+    "corporativas": "corporativo",
+    "corporativos": "corporativo",
+    "epica": "epico",
+    "epicas": "epico",
+    "epicos": "epico",
+    "sagrada": "sagrado",
+    "sagradas": "sagrado",
+    "sagrados": "sagrado",
+    "calma": "calmo",
+    "calmas": "calmo",
+    "calmos": "calmo",
+    "tristes": "triste",
+    "alegres": "alegre",
+    "felizes": "feliz",
+    "musicas": "musica",
+    "texturas": "textura",
+    "pedras": "pedra",
+    "madeiras": "madeira",
+    "estrelas": "estrela",
+    "borboletas": "borboleta",
+    "ampulhetas": "ampulheta",
+    "moedas": "moeda",
+    "portas": "porta",
+    "janelas": "janela",
+    "ondas": "onda",
+    "folhas": "folha",
+    "velas": "vela",
+    "sinos": "sino",
+    "mapas": "mapa"
+  };
+
+  function normalizePtToken(word) {
+    var w = normalizeText(word);
+    if (!w) return "";
+    if (PT_SPECIAL_MORPH[w]) return PT_SPECIAL_MORPH[w];
+    if (w.length >= 5) {
+      if (w.slice(-2) === "es" && (CURATED_LEXICON[w.slice(0, -2)] || MUSIC_GENRES[w.slice(0, -2)])) return w.slice(0, -2);
+      if (w.slice(-1) === "s" && (CURATED_LEXICON[w.slice(0, -1)] || MUSIC_GENRES[w.slice(0, -1)])) return w.slice(0, -1);
+      if (w.slice(-2) === "as") {
+        var mas = w.slice(0, -2) + "o";
+        if (CURATED_LEXICON[mas] || MUSIC_GENRES[mas]) return mas;
+      }
+      if (w.slice(-1) === "a") {
+        var mo = w.slice(0, -1) + "o";
+        if (CURATED_LEXICON[mo] || MUSIC_GENRES[mo]) return mo;
+      }
+    }
+    return w;
+  }
 
   var STOP_WORDS = {
     "de": true, "da": true, "do": true, "das": true, "dos": true,
@@ -398,10 +658,20 @@
       for (var p = 0; p < f.termsPt.length; p++) pushWord(f.termsPt[p]);
       for (var e = 0; e < f.termsEn.length; e++) pushWord(f.termsEn[e]);
     }
-    Object.keys(NOUN_HINTS).forEach(function (k) { pushWord(k); pushWord(NOUN_HINTS[k]); });
+    Object.keys(CURATED_LEXICON).forEach(function (k) {
+      pushWord(k);
+      pushWord(CURATED_LEXICON[k].en);
+    });
+    Object.keys(MUSIC_GENRES).forEach(function (k) { pushWord(k); });
     Object.keys(EN_MOOD_BRIDGE).forEach(function (k) { pushWord(k); });
     ["whoosh", "swoosh", "cinematic", "gregorian", "lofi", "ambient", "underscore", "cathedral"].forEach(pushWord);
     return out;
+  })();
+
+  var VOCAB_SET = (function () {
+    var s = {};
+    for (var i = 0; i < VOCAB_LIST.length; i++) s[VOCAB_LIST[i]] = true;
+    return s;
   })();
 
   function damerauLevenshtein(a, b) {
@@ -431,14 +701,22 @@
   }
 
   function correctTypos(words) {
-    var vocabSet = {};
-    for (var v = 0; v < VOCAB_LIST.length; v++) vocabSet[VOCAB_LIST[v]] = true;
-
     var corrected = [];
     var corrections = [];
     for (var i = 0; i < words.length; i++) {
       var w = words[i];
-      if (!w || w.length < 4 || STOP_WORDS[w] || vocabSet[w]) {
+      var morph = normalizePtToken(w);
+      if (
+        !w ||
+        w.length < 4 ||
+        STOP_WORDS[w] ||
+        VOCAB_SET[w] ||
+        VOCAB_SET[morph] ||
+        CURATED_LEXICON[w] ||
+        CURATED_LEXICON[morph] ||
+        MUSIC_GENRES[w] ||
+        MUSIC_GENRES[morph]
+      ) {
         corrected.push(w);
         continue;
       }
@@ -499,7 +777,12 @@
     return false;
   }
 
-  function expandSentimentQuery(rawQuery) {
+  function expandSentimentQuery(rawQuery, category, externalLexiconMap) {
+    var cat = String(category || "").trim();
+    var isMusicContext = (cat === "music");
+    var allowBpm = (!cat || cat === "ALL" || cat === "music");
+    var extMap = (externalLexiconMap && typeof externalLexiconMap === "object") ? externalLexiconMap : null;
+
     var norm = normalizeText(rawQuery);
     if (!norm) {
       return {
@@ -510,9 +793,13 @@
         corrections: [],
         expandedTerms: [],
         searchQuery: "",
+        apiMusicQuery: "",
         englishQuery: "",
         matchedFamilies: [],
         matchedConcepts: [],
+        matchedGenres: [],
+        translationSource: "",
+        consensusSources: 0,
         bpmRange: null,
         compassHint: null
       };
@@ -521,11 +808,15 @@
     var rawTerms = norm.split(" ").filter(function (w) { return w.length > 1; });
     var typoRes = correctTypos(rawTerms);
     var baseTerms = typoRes.corrected;
+    var morphTerms = baseTerms.map(normalizePtToken);
     var normCorrected = baseTerms.join(" ");
+    var normMorphed = morphTerms.join(" ");
 
     var matchedFamilies = [];
     var matchedFamIds = {};
     var matchedConcepts = [];
+    var matchedGenres = [];
+    var matchedGenreIds = {};
     var expSet = {};
     var expList = [];
     var enTerms = [];
@@ -534,6 +825,8 @@
     var ySum = 0;
     var bpmMinSum = 0;
     var bpmMaxSum = 0;
+    var translationSource = "";
+    var consensusSources = 0;
 
     function addExp(term) {
       var nt = normalizeText(term);
@@ -548,6 +841,37 @@
       enTerms.push(term);
     }
 
+    // 0. Disambiguated music genres (e.g. "rock" in Música -> rock music, genre 19)
+    var genreEnTerms = [];
+    var apiMusicQuery = "";
+    if (isMusicContext || !cat || cat === "ALL") {
+      for (var gi = 0; gi < baseTerms.length; gi++) {
+        var gw = baseTerms[gi];
+        var gmw = morphTerms[gi];
+        var gObj = MUSIC_GENRES[gw] || MUSIC_GENRES[gmw];
+        if (gObj && !matchedGenreIds[gObj.en]) {
+          matchedGenreIds[gObj.en] = true;
+          matchedGenres.push({
+            id: gObj.en,
+            en: gObj.en,
+            musicDisambiguated: gObj.musicDisambiguated,
+            incompetechGenres: gObj.incompetechGenres.slice(),
+            bpm: gObj.bpm.slice(),
+            polysemous: Boolean(gObj.polysemous)
+          });
+          genreEnTerms.push(gObj.en);
+          if (isMusicContext && gObj.polysemous && !apiMusicQuery) {
+            apiMusicQuery = gObj.musicDisambiguated;
+          }
+          for (var gs = 0; gs < gObj.synonyms.length; gs++) addExp(gObj.synonyms[gs]);
+          if (allowBpm) {
+            bpmMinSum += gObj.bpm[0];
+            bpmMaxSum += gObj.bpm[1];
+          }
+        }
+      }
+    }
+
     // 1. Match conceptual bilingual editorial phrases (PT-BR <-> EN)
     var conceptEnTerms = [];
     var conceptEnSet = {};
@@ -556,7 +880,9 @@
       var cHit = false;
       for (var m = 0; m < cObj.match.length; m++) {
         var mp = normalizeText(cObj.match[m]);
-        if (hasWholeWordOrPhrase(norm, mp, rawTerms) || hasWholeWordOrPhrase(normCorrected, mp, baseTerms)) {
+        if (hasWholeWordOrPhrase(norm, mp, rawTerms) ||
+            hasWholeWordOrPhrase(normCorrected, mp, baseTerms) ||
+            hasWholeWordOrPhrase(normMorphed, mp, morphTerms)) {
           cHit = true;
           break;
         }
@@ -568,7 +894,6 @@
           addExp(ceWord);
           if (!conceptEnSet[ceWord]) { conceptEnSet[ceWord] = true; conceptEnTerms.push(ceWord); }
         }
-        // Also pull the linked mood family automatically
         if (cObj.family && !matchedFamIds[cObj.family]) {
           for (var fxi = 0; fxi < SENTIMENT_FAMILIES.length; fxi++) {
             if (SENTIMENT_FAMILIES[fxi].id === cObj.family) {
@@ -584,73 +909,109 @@
       }
     }
 
-    // 2. Match sentiment families (with PT-BR gender/plural stem matching + EN reverse bridge)
-    for (var i = 0; i < SENTIMENT_FAMILIES.length; i++) {
-      var fam = SENTIMENT_FAMILIES[i];
-      if (matchedFamIds[fam.id]) continue;
-      var hit = false;
-      var allTerms = fam.termsPt.concat(fam.termsEn);
-      for (var t = 0; t < allTerms.length; t++) {
-        var ft = normalizeText(allTerms[t]);
-        if (hasWholeWordOrPhrase(norm, ft, rawTerms) || hasWholeWordOrPhrase(normCorrected, ft, baseTerms)) {
-          hit = true;
-          break;
-        }
-      }
-      if (!hit) {
-        for (var eb = 0; eb < baseTerms.length; eb++) {
-          if (EN_MOOD_BRIDGE[baseTerms[eb]] === fam.id) { hit = true; break; }
-        }
-      }
-      if (hit) {
-        matchedFamIds[fam.id] = true;
-        matchedFamilies.push({
-          id: fam.id,
-          label: fam.label,
-          primaryTerm: fam.termsPt[0],
-          bpm: fam.bpm,
-          x: fam.x,
-          y: fam.y
-        });
-        xSum += fam.x;
-        ySum += fam.y;
-        bpmMinSum += fam.bpm[0];
-        bpmMaxSum += fam.bpm[1];
-        for (var k = 0; k < fam.termsEn.length && k < 5; k++) {
-          addExp(fam.termsEn[k]);
-          if (k < 2) addEn(fam.termsEn[k]);
-        }
-        for (var p = 0; p < fam.termsPt.length && p < 3; p++) {
-          addExp(fam.termsPt[p]);
+    // 2. Match curated concrete nouns (e.g. "papel" -> "paper", NOT "vintage retro"!)
+    var nounEnTerms = [];
+    var nounEnSet = {};
+    var consensusEnTerms = [];
+    for (var n = 0; n < baseTerms.length; n++) {
+      var word = baseTerms[n];
+      var mWord = morphTerms[n];
+      if (STOP_WORDS[word] || STOP_WORDS[mWord]) continue;
+      if (isMusicContext && (MUSIC_GENRES[word] || MUSIC_GENRES[mWord])) continue;
+
+      var lexEntry = CURATED_LEXICON[word] || CURATED_LEXICON[mWord];
+      if (lexEntry) {
+        if (!nounEnSet[lexEntry.en]) { nounEnSet[lexEntry.en] = true; nounEnTerms.push(lexEntry.en); }
+        addExp(lexEntry.en);
+        for (var ls = 0; ls < lexEntry.synonyms.length; ls++) addExp(lexEntry.synonyms[ls]);
+        if (!translationSource) translationSource = "lexicon";
+      } else if (extMap && (extMap[word] || extMap[mWord])) {
+        var ceEntry = extMap[word] || extMap[mWord];
+        if (ceEntry && ceEntry.en) {
+          consensusEnTerms.push(ceEntry.en);
+          addExp(ceEntry.en);
+          if (Array.isArray(ceEntry.synonyms)) {
+            for (var es = 0; es < ceEntry.synonyms.length; es++) addExp(ceEntry.synonyms[es]);
+          }
+          translationSource = "consensus";
+          consensusSources = Math.max(consensusSources, Number(ceEntry.sourcesAgreed || 1));
         }
       }
     }
 
-    // 3. Prioritize concrete PT-BR nouns (e.g. "sino" -> "bell") + conceptual English phrases FIRST
-    var nounEnTerms = [];
-    var nounEnSet = {};
-    for (var n = 0; n < baseTerms.length; n++) {
-      var word = baseTerms[n];
-      if (STOP_WORDS[word]) continue;
-      if (Object.prototype.hasOwnProperty.call(NOUN_HINTS, word)) {
-        var mapped = NOUN_HINTS[word];
-        if (!nounEnSet[mapped]) { nounEnSet[mapped] = true; nounEnTerms.push(mapped); }
-        addExp(mapped);
-      } else if (word.length >= 3 && matchedFamilies.length === 0 && matchedConcepts.length === 0) {
-        if (!nounEnSet[word]) { nounEnSet[word] = true; nounEnTerms.push(word); }
+    // 3. Match sentiment families (with PT-BR gender/plural morphology + EN reverse bridge)
+    // Skip mood-family matching for pure concrete lexicon noun queries in visual/texture categories
+    var pureConcreteVisual = (
+      (cat === "texture" || cat === "image" || cat === "icon" || cat === "logo" || cat === "maps") &&
+      nounEnTerms.length > 0 &&
+      matchedConcepts.length === 0
+    );
+    if (!pureConcreteVisual) {
+      for (var i = 0; i < SENTIMENT_FAMILIES.length; i++) {
+        var fam = SENTIMENT_FAMILIES[i];
+        if (matchedFamIds[fam.id]) continue;
+        var hit = false;
+        var allTerms = fam.termsPt.concat(fam.termsEn);
+        for (var t = 0; t < allTerms.length; t++) {
+          var ft = normalizeText(allTerms[t]);
+          if (hasWholeWordOrPhrase(norm, ft, rawTerms) ||
+              hasWholeWordOrPhrase(normCorrected, ft, baseTerms) ||
+              hasWholeWordOrPhrase(normMorphed, ft, morphTerms)) {
+            hit = true;
+            break;
+          }
+        }
+        if (!hit) {
+          for (var eb = 0; eb < baseTerms.length; eb++) {
+            if (EN_MOOD_BRIDGE[baseTerms[eb]] === fam.id || EN_MOOD_BRIDGE[morphTerms[eb]] === fam.id) { hit = true; break; }
+          }
+        }
+        if (hit) {
+          matchedFamIds[fam.id] = true;
+          matchedFamilies.push({
+            id: fam.id,
+            label: fam.label,
+            primaryTerm: fam.termsPt[0],
+            bpm: fam.bpm,
+            x: fam.x,
+            y: fam.y
+          });
+          xSum += fam.x;
+          ySum += fam.y;
+          bpmMinSum += fam.bpm[0];
+          bpmMaxSum += fam.bpm[1];
+          for (var k = 0; k < fam.termsEn.length && k < 6; k++) {
+            addExp(fam.termsEn[k]);
+            if (k < 2) addEn(fam.termsEn[k]);
+          }
+          for (var p = 0; p < fam.termsPt.length && p < 3; p++) {
+            addExp(fam.termsPt[p]);
+          }
+        }
+      }
+    }
+
+    // 4. Keep unmatched words when nothing else matched
+    if (genreEnTerms.length === 0 && nounEnTerms.length === 0 && consensusEnTerms.length === 0 && matchedFamilies.length === 0 && matchedConcepts.length === 0) {
+      for (var u = 0; u < baseTerms.length; u++) {
+        var uw = baseTerms[u];
+        if (!STOP_WORDS[uw] && uw.length >= 3) {
+          if (!nounEnSet[uw]) { nounEnSet[uw] = true; nounEnTerms.push(uw); }
+        }
       }
     }
 
     var combinedEn = [];
     var cSeen = {};
-    nounEnTerms.concat(conceptEnTerms).concat(enTerms).forEach(function (term) {
+    genreEnTerms.concat(nounEnTerms).concat(consensusEnTerms).concat(conceptEnTerms).concat(enTerms).forEach(function (term) {
       var nt = normalizeText(term);
       if (!nt || cSeen[nt] || STOP_WORDS[nt]) return;
       cSeen[nt] = true;
       combinedEn.push(term);
     });
 
-    // Short, high-recall API searchQuery (max 2 terms) vs englishQuery (max 3 terms)
+    // Short, high-recall API searchQuery (max 2 terms) with strict precedence:
+    // genres (when music) > curated lexicon nouns > consensus dictionary > concept phrases > mood families
     var searchCandidates = [];
     var sqSeen = {};
     function pushSq(term) {
@@ -659,11 +1020,15 @@
       sqSeen[nt] = true;
       searchCandidates.push(term);
     }
+    if (isMusicContext && genreEnTerms.length > 0) pushSq(genreEnTerms[0]);
     for (var ni = 0; ni < nounEnTerms.length; ni++) pushSq(nounEnTerms[ni]);
+    for (var ci2 = 0; ci2 < consensusEnTerms.length; ci2++) pushSq(consensusEnTerms[ci2]);
+    if (searchCandidates.length === 0 && genreEnTerms.length > 0) pushSq(genreEnTerms[0]);
     if (searchCandidates.length === 0 && conceptEnTerms.length > 0) pushSq(conceptEnTerms[0]);
     if (searchCandidates.length === 0 && enTerms.length > 0) pushSq(enTerms[0]);
     var searchQuery = searchCandidates.join(" ").trim() || normCorrected || norm;
 
+    var bpmCount = matchedFamilies.length + (allowBpm ? matchedGenres.length : 0);
     var famCount = matchedFamilies.length;
     return {
       raw: String(rawQuery || "").trim(),
@@ -673,16 +1038,37 @@
       corrections: typoRes.corrections,
       expandedTerms: expList.slice(0, 12),
       searchQuery: searchQuery,
+      apiMusicQuery: apiMusicQuery || (isMusicContext ? searchQuery : ""),
       englishQuery: combinedEn.slice(0, 3).join(" ").trim() || normCorrected || norm,
       matchedFamilies: matchedFamilies,
       matchedConcepts: matchedConcepts,
-      bpmRange: famCount > 0
-        ? [Math.round(bpmMinSum / famCount), Math.round(bpmMaxSum / famCount)]
+      matchedGenres: matchedGenres,
+      translationSource: translationSource,
+      consensusSources: consensusSources,
+      bpmRange: (allowBpm && bpmCount > 0)
+        ? [Math.round(bpmMinSum / bpmCount), Math.round(bpmMaxSum / bpmCount)]
         : null,
       compassHint: famCount > 0
         ? { x: Math.round((xSum / famCount) * 100) / 100, y: Math.round((ySum / famCount) * 100) / 100 }
         : null
     };
+  }
+
+  function describeCompassZone(x, y) {
+    var nx = Math.max(-1, Math.min(1, Number(x) || 0));
+    var ny = Math.max(-1, Math.min(1, Number(y) || 0));
+    var energy = ny > 0.35 ? "Energia Alta" : (ny < -0.35 ? "Energia Calma" : "Energia Média");
+    var mood = nx > 0.3 ? "Clima Positivo" : (nx < -0.3 ? "Clima Tenso/Sombrio" : "Clima Neutro");
+
+    if (nx >= 0.3 && ny >= 0.35) return { label: "Alegre & Animado", query: "engracada alegre", energy: energy, mood: mood };
+    if (nx >= 0.3 && ny <= -0.35) return { label: "Calmo & Acolhedor", query: "calmo paz", energy: energy, mood: mood };
+    if (nx <= -0.3 && ny >= 0.35) return { label: "Tenso & Ação", query: "tensao suspense", energy: energy, mood: mood };
+    if (nx <= -0.3 && ny <= -0.35) return { label: "Triste & Melancólico", query: "triste melancolico", energy: energy, mood: mood };
+    if (ny >= 0.45) return { label: "Épico & Intenso", query: "epico cinema", energy: energy, mood: mood };
+    if (ny <= -0.45) return { label: "Suave & Contemplativo", query: "calmo ambient", energy: energy, mood: mood };
+    if (nx >= 0.35) return { label: "Positivo & Inspirador", query: "alegre inspirador", energy: energy, mood: mood };
+    if (nx <= -0.35) return { label: "Misterioso & Sombrio", query: "misterio sombrio", energy: energy, mood: mood };
+    return { label: "Equilibrado & Narrativo", query: "documentario", energy: energy, mood: mood };
   }
 
   function suggestAsYouType(rawQuery, category) {
@@ -698,7 +1084,7 @@
       };
     }
 
-    var exp = expandSentimentQuery(trimmed);
+    var exp = expandSentimentQuery(trimmed, category);
     var didYouMean = "";
     if (exp.corrections.length > 0) {
       didYouMean = exp.correctedTerms.join(" ");
@@ -1069,11 +1455,16 @@
     MEDIA_CATEGORIES: MEDIA_CATEGORIES,
     DEFAULT_CATEGORY_QUERIES: DEFAULT_CATEGORY_QUERIES,
     SENTIMENT_FAMILIES: SENTIMENT_FAMILIES,
+    MUSIC_GENRES: MUSIC_GENRES,
+    CURATED_LEXICON: CURATED_LEXICON,
     CONCEPT_PHRASES: CONCEPT_PHRASES,
     normalizeText: normalizeText,
+    normalizePtToken: normalizePtToken,
+    hasWholeWordOrPhrase: hasWholeWordOrPhrase,
     correctTypos: correctTypos,
     suggestAsYouType: suggestAsYouType,
     expandSentimentQuery: expandSentimentQuery,
+    describeCompassZone: describeCompassZone,
     inferMoodCoords: inferMoodCoords,
     classifyLicense: classifyLicense,
     formatAttribution: formatAttribution,
