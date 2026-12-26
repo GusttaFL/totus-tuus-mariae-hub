@@ -1,7 +1,7 @@
 param(
   [string]$ExtensionsDir = "",
   [string]$LocalZipPath = "",
-  [string]$ExpectedSha256 = "61f14ad881cce16e0636deac496e9b22ced9c6972f631acd43dd6745de2ca1c6",
+  [string]$ExpectedSha256 = "3ce47a0ce28ca1a683d146a8b1a142bd55656a4a8aba04246de46460f492b1ff",
   [switch]$SkipRegistry,
   [switch]$SkipOverlayKill
 )
@@ -10,8 +10,8 @@ $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
 $PluginId = "com.totustuusmariae.augustinus"
-$ReleaseUrl = "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/augustinus-v1.0.0/com.totustuusmariae.augustinus-1.0.0.zip"
-$ZipName = "com.totustuusmariae.augustinus-1.0.0.zip"
+$ReleaseUrl = "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/augustinus-v1.1.0/com.totustuusmariae.augustinus-1.1.0.zip"
+$ZipName = "com.totustuusmariae.augustinus-1.1.0.zip"
 $MaxUncompressedBytes = 160 * 1024 * 1024
 $MaxEntries = 2000
 
@@ -36,7 +36,7 @@ if ([string]::IsNullOrWhiteSpace($ExtensionsDir)) {
 }
 
 Write-Host "=====================================================" -ForegroundColor Cyan
-Write-Host "  Instalador Augustinus v1.0.0 (Totus Tuus Mariae)   " -ForegroundColor Cyan
+Write-Host "  Instalador Augustinus v1.1.0 (Totus Tuus Mariae)   " -ForegroundColor Cyan
 Write-Host "=====================================================" -ForegroundColor Cyan
 Write-Host ""
 
@@ -63,7 +63,7 @@ try {
       Write-Host "[1/4] Usando pacote encontrado em dist\..."
     } else {
       $zipToUse = Join-Path $tempWork $ZipName
-      Write-Host "[1/4] Baixando Augustinus v1.0.0 do GitHub..."
+      Write-Host "[1/4] Baixando Augustinus v1.1.0 do GitHub..."
       [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
       Invoke-WebRequest -Uri $ReleaseUrl -OutFile $zipToUse -UseBasicParsing -TimeoutSec 60
     }

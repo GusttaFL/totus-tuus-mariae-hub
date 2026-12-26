@@ -12,9 +12,15 @@ var themeEngine = require(path.join(ROOT, "packages", "theme-engine", "theme-eng
 var hubManager = require(path.join(__dirname, "hub-manager.js"));
 
 var MAX_BODY_BYTES = 128 * 1024;
+var MAX_CATALOG_BYTES = 256 * 1024;
 var MAX_DOWNLOAD_BYTES = 80 * 1024 * 1024;
+var OFFICIAL_REMOTE_CATALOG_URL = "https://raw.githubusercontent.com/GusttaFL/totus-tuus-mariae-hub/main/hub/catalog.json";
+var OFFICIAL_RELEASE_PREFIX = "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/";
+var SAFE_PLUGIN_ID_RE = /^com\.totustuusmariae\.[a-z0-9._-]{1,48}$/;
+var SEMVER_RE = /^\d+\.\d+\.\d+$/;
 var ALLOWED_DOWNLOAD_HOSTS = {
   "github.com": true,
+  "raw.githubusercontent.com": true,
   "objects.githubusercontent.com": true,
   "release-assets.githubusercontent.com": true
 };
@@ -196,10 +202,60 @@ function listAvailableThemes(builtInDir, userDir) {
   return scan(builtInDir, "builtin").concat(scan(userDir, "user"));
 }
 
+function validateCatalogObject(parsed, opts) {
+  var o = opts || {};
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || !Array.isArray(parsed.plugins)) {
+    throw new Error("Catálogo remoto inválido: lista 'plugins' ausente.");
+  }
+  if (parsed.plugins.length > 50) {
+    throw new Error("Catálogo remoto excede o limite de 50 plugins.");
+  }
+  var allowedPrefix = o.allowCustomReleasePrefix ? "https://" : OFFICIAL_RELEASE_PREFIX;
+  var clean = [];
+  for (var i = 0; i < parsed.plugins.length; i++) {
+    var p = parsed.plugins[i];
+    if (!p || typeof p !== "object" || Array.isArray(p)) {
+      throw new Error("Entrada de plugin inválida no catálogo (#" + (i + 1) + ").");
+    }
+    var id = String(p.id || "");
+    var ver = String(p.version || "");
+    var sha = String(p.sha256 || "");
+    var dl = String(p.downloadUrl || "");
+    if (!SAFE_PLUGIN_ID_RE.test(id)) throw new Error("ID de plugin inválido no catálogo: " + id);
+    if (!SEMVER_RE.test(ver)) throw new Error("Versão inválida no catálogo para " + id + ": " + ver);
+    if (!/^[0-9a-f]{64}$/i.test(sha)) throw new Error("SHA-256 inválido no catálogo para " + id);
+    if (dl.indexOf(allowedPrefix) !== 0) {
+      throw new Error("URL de download fora do repositório oficial para " + id);
+    }
+    clean.push({
+      id: id,
+      name: String(p.name || id).slice(0, 64),
+      version: ver,
+      kind: String(p.kind || "cep-panel").slice(0, 32),
+      minPremiere: String(p.minPremiere || "24.0").slice(0, 16),
+      fileName: path.basename(String(p.fileName || (id + "-" + ver + ".zip"))),
+      description: String(p.description || "").slice(0, 400),
+      downloadUrl: dl,
+      sizeBytes: typeof p.sizeBytes === "number" ? p.sizeBytes : 0,
+      sha256: sha.toLowerCase(),
+      changelog: Array.isArray(p.changelog) ? p.changelog.slice(0, 12).map(function (c) { return String(c).slice(0, 220); }) : []
+    });
+  }
+  return {
+    hub: String(parsed.hub || "Totus Tuus Mariae"),
+    schemaVersion: 1,
+    updatedAt: String(parsed.updatedAt || new Date().toISOString()),
+    plugins: clean
+  };
+}
+
 function createHubServer(options) {
   var opts = options || {};
   var token = opts.token || core.generateToken();
   var catalogPath = opts.catalogPath || path.join(__dirname, "catalog.json");
+  var remoteCatalogUrl = opts.remoteCatalogUrl !== undefined
+    ? opts.remoteCatalogUrl
+    : (opts.catalogPath ? null : OFFICIAL_REMOTE_CATALOG_URL);
   var extensionsDir = opts.extensionsDir || hubManager.getDefaultExtensionsDir();
   var distDir = opts.distDir || path.join(ROOT, "dist");
   var themeRootDir = opts.themeRootDir || path.join(ROOT, "packages", "theme-engine");
@@ -207,15 +263,52 @@ function createHubServer(options) {
   var uiHtmlPath = opts.uiHtmlPath || path.join(__dirname, "ui", "index.html");
   var storage = opts.storage || core.createStorage({ pluginId: "com.totustuusmariae.augustinus" });
   var downloadFn = opts.downloadFn || downloadHttpsAllowlisted;
+  var remoteCatalogCache = { data: null, fetchedAtMs: 0, source: "local" };
   var boundPort = 0;
 
   function loadCatalog() {
+    if (remoteCatalogCache.data) return remoteCatalogCache.data;
     var raw = fs.readFileSync(catalogPath, "utf8");
     var parsed = JSON.parse(raw);
     if (!parsed || !Array.isArray(parsed.plugins)) {
       throw new Error("Catálogo do HUB inválido.");
     }
     return parsed;
+  }
+
+  function refreshRemoteCatalog() {
+    if (!remoteCatalogUrl) {
+      return Promise.resolve({
+        ok: true,
+        source: remoteCatalogCache.source,
+        plugins: hubManager.computeCatalogStatus(loadCatalog(), extensionsDir)
+      });
+    }
+    return downloadFn(remoteCatalogUrl).then(function (buf) {
+      if (!Buffer.isBuffer(buf) || buf.length === 0 || buf.length > MAX_CATALOG_BYTES) {
+        throw new Error("Tamanho inválido do catálogo remoto.");
+      }
+      var parsed = JSON.parse(buf.toString("utf8"));
+      var validated = validateCatalogObject(parsed, { allowCustomReleasePrefix: Boolean(opts.allowCustomReleasePrefix) });
+      remoteCatalogCache = {
+        data: validated,
+        fetchedAtMs: Date.now(),
+        source: "remote_github"
+      };
+      return {
+        ok: true,
+        source: "remote_github",
+        updatedAt: validated.updatedAt,
+        plugins: hubManager.computeCatalogStatus(validated, extensionsDir)
+      };
+    }).catch(function (err) {
+      return {
+        ok: true,
+        source: remoteCatalogCache.data ? remoteCatalogCache.source : "local_fallback",
+        warning: (err && err.message) || "Não foi possível consultar atualizações no GitHub.",
+        plugins: hubManager.computeCatalogStatus(loadCatalog(), extensionsDir)
+      };
+    });
   }
 
   function resolvePluginEntry(pluginId) {
@@ -256,7 +349,7 @@ function createHubServer(options) {
     }
 
     return zipPromise.then(function (zipBuf) {
-      if (!opts.skipOverlayKill) {
+      if (!opts.skipOverlayKill && entry.id === "com.totustuusmariae.augustinus") {
         stopRunningOverlayIfWindows();
       }
       var result = hubManager.installFromZipBuffer(entry.id, zipBuf, {
@@ -380,6 +473,7 @@ function createHubServer(options) {
           return sendJson(res, 200, {
             ok: true,
             hub: "Totus Tuus Mariae",
+            catalogSource: remoteCatalogCache.source,
             plugins: hubManager.computeCatalogStatus(catalog, extensionsDir),
             activeTheme: hubCfg.activeTheme || "christ-is-king",
             themeOverrides: hubCfg.themeOverrides || {},
@@ -390,6 +484,9 @@ function createHubServer(options) {
         if (req.method === "POST") {
           readJsonBody(req, MAX_BODY_BYTES)
             .then(function (body) {
+              if (pathname === "/api/hub/refresh-catalog") {
+                return refreshRemoteCatalog();
+              }
               if (pathname === "/api/hub/install") {
                 return installOrRecover(body.pluginId, false);
               }
@@ -471,5 +568,7 @@ if (require.main === module) {
 
 module.exports = {
   createHubServer: createHubServer,
-  ALLOWED_DOWNLOAD_HOSTS: ALLOWED_DOWNLOAD_HOSTS
+  validateCatalogObject: validateCatalogObject,
+  ALLOWED_DOWNLOAD_HOSTS: ALLOWED_DOWNLOAD_HOSTS,
+  OFFICIAL_REMOTE_CATALOG_URL: OFFICIAL_REMOTE_CATALOG_URL
 };

@@ -1,0 +1,13 @@
+/* Gothic Relic — Gravura P&B Minimalista */
+[data-ttm-theme="gothic-relic"] .ttm-bar-shell {
+  box-shadow: 0 16px 42px rgba(0, 0, 0, 0.80), inset 0 0 0 1px rgba(230, 227, 220, 0.06);
+}
+
+[data-ttm-theme="gothic-relic"] .ttm-card {
+  background: rgba(18, 18, 22, 0.88);
+  box-shadow: inset 0 0 0 1px rgba(230, 227, 220, 0.05);
+}
+
+[data-ttm-theme="gothic-relic"] .ttm-slot-code {
+  letter-spacing: 0.06em;
+}

@@ -78,7 +78,7 @@ html, body {
   opacity: var(--ttm-bg-overlay-opacity);
   pointer-events: none;
   z-index: 0;
-  transition: opacity 0.25s ease, background-image 0.25s ease;
+  transition: opacity 0.12s ease;
 }
 
 .ttm-panel-shell::after {
@@ -339,7 +339,7 @@ html, body {
   from { opacity: 0; transform: translateY(4px); }
   to { opacity: 1; transform: translateY(0); }
 }
-.ttm-fade-in { animation: ttmFadeIn 0.24s cubic-bezier(0.22, 1, 0.36, 1); }
+.ttm-fade-in { animation: ttmFadeIn 0.10s ease-out; }
 
 /* Reduced motion / toggle off */
 [data-ttm-animations="off"] *,

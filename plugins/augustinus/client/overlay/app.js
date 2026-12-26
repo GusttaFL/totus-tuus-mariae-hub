@@ -8,6 +8,10 @@
   var state = {
     banks: [],
     activeBank: 0,
+    slotPage: 0,
+    slotRows: 1,
+    undoArmed: false,
+    lastWheelAtMs: 0,
     searchItems: [],
     flatResults: [],
     selectedIndex: 0,
@@ -39,6 +43,18 @@
     try { inp.focus({ preventScroll: true }); } catch (_e2) { inp.focus(); }
   }
 
+  function syncUndoButton(armed) {
+    state.undoArmed = Boolean(armed);
+    var undoBtn = document.getElementById("btn-undo");
+    if (undoBtn) {
+      undoBtn.style.display = state.undoArmed ? "inline-flex" : "none";
+    }
+  }
+
+  function getSlotsPerPage() {
+    return (state.slotRows === 2 ? 2 : 1) * 9;
+  }
+
   if (isWebView2) {
     window.chrome.webview.addEventListener("message", function (e) {
       var msg = e.data || {};
@@ -63,8 +79,27 @@
         forceFocusSearch();
       } else if (msg.event === "reload") {
         loadAll();
-      } else if (msg.event === "resized" && typeof msg.width === "number") {
-        apiCall("POST", "/api/config", { overlayWidth: msg.width });
+      } else if (msg.event === "undoState") {
+        syncUndoButton(Boolean(msg.armed));
+      } else if (msg.event === "resized") {
+        if (typeof msg.width === "number") {
+          apiCall("POST", "/api/config", { overlayWidth: msg.width });
+        }
+        if (typeof msg.height === "number" && !state.flatResults.length) {
+          var curBank = state.banks[state.activeBank] || { slots: [] };
+          var bankSlotCount = (curBank && Array.isArray(curBank.slots)) ? curBank.slots.length : 0;
+          var nextRows = state.slotRows;
+          if (msg.height >= 164 && bankSlotCount > 9) {
+            nextRows = 2;
+          } else if (msg.height < 156) {
+            nextRows = 1;
+          }
+          if (nextRows !== state.slotRows) {
+            state.slotRows = nextRows;
+            state.slotPage = 0;
+            renderSlots();
+          }
+        }
       }
     });
   }
@@ -147,32 +182,62 @@
     state.searchItems = items;
   }
 
+  function applyLoadedData(themes, slots, catalog, premierePresets, extCmds, presets, macros) {
+    if (themes && themes.ok) {
+      state.themesPayload = themes;
+      applyActiveTheme(themes);
+    }
+    if (slots && slots.banks) {
+      state.banks = slots.banks || [];
+    }
+    buildSearchIndex(catalog || null, premierePresets || [], presets || [], macros || [], extCmds || []);
+    state.dataLoaded = true;
+    renderSlots();
+    renderResults();
+    syncResize();
+  }
+
   function loadAll() {
-    Promise.all([
-      apiCall("GET", "/api/themes"),
-      apiCall("GET", "/api/slots"),
-      apiCall("GET", "/api/catalog"),
-      apiCall("GET", "/api/presets"),
-      apiCall("GET", "/api/macros")
-    ]).then(function (results) {
-      if (results[0].body && results[0].body.ok) {
-        state.themesPayload = results[0].body;
-        applyActiveTheme(results[0].body);
+    apiCall("GET", "/api/bootstrap").then(function (resp) {
+      var b = resp && resp.body;
+      if (b && b.ok && b.slots && b.themes) {
+        if (typeof b.undoArmedCount === "number") {
+          syncUndoButton(b.undoArmedCount > 0);
+        }
+        applyLoadedData(
+          b.themes,
+          b.slots,
+          b.catalog,
+          b.premierePresets,
+          b.externalCommands,
+          b.presets && b.presets.items,
+          b.macros && b.macros.items
+        );
+        return;
       }
-      if (results[1].body && results[1].body.ok && results[1].body.slots) {
-        state.banks = results[1].body.slots.banks || [];
-      }
-      var catalog = results[2].body && results[2].body.catalog ? results[2].body.catalog : null;
-      var premierePresets = results[2].body && results[2].body.premierePresets ? results[2].body.premierePresets : [];
-      var extCmds = results[2].body && results[2].body.externalCommands ? results[2].body.externalCommands : [];
-      var presets = results[3].body && results[3].body.presets ? results[3].body.presets.items : [];
-      var macros = results[4].body && results[4].body.macros ? results[4].body.macros.items : [];
-      buildSearchIndex(catalog, premierePresets, presets, macros, extCmds);
-      state.dataLoaded = true;
-      renderSlots();
-      renderResults();
-      syncResize();
+      Promise.all([
+        apiCall("GET", "/api/themes"),
+        apiCall("GET", "/api/slots"),
+        apiCall("GET", "/api/catalog"),
+        apiCall("GET", "/api/presets"),
+        apiCall("GET", "/api/macros")
+      ]).then(function (results) {
+        applyLoadedData(
+          results[0].body,
+          results[1].body && results[1].body.ok ? results[1].body.slots : null,
+          results[2].body && results[2].body.catalog ? results[2].body.catalog : null,
+          results[2].body && results[2].body.premierePresets ? results[2].body.premierePresets : [],
+          results[2].body && results[2].body.externalCommands ? results[2].body.externalCommands : [],
+          results[3].body && results[3].body.presets ? results[3].body.presets.items : [],
+          results[4].body && results[4].body.macros ? results[4].body.macros.items : []
+        );
+      });
     });
+  }
+
+  function getBankPageCount(bank) {
+    var count = (bank && Array.isArray(bank.slots)) ? bank.slots.length : 9;
+    return Math.max(1, Math.ceil(count / getSlotsPerPage()));
   }
 
   function renderSlots() {
@@ -181,17 +246,34 @@
     grid.innerHTML = "";
     dots.innerHTML = "";
 
+    var totalBanks = state.banks.length || 1;
+    if (state.activeBank >= totalBanks) state.activeBank = 0;
+    if (state.activeBank < 0) state.activeBank = 0;
+
     var bank = state.banks[state.activeBank] || { name: "Edição", slots: [] };
+    var bankSlotCount = Array.isArray(bank.slots) ? bank.slots.length : 0;
+    var effectiveRows = (state.slotRows === 2 && bankSlotCount > 9) ? 2 : 1;
+    var perPage = effectiveRows * 9;
+    if (grid.classList && grid.classList.toggle) {
+      grid.classList.toggle("is-two-rows", effectiveRows === 2);
+    }
+    var totalPages = Math.max(1, Math.ceil((bankSlotCount || 9) / perPage));
+    if (state.slotPage >= totalPages) state.slotPage = totalPages - 1;
+    if (state.slotPage < 0) state.slotPage = 0;
+
+    var pageStart = state.slotPage * perPage;
     var slotFrag = document.createDocumentFragment();
-    for (var i = 0; i < 9; i++) {
-      (function (idx) {
-        var slot = bank.slots[idx] || { code: "SL" + (idx + 1), type: "EMPTY", label: "Livre" };
+    for (var i = 0; i < perPage; i++) {
+      (function (visIdx, absIdx) {
+        var realSlot = (bank.slots && bank.slots[absIdx]) || null;
+        var slot = realSlot || { code: "—", type: "EMPTY", label: "Livre" };
         var btn = document.createElement("button");
         btn.type = "button";
-        btn.className = "ttm-slot" + (slot.type === "EMPTY" ? " ttm-slot-empty" : "");
-        btn.title = slot.label + " [" + slot.type + "]";
+        btn.className = "ttm-slot" + ((!realSlot || slot.type === "EMPTY") ? " ttm-slot-empty" : "");
+        btn.disabled = !realSlot;
+        btn.title = realSlot ? ((slot.label || slot.code) + " [" + slot.type + "]") : "Sem slot nesta posição";
 
-        var cleanImg = window.TTMThemeEngine.sanitizeAssetPath(slot.bgImage);
+        var cleanImg = realSlot ? window.TTMThemeEngine.sanitizeAssetPath(slot.bgImage) : null;
         if (cleanImg) {
           var base = isWebView2 ? "https://ttm-user-themes.local" : "";
           btn.style.setProperty("--ttm-slot-custom-bg", window.TTMThemeEngine.buildAssetCssUrl(base, cleanImg));
@@ -199,22 +281,24 @@
 
         var codeSpan = document.createElement("span");
         codeSpan.className = "ttm-slot-code";
-        codeSpan.textContent = slot.code || ("S" + (idx + 1));
+        codeSpan.textContent = realSlot ? (slot.code || ("S" + (absIdx + 1))) : "";
 
         var numSpan = document.createElement("span");
         numSpan.className = "ttm-slot-num";
-        numSpan.textContent = String(idx + 1);
+        numSpan.textContent = realSlot ? String(visIdx + 1) : "";
 
         btn.appendChild(codeSpan);
         btn.appendChild(numSpan);
-        btn.addEventListener("click", function () { triggerSlot(idx); });
+        if (realSlot) {
+          btn.addEventListener("click", function () { triggerSlot(absIdx); });
+        }
         slotFrag.appendChild(btn);
-      })(i);
+      })(i, pageStart + i);
     }
     grid.appendChild(slotFrag);
 
     var dotFrag = document.createDocumentFragment();
-    for (var b = 0; b < 5; b++) {
+    for (var b = 0; b < totalBanks; b++) {
       (function (bi) {
         var dot = document.createElement("button");
         dot.type = "button";
@@ -222,6 +306,7 @@
         dot.title = (state.banks[bi] && state.banks[bi].name) || ("Banco " + (bi + 1));
         dot.addEventListener("click", function () {
           state.activeBank = bi;
+          state.slotPage = 0;
           renderSlots();
         });
         dotFrag.appendChild(dot);
@@ -229,13 +314,35 @@
     }
     dots.appendChild(dotFrag);
 
-    setStatus("Banco " + (state.activeBank + 1) + "/5 • " + (bank.name || ("Banco " + (state.activeBank + 1))));
+    var pageSuffix = totalPages > 1 ? (" • Pág " + (state.slotPage + 1) + "/" + totalPages) : "";
+    setStatus("Banco " + (state.activeBank + 1) + "/" + totalBanks + " • " + (bank.name || ("Banco " + (state.activeBank + 1))) + pageSuffix);
+  }
+
+  function stepSlotView(delta) {
+    var totalBanks = state.banks.length || 1;
+    if (!state.banks.length) return;
+    var curBank = state.banks[state.activeBank] || { slots: [] };
+    var curPages = getBankPageCount(curBank);
+    if (delta > 0) {
+      if (state.slotPage + 1 < curPages) {
+        state.slotPage++;
+      } else {
+        state.activeBank = (state.activeBank + 1) % totalBanks;
+        state.slotPage = 0;
+      }
+    } else if (delta < 0) {
+      if (state.slotPage > 0) {
+        state.slotPage--;
+      } else {
+        state.activeBank = (state.activeBank - 1 + totalBanks) % totalBanks;
+        state.slotPage = getBankPageCount(state.banks[state.activeBank]) - 1;
+      }
+    }
+    renderSlots();
   }
 
   function changeBank(delta) {
-    var len = state.banks.length || 5;
-    state.activeBank = (state.activeBank + delta + len) % len;
-    renderSlots();
+    stepSlotView(delta);
   }
 
   function appendHighlightedName(parent, text, query) {
@@ -399,15 +506,49 @@
     });
   });
 
-  document.getElementById("btn-prev-bank").addEventListener("click", function () { changeBank(-1); });
-  document.getElementById("btn-next-bank").addEventListener("click", function () { changeBank(1); });
+  document.getElementById("btn-prev-bank").addEventListener("click", function () { stepSlotView(-1); });
+  document.getElementById("btn-next-bank").addEventListener("click", function () { stepSlotView(1); });
+
+  function onSlotsWheel(ev) {
+    if (!ev || (!ev.deltaY && !ev.deltaX)) return;
+    if (ev.preventDefault) ev.preventDefault();
+    var now = Date.now();
+    if (now - state.lastWheelAtMs < 65) return;
+    state.lastWheelAtMs = now;
+    var delta = Math.abs(ev.deltaY) >= Math.abs(ev.deltaX) ? ev.deltaY : ev.deltaX;
+    stepSlotView(delta > 0 ? 1 : -1);
+  }
+  var slotBarEl = document.querySelector(".aug-slot-bar");
+  var dragFooterEl = document.getElementById("drag-footer");
+  if (slotBarEl && slotBarEl.addEventListener) slotBarEl.addEventListener("wheel", onSlotsWheel, { passive: false });
+  if (dragFooterEl && dragFooterEl.addEventListener) dragFooterEl.addEventListener("wheel", onSlotsWheel, { passive: false });
+
+  var undoBtnEl = document.getElementById("btn-undo");
+  if (undoBtnEl) {
+    undoBtnEl.addEventListener("click", function () {
+      setStatus("Desfazendo...");
+      apiCall("POST", "/api/undo", {}).then(function (resp) {
+        if (resp && resp.body && resp.body.ok) {
+          var remaining = (resp.body.data && typeof resp.body.data.remainingUndoCount === "number")
+            ? resp.body.data.remainingUndoCount
+            : 0;
+          syncUndoButton(remaining > 0);
+          var uName = (resp.body.data && resp.body.data.undoneName) || "ação";
+          setStatus("Desfeito: " + uName, "ttm-status-ok");
+        } else {
+          syncUndoButton(false);
+          setStatus("Nada para desfazer.", "ttm-status-warn");
+        }
+      });
+    });
+  }
 
   document.getElementById("btn-snap").addEventListener("click", function () {
     setStatus("Exportando snapshot...");
     apiCall("POST", "/api/snapshot", {}).then(function (resp) {
       if (resp.body && resp.body.ok) {
         var extra = resp.body.data.imported ? (" → Bin " + resp.body.data.binName) : "";
-        setStatus("📷 Salvo" + extra, "ttm-status-ok");
+        setStatus("Snapshot salvo" + extra, "ttm-status-ok");
         setTimeout(function () { nativeAction("hide"); }, 500);
       } else {
         setStatus("Erro snapshot: " + ((resp.body && resp.body.error) || "falha"), "ttm-status-err");
@@ -422,7 +563,7 @@
   var input = document.getElementById("search-input");
   input.addEventListener("input", function () {
     if (/^[1-9]$/.test(input.value)) {
-      var slotIdx = Number(input.value) - 1;
+      var slotIdx = (state.slotPage * getSlotsPerPage()) + (Number(input.value) - 1);
       input.value = "";
       renderResults();
       triggerSlot(slotIdx);

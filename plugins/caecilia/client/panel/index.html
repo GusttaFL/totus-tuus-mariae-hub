@@ -1,0 +1,597 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-cc-preset="caecilia-rubric" data-ttm-ornaments="scriptorium" data-ttm-animations="on">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Caecilia — Totus Tuus Mariae</title>
+  <link rel="stylesheet" href="../shared/theme-engine/base.css" />
+  <link rel="stylesheet" href="panel.css" />
+</head>
+<body>
+  <div class="ttm-panel-shell cc-shell">
+    <div class="cc-inner">
+      <header class="cc-header">
+        <div class="cc-brand">
+          <div class="cc-emblem" aria-hidden="true">
+            <svg class="cc-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+              <path d="M9 18V5l12-2v13"/>
+              <circle cx="6" cy="18" r="3"/>
+              <circle cx="18" cy="16" r="3"/>
+            </svg>
+          </div>
+          <div>
+            <div class="cc-title-row">
+              <h1 class="cc-title">Caecilia</h1>
+              <span id="cc-wd-pill" class="cc-badge cc-badge-free">Watchdog OK</span>
+              <span id="cc-seq-pill" class="cc-badge cc-badge-muted">Premiere</span>
+            </div>
+            <p class="cc-sub">Totus Tuus Mariae • Acervo Livre &amp; IA Híbrida</p>
+          </div>
+        </div>
+        <nav class="cc-tabs" role="tablist" aria-label="Abas do Caecilia">
+          <button type="button" class="ttm-btn cc-tab ttm-btn-active" data-tab="explore">Explorar</button>
+          <button type="button" class="ttm-btn cc-tab" data-tab="ai">IA da Timeline</button>
+          <button type="button" class="ttm-btn cc-tab" data-tab="credits">Créditos</button>
+          <button type="button" class="ttm-btn cc-tab" data-tab="security">Segurança &amp; Config</button>
+        </nav>
+      </header>
+
+      <div id="cc-quarantine-alert" class="cc-alert" role="alert"></div>
+
+      <!-- TAB 1: EXPLORAR (Clean UI) -->
+      <section id="tab-explore" class="cc-section is-active">
+        <div class="cc-card cc-clean-panel">
+          <div class="cc-row-tight">
+            <div class="cc-search-wrap">
+              <input id="inp-search" type="text" class="ttm-input cc-search-input" placeholder="Buscar sentimento, instrumento, cena ou ícone..." />
+              <button id="btn-clear-search" type="button" class="cc-clear-x" title="Limpar busca" aria-label="Limpar busca" style="display:none">&times;</button>
+            </div>
+            <button id="btn-search" type="button" class="ttm-btn ttm-btn-primary">Buscar</button>
+            <button id="btn-toggle-compass" type="button" class="ttm-btn cc-btn-sm" title="Bússola emocional 2D">Bússola</button>
+            <button id="btn-save-search" type="button" class="ttm-btn cc-btn-sm" title="Salvar busca nos Favoritos e no Augustinus">Salvar</button>
+          </div>
+
+          <div class="cc-clean-row">
+            <div class="cc-filter-head">
+              <span class="cc-filter-label">Categoria</span>
+              <span id="cc-results-meta" class="cc-badge cc-badge-muted">0 itens</span>
+            </div>
+            <div class="cc-chips" id="cc-cat-strip"></div>
+          </div>
+
+          <div id="cc-suggest-bar" class="cc-suggest-bar" style="display:none"></div>
+
+          <div id="cc-hist-subbar" class="cc-clean-row cc-hist-subbar" style="display:none">
+            <div class="cc-filter-head">
+              <span class="cc-filter-label">Acervo Histórico (CC0 / Domínio Público)</span>
+              <span class="cc-badge cc-badge-free">The Met • Cleveland • Wikimedia • NASA</span>
+            </div>
+            <div class="cc-chips" id="cc-era-chips">
+              <button type="button" class="cc-chip js-era-chip" data-era="medieval">Medieval &amp; Iluminuras</button>
+              <button type="button" class="cc-chip js-era-chip" data-era="renaissance">Renascimento &amp; Barroco</button>
+              <button type="button" class="cc-chip js-era-chip" data-era="engraving">Gravuras &amp; Mapas</button>
+              <button type="button" class="cc-chip js-era-chip" data-era="19th century">Século XIX</button>
+              <button type="button" class="cc-chip js-era-chip" data-era="space history">Espaço &amp; Ciência</button>
+            </div>
+            <div class="cc-chips" id="cc-archive-src-chips">
+              <button type="button" class="cc-chip is-active js-arch-src" data-src="ALL">Todos</button>
+              <button type="button" class="cc-chip js-arch-src" data-src="met">The Met</button>
+              <button type="button" class="cc-chip js-arch-src" data-src="cleveland">Cleveland</button>
+              <button type="button" class="cc-chip js-arch-src" data-src="wikimedia">Wikimedia</button>
+              <button type="button" class="cc-chip js-arch-src" data-src="nasa">NASA</button>
+            </div>
+          </div>
+
+          <div id="cc-compass-wrap" class="cc-compass-wrap">
+            <svg id="cc-compass-svg" class="cc-compass-svg" viewBox="0 0 200 150" aria-label="Bússola Emocional 2D">
+              <line x1="100" y1="12" x2="100" y2="138" stroke="rgba(255,255,255,0.16)" stroke-dasharray="3 3"/>
+              <line x1="12" y1="75" x2="188" y2="75" stroke="rgba(255,255,255,0.16)" stroke-dasharray="3 3"/>
+              <circle cx="100" cy="75" r="28" fill="none" stroke="rgba(255,255,255,0.08)"/>
+              <circle cx="100" cy="75" r="54" fill="none" stroke="rgba(255,255,255,0.06)"/>
+              <text x="100" y="10" text-anchor="middle" fill="#b0a4a0" font-size="8">ÉPICO / INTENSO</text>
+              <text x="100" y="147" text-anchor="middle" fill="#b0a4a0" font-size="8">CALMO / CONTEMPLATIVO</text>
+              <text x="8" y="71" fill="#b0a4a0" font-size="7.5">SOMBRIO</text>
+              <text x="192" y="71" text-anchor="end" fill="#b0a4a0" font-size="7.5">LUMINOSO</text>
+              <g id="cc-compass-target" style="display:none">
+                <circle cx="100" cy="75" r="10" fill="none" stroke="var(--ttm-accent)" stroke-dasharray="2 2"/>
+                <circle cx="100" cy="75" r="3.5" fill="var(--ttm-accent)" stroke="#fff" stroke-width="1"/>
+              </g>
+            </svg>
+            <div style="display:flex;flex-direction:column;gap:5px">
+              <div style="font-size:10.5px;font-weight:600">Bússola Emocional 2D</div>
+              <div id="cc-compass-label" style="font-size:10px;color:var(--ttm-muted)">Alvo: Livre (clique no gráfico para filtrar por proximidade emocional).</div>
+              <div class="cc-chips">
+                <button type="button" class="cc-chip js-mood-shortcut" data-q="sagrado">Sagrado</button>
+                <button type="button" class="cc-chip js-mood-shortcut" data-q="epico">Épico</button>
+                <button type="button" class="cc-chip js-mood-shortcut" data-q="triste">Triste</button>
+                <button type="button" class="cc-chip js-mood-shortcut" data-q="tensao">Tensão</button>
+                <button type="button" class="cc-chip js-mood-shortcut" data-q="medieval">Medieval</button>
+                <button type="button" class="cc-chip js-mood-shortcut" data-q="calmo">Calmo</button>
+              </div>
+              <div>
+                <button id="btn-reset-compass" type="button" class="ttm-btn cc-btn-sm">Resetar Bússola</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="cc-exp-bar" class="cc-exp-bar" style="display:none"></div>
+
+          <div class="cc-clean-row cc-inline-bar">
+            <div class="cc-seg cc-seg-inline" id="cc-license-seg" role="group" aria-label="Filtro de licença">
+              <button type="button" class="cc-seg-btn is-active js-lic-mode" data-lic="separated_all">Todas</button>
+              <button type="button" class="cc-seg-btn js-lic-mode" data-lic="strict_free">Sem Crédito</button>
+              <button type="button" class="cc-seg-btn js-lic-mode" data-lic="cc_by_only">CC BY</button>
+            </div>
+            <label style="display:flex;align-items:center;gap:5px;font-size:10px;color:var(--ttm-muted);cursor:pointer">
+              <input id="chk-place-timeline" type="checkbox" checked />
+              <span>Trilha livre</span>
+            </label>
+            <button id="btn-toggle-external" type="button" class="cc-toggle-link" aria-expanded="false">
+              <span>Mais fontes / Importar PC</span>
+              <svg class="cc-ico cc-ico-sm cc-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+            </button>
+            <select id="sel-license-mode" style="display:none" aria-hidden="true">
+              <option value="separated_all">Separado: Gratuitas + CC BY</option>
+              <option value="strict_free">Somente 100% Sem Crédito</option>
+              <option value="cc_by_only">Somente CC BY</option>
+            </select>
+          </div>
+
+          <div id="cc-external-drawer" class="cc-drawer">
+            <span style="font-size:10px;color:var(--ttm-muted);line-height:1.35">
+              Sites com bloqueio anti-bot (WAF) e a YouTube Audio Library abrem direto no seu navegador oficial. Depois de baixar, importe aqui com 1 clique.
+            </span>
+            <div class="cc-row-tight">
+              <button type="button" class="ttm-btn cc-btn-sm js-open-ext" data-ext="youtube_audio_library">YouTube Audio Library</button>
+              <button type="button" class="ttm-btn cc-btn-sm js-open-ext" data-ext="artic">ARTIC (CC0)</button>
+              <button type="button" class="ttm-btn cc-btn-sm js-open-ext" data-ext="loc">Library of Congress (PD)</button>
+              <button id="btn-import-local" type="button" class="ttm-btn ttm-btn-primary cc-btn-sm">Importar Arquivo do PC</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Custom Catholic Gothic Themed Audio Player (50% default saved volume) -->
+        <div id="cc-player" class="cc-player" role="region" aria-label="Reprodutor de preview">
+          <div class="cc-player-top">
+            <div class="cc-row-tight">
+              <button id="btn-audio-toggle" type="button" class="ttm-btn ttm-btn-primary cc-btn-icon" title="Tocar / Pausar" aria-label="Tocar ou pausar">
+                <svg id="ico-audio-play" class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                <svg id="ico-audio-pause" class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="currentColor" style="display:none"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+              </button>
+              <button id="btn-audio-stop" type="button" class="ttm-btn cc-btn-icon" title="Parar e fechar" aria-label="Parar">
+                <svg class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12"/></svg>
+              </button>
+            </div>
+            <div class="cc-player-meta">
+              <div id="cc-audio-title" class="cc-player-title">Preview</div>
+              <div id="cc-audio-state" class="cc-player-sub">Carregando...</div>
+            </div>
+            <div class="cc-player-vol">
+              <button id="btn-audio-mute" type="button" class="ttm-btn cc-btn-icon" title="Silenciar / Ativar som" aria-label="Alternar mudo">
+                <svg id="ico-vol-on" class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a9 9 0 0 1 0 14"/></svg>
+                <svg id="ico-vol-off" class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="display:none"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+              </button>
+              <input id="rng-audio-vol" type="range" class="cc-range" min="0" max="100" step="1" value="50" aria-label="Volume do preview" />
+              <span id="lbl-audio-vol" class="cc-player-time">50%</span>
+            </div>
+          </div>
+          <div class="cc-player-seek">
+            <span id="lbl-audio-cur" class="cc-player-time">00:00</span>
+            <input id="rng-audio-seek" type="range" class="cc-range cc-range-seek" min="0" max="1000" step="1" value="0" aria-label="Progresso do áudio" />
+            <span id="lbl-audio-dur" class="cc-player-time">00:00</span>
+          </div>
+          <audio id="cc-audio-el" preload="auto" style="display:none"></audio>
+        </div>
+
+        <!-- Custom Catholic Gothic Themed Video Preview Player (shares global 50% saved volume) -->
+        <div id="cc-video-player" class="cc-player cc-video-player" role="region" aria-label="Reprodutor de preview de vídeo">
+          <div class="cc-player-top">
+            <div class="cc-row-tight">
+              <button id="btn-video-toggle" type="button" class="ttm-btn ttm-btn-primary cc-btn-icon" title="Tocar / Pausar vídeo" aria-label="Tocar ou pausar vídeo">
+                <svg id="ico-video-play" class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                <svg id="ico-video-pause" class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="currentColor" style="display:none"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+              </button>
+              <button id="btn-video-stop" type="button" class="ttm-btn cc-btn-icon" title="Parar e fechar vídeo" aria-label="Parar vídeo">
+                <svg class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12"/></svg>
+              </button>
+            </div>
+            <div class="cc-player-meta">
+              <div id="cc-video-title" class="cc-player-title">Preview de Vídeo</div>
+              <div id="cc-video-state" class="cc-player-sub">Carregando...</div>
+            </div>
+            <div class="cc-player-vol">
+              <button id="btn-video-mute" type="button" class="ttm-btn cc-btn-icon" title="Silenciar / Ativar som" aria-label="Alternar mudo">
+                <svg id="ico-vvol-on" class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a9 9 0 0 1 0 14"/></svg>
+                <svg id="ico-vvol-off" class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="display:none"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+              </button>
+              <input id="rng-video-vol" type="range" class="cc-range" min="0" max="100" step="1" value="50" aria-label="Volume do preview de vídeo" />
+              <span id="lbl-video-vol" class="cc-player-time">50%</span>
+            </div>
+          </div>
+          <video id="cc-video-el" class="cc-video-el" playsinline preload="metadata"></video>
+          <div class="cc-player-seek">
+            <span id="lbl-video-cur" class="cc-player-time">00:00</span>
+            <input id="rng-video-seek" type="range" class="cc-range cc-range-seek" min="0" max="1000" step="1" value="0" aria-label="Progresso do vídeo" />
+            <span id="lbl-video-dur" class="cc-player-time">00:00</span>
+          </div>
+        </div>
+
+        <div id="cc-status" class="cc-status">Pronto. Busque em até 16 fontes confiáveis livres de copyright.</div>
+
+        <!-- Strictly separated License Tiers -->
+        <div id="cc-free-section" class="cc-tier-block is-free">
+          <div class="cc-tier-head">
+            <div>
+              <div class="cc-tier-title">100% Gratuitas — Sem Crédito Obrigatório</div>
+              <div class="cc-tier-sub">CC0, Domínio Público, Pixabay, Pexels, MIT / Simple Icons • Uso comercial liberado</div>
+            </div>
+            <span id="cc-free-count" class="cc-badge cc-badge-free">0</span>
+          </div>
+          <div id="cc-free-grid" class="cc-assets-grid">
+            <div class="cc-empty" style="grid-column:1/-1">Faça uma busca acima para consultar os bancos verificados.</div>
+          </div>
+        </div>
+
+        <div id="cc-by-section" class="cc-tier-block is-by">
+          <div class="cc-tier-head">
+            <div>
+              <div class="cc-tier-title">CC BY / Unsplash — Requer Crédito na Descrição</div>
+              <div class="cc-tier-sub">Uso comercial liberado • Basta colar o crédito pronto (1 clique) na descrição do vídeo</div>
+            </div>
+            <span id="cc-by-count" class="cc-badge cc-badge-by">0</span>
+          </div>
+          <div id="cc-by-grid" class="cc-assets-grid">
+            <div class="cc-empty" style="grid-column:1/-1">Nenhum item CC BY carregado ainda.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: IA DA TIMELINE -->
+      <section id="tab-ai" class="cc-section">
+        <div class="cc-card is-ruled">
+          <span class="cc-corner cc-tl" data-corner="tl" aria-hidden="true"></span>
+          <span class="cc-corner cc-tr" data-corner="tr" aria-hidden="true"></span>
+          <strong style="font-size:12px">Sugestão por IA Híbrida (Você Sempre Escolhe o Modo)</strong>
+          <div class="cc-filter-group">
+            <span class="cc-filter-label">Modo de IA</span>
+            <div class="cc-mode-grid" id="cc-ai-modes">
+              <button type="button" class="cc-mode-btn is-active" data-aimode="local">
+                <span class="cc-mode-title">Local Rápido (Grátis)</span>
+                <span class="cc-mode-desc">100% offline. Lê ritmo de cortes, clipes, marcadores e transcrição colada.</span>
+              </button>
+              <button type="button" class="cc-mode-btn" data-aimode="mcp">
+                <span class="cc-mode-title">Ponte MCP (Profundo)</span>
+                <span class="cc-mode-desc">Gera pacote e prompt para o premiere-super-mcp (áudio, frames e fala).</span>
+              </button>
+              <button type="button" class="cc-mode-btn" data-aimode="gemini">
+                <span class="cc-mode-title">Gemini Multimodal</span>
+                <span class="cc-mode-desc">Usa sua chave própria (opt-in). Analisa frames + transcrição + ritmo.</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="cc-filter-group">
+            <div class="cc-filter-head">
+              <span class="cc-filter-label">Escopo da Timeline</span>
+              <label style="display:flex;align-items:center;gap:6px;font-size:10px;color:var(--ttm-text);cursor:pointer">
+                <input id="chk-ai-frames" type="checkbox" />
+                <span>Capturar até 3 frames PNG</span>
+              </label>
+            </div>
+            <div class="cc-chips" id="cc-ai-scope-chips">
+              <button type="button" class="cc-chip is-active js-ai-scope" data-scope="playhead">Playhead (&plusmn;15s)</button>
+              <button type="button" class="cc-chip js-ai-scope" data-scope="inout">Trecho In / Out</button>
+              <button type="button" class="cc-chip js-ai-scope" data-scope="clip">Clipe(s) Selecionado(s)</button>
+              <button type="button" class="cc-chip js-ai-scope" data-scope="seq">Sequência Completa</button>
+            </div>
+            <select id="ai-scope" style="display:none" aria-hidden="true">
+              <option value="playhead">Ao redor do Playhead (±15s)</option>
+              <option value="inout">Trecho In / Out</option>
+              <option value="clip">Clipe(s) Selecionado(s)</option>
+              <option value="seq">Sequência Ativa Completa</option>
+            </select>
+          </div>
+
+          <label class="cc-field">Transcrição / Resumo da Cena (opcional — acelera o acerto)
+            <textarea id="ai-transcript" class="ttm-textarea" rows="3" placeholder="Cole a transcrição do Premiere ou descreva o sentimento desejado para a cena..."></textarea>
+          </label>
+
+          <div id="ai-gemini-consent-row" style="display:none;padding:6px 8px;border:1px solid var(--ttm-border);border-radius:3px;background:rgba(8,8,12,0.85)">
+            <label style="display:flex;align-items:flex-start;gap:6px;font-size:10px;color:var(--ttm-text);cursor:pointer">
+              <input id="chk-gemini-optin" type="checkbox" />
+              <span>Autorizo enviar metadados, transcrição e frames capturados para a Gemini API (chave enviada apenas via cabeçalho <code>x-goog-api-key</code>).</span>
+            </label>
+          </div>
+
+          <div class="cc-row">
+            <div class="cc-row-tight">
+              <button id="btn-ai-analyze" type="button" class="ttm-btn ttm-btn-primary">Analisar Cena</button>
+              <button id="btn-ai-load-mcp" type="button" class="ttm-btn cc-btn-sm" style="display:none">Importar Resposta MCP</button>
+            </div>
+            <span id="ai-mode-hint" class="cc-badge cc-badge-free">Offline • Privado</span>
+          </div>
+        </div>
+
+        <div id="ai-mcp-box" class="cc-card" style="display:none">
+          <div class="cc-row">
+            <strong style="font-size:11px">Prompt para enviar ao premiere-super-mcp</strong>
+            <button id="btn-copy-mcp-prompt" type="button" class="ttm-btn cc-btn-sm">Copiar Prompt</button>
+          </div>
+          <textarea id="ai-mcp-prompt" class="ttm-textarea" rows="5" readonly></textarea>
+        </div>
+
+        <div id="ai-result-card" class="cc-card" style="display:none">
+          <div class="cc-row">
+            <strong id="ai-res-mood" style="font-size:12px">Clima Detectado</strong>
+            <span id="ai-res-bpm" class="cc-badge">— BPM</span>
+          </div>
+          <svg id="ai-arc-svg" viewBox="0 0 360 90" style="width:100%;height:88px;border:1px solid var(--ttm-border-soft);border-radius:3px;background:rgba(5,6,9,0.9)"></svg>
+          <p id="ai-res-summary" style="margin:0;font-size:10.5px;color:var(--ttm-muted);line-height:1.4"></p>
+          <div id="ai-res-privacy" class="cc-badge cc-badge-muted"></div>
+          <div id="ai-res-queries" style="display:flex;flex-direction:column;gap:5px"></div>
+        </div>
+      </section>
+
+      <!-- TAB 3: CRÉDITOS & FAVORITOS -->
+      <section id="tab-credits" class="cc-section">
+        <div class="cc-card is-ruled">
+          <span class="cc-corner cc-tl" data-corner="tl" aria-hidden="true"></span>
+          <span class="cc-corner cc-tr" data-corner="tr" aria-hidden="true"></span>
+          <div class="cc-row">
+            <strong style="font-size:12px">Compilador de Créditos do Projeto</strong>
+            <div class="cc-row-tight">
+              <button id="btn-copy-yt-credits" type="button" class="ttm-btn ttm-btn-primary cc-btn-sm">Copiar Bloco YouTube</button>
+              <button id="btn-export-credits" type="button" class="ttm-btn cc-btn-sm">Exportar .TXT</button>
+              <button id="btn-clear-credits" type="button" class="ttm-btn cc-btn-sm">Limpar</button>
+            </div>
+          </div>
+          <p style="margin:0;font-size:10px;color:var(--ttm-muted);line-height:1.4">
+            Toda mídia importada pelo Caecilia entra automaticamente aqui, separada em <strong>Sem Crédito Obrigatório</strong> e <strong>CC BY (Requer Crédito)</strong>.
+          </p>
+          <div class="cc-filter-group">
+            <span class="cc-filter-label">Exibir no Relatório</span>
+            <div class="cc-chips" id="cc-credits-filter-chips">
+              <button type="button" class="cc-chip is-active js-cred-filter" data-cf="all">Todos</button>
+              <button type="button" class="cc-chip js-cred-filter" data-cf="cc_by">Obrigatório (CC BY)</button>
+              <button type="button" class="cc-chip js-cred-filter" data-cf="free">Sem Crédito (CC0 / PD)</button>
+            </div>
+          </div>
+          <div id="cc-credits-summary" class="cc-row-tight"></div>
+          <textarea id="cc-credits-box" class="ttm-textarea" rows="6" readonly placeholder="Nenhum crédito registrado neste projeto ainda."></textarea>
+        </div>
+
+        <div class="cc-card">
+          <div class="cc-row">
+            <strong style="font-size:11.5px">Buscas Salvas (Sincronizadas com Augustinus HUB Bus)</strong>
+            <span id="cc-fav-search-count" class="cc-badge cc-badge-muted">0</span>
+          </div>
+          <div id="cc-fav-searches" style="display:flex;flex-direction:column;gap:4px"></div>
+        </div>
+
+        <div class="cc-card">
+          <div class="cc-row">
+            <strong style="font-size:11.5px">Itens Favoritos</strong>
+            <span id="cc-fav-count" class="cc-badge cc-badge-muted">0</span>
+          </div>
+          <div id="cc-fav-items" class="cc-assets-grid"></div>
+        </div>
+      </section>
+
+      <!-- TAB 4: SEGURANÇA & CONFIG (Clean UI Accordions) -->
+      <section id="tab-security" class="cc-section">
+        <!-- Accordion 1: Tema (open by default) -->
+        <div class="cc-acc-card is-open" data-acc="theme">
+          <button type="button" class="cc-acc-head">
+            <span>Tema Catholic Gothic, Artes &amp; Sincronização HUB</span>
+            <svg class="cc-ico cc-ico-sm cc-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+          <div class="cc-acc-body">
+            <div class="cc-row">
+              <label style="display:flex;align-items:center;gap:6px;font-size:10.5px;color:var(--ttm-text);cursor:pointer">
+                <input id="cfg-sync-hub" type="checkbox" checked />
+                <span>Sincronizar tema com <strong>Augustinus, Aquinas e HUB</strong></span>
+              </label>
+              <button id="btn-apply-hub-theme" type="button" class="ttm-btn ttm-btn-primary cc-btn-sm">Aplicar no HUB</button>
+            </div>
+            <div class="cc-grid-2">
+              <label class="cc-field">Tema Ativo
+                <select id="cfg-theme-preset" class="ttm-select">
+                  <option value="caecilia-rubric">Caecilia Rubric (Carmesim &amp; Prata)</option>
+                  <option value="cathedral-vitral">Cathedral Vitral (Esmeralda &amp; Aço)</option>
+                  <option value="christ-is-king">Christ is King (Padrão HUB)</option>
+                  <option value="christ-is-king-aurum">Christ is King — Aurum (Dourado)</option>
+                  <option value="gothic-relic">Gothic Relic (Gravura P&amp;B)</option>
+                  <option value="wireframe-lowfi">Wireframe Low-Fi</option>
+                </select>
+              </label>
+              <label class="cc-field">Ornamentos de Canto
+                <select id="cfg-ornament-style" class="ttm-select">
+                  <option value="scriptorium">Arco &amp; Reliquário (Scriptorium)</option>
+                  <option value="aquinas">Esquadro Geométrico (Aquinas)</option>
+                  <option value="gothic">Filigrana Gótica (Augustinus)</option>
+                  <option value="off">Desligado</option>
+                </select>
+              </label>
+              <label class="cc-field">Opacidade da Imagem de Fundo (<span id="lbl-engraving-op">12%</span>)
+                <input id="cfg-engraving-op" type="range" class="cc-range" min="0" max="45" step="1" value="12" />
+              </label>
+              <label class="cc-field">Duração padrão de imagem/ícone (s)
+                <input id="cfg-still-dur" type="number" class="ttm-input" min="0.5" max="120" step="0.5" value="5" />
+              </label>
+            </div>
+            <div class="cc-grid-2">
+              <label class="cc-field">Arte — Explorar
+                <select id="cfg-art-explore" class="ttm-select">
+                  <option value="assets/art-caecilia.jpg">Santa Cecília (Padrão)</option>
+                  <option value="assets/art-christ.jpg">Jesus</option>
+                  <option value="assets/art-mary.jpg">Nossa Senhora</option>
+                  <option value="assets/art-augustine.jpg">Santo Agostinho</option>
+                  <option value="assets/art-aquinas.jpg">São Tomás</option>
+                  <option value="assets/art-archangel.jpg">Arcanjo</option>
+                  <option value="assets/art-calvary.jpg">Calvário</option>
+                  <option value="none">Nenhuma</option>
+                </select>
+              </label>
+              <label class="cc-field">Arte — IA da Timeline
+                <select id="cfg-art-ai" class="ttm-select">
+                  <option value="assets/art-archangel.jpg">Arcanjo (Padrão)</option>
+                  <option value="assets/art-caecilia.jpg">Santa Cecília</option>
+                  <option value="assets/art-augustine.jpg">Santo Agostinho</option>
+                  <option value="assets/art-aquinas.jpg">São Tomás</option>
+                  <option value="assets/art-christ.jpg">Jesus</option>
+                  <option value="assets/art-mary.jpg">Nossa Senhora</option>
+                  <option value="assets/art-calvary.jpg">Calvário</option>
+                  <option value="none">Nenhuma</option>
+                </select>
+              </label>
+              <label class="cc-field">Arte — Segurança &amp; Config
+                <select id="cfg-art-security" class="ttm-select">
+                  <option value="assets/art-mary.jpg">Nossa Senhora (Padrão)</option>
+                  <option value="assets/art-caecilia.jpg">Santa Cecília</option>
+                  <option value="assets/art-christ.jpg">Jesus</option>
+                  <option value="assets/art-augustine.jpg">Santo Agostinho</option>
+                  <option value="assets/art-aquinas.jpg">São Tomás</option>
+                  <option value="assets/art-archangel.jpg">Arcanjo</option>
+                  <option value="assets/art-calvary.jpg">Calvário</option>
+                  <option value="none">Nenhuma</option>
+                </select>
+              </label>
+            </div>
+            <div class="cc-row">
+              <label style="display:flex;align-items:center;gap:6px;font-size:10px;cursor:pointer">
+                <input id="cfg-add-marker" type="checkbox" checked />
+                <span>Adicionar marcador com licença ao inserir CC BY na timeline</span>
+              </label>
+              <button id="btn-save-config" type="button" class="ttm-btn ttm-btn-primary cc-btn-sm">Salvar Preferências</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Accordion 2: Pasta Padrão de Downloads (open by default) -->
+        <div class="cc-acc-card is-open" data-acc="downloads">
+          <button type="button" class="cc-acc-head">
+            <span>Pasta Padrão de Downloads</span>
+            <svg class="cc-ico cc-ico-sm cc-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+          <div class="cc-acc-body">
+            <p style="margin:0;font-size:9.8px;color:var(--ttm-muted);line-height:1.4">
+              Local onde músicas, vídeos, fotos e ícones verificados são salvos antes de importar para o Premiere Pro. Evite apagar ou mover arquivos já usados em projetos abertos.
+            </p>
+            <input id="cfg-download-dir" type="text" class="ttm-input" readonly />
+            <div class="cc-row-tight">
+              <button id="btn-pick-dl-dir" type="button" class="ttm-btn ttm-btn-primary cc-btn-sm">Escolher Pasta...</button>
+              <button id="btn-open-dl-dir" type="button" class="ttm-btn cc-btn-sm">Abrir Pasta</button>
+              <button id="btn-reset-dl-dir" type="button" class="ttm-btn cc-btn-sm">Restaurar Padrão</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Accordion 3: Watchdog (collapsed by default) -->
+        <div class="cc-acc-card" data-acc="watchdog">
+          <button type="button" class="cc-acc-head">
+            <span style="display:flex;align-items:center;gap:6px">
+              <span>Watchdog de Segurança &amp; Fontes (17 fontes)</span>
+              <span id="cc-wd-acc-badge" class="cc-badge cc-badge-muted">—</span>
+            </span>
+            <svg class="cc-ico cc-ico-sm cc-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+          <div class="cc-acc-body">
+            <div class="cc-row">
+              <span style="font-size:9.8px;color:var(--ttm-muted)">Verifica TLS, allowlist HTTPS, redirecionamentos, MIME/HTML spoof e integridade JSON/SVG.</span>
+              <button id="btn-wd-scan" type="button" class="ttm-btn ttm-btn-primary cc-btn-sm">Verificar Todas Agora</button>
+            </div>
+            <div class="cc-wd-legend">
+              <strong>OK</strong> = funcionando • <strong>Degradada</strong> = site bloqueou busca automática (use <strong>Abrir no Site</strong>) • <strong>Quarentena</strong> = bloqueada por segurança • <strong>Nível 1</strong> = sem chave / <strong>Nível 2</strong> = chave grátis opcional
+            </div>
+            <div id="cc-wd-grid" class="cc-wd-grid"></div>
+            <div class="cc-row">
+              <label style="display:flex;align-items:center;gap:6px;font-size:10px;cursor:pointer">
+                <input id="cfg-defender" type="checkbox" checked />
+                <span>Escanear downloads com Windows Defender (MpCmdRun.exe)</span>
+              </label>
+              <button id="btn-clear-cache" type="button" class="ttm-btn cc-btn-sm">Limpar Cache</button>
+            </div>
+            <div id="cc-wd-log" class="cc-log">Watchdog pronto. Nenhum incidente registrado.</div>
+          </div>
+        </div>
+
+        <!-- Accordion 4: Chaves Gratuitas Opcionais (collapsed by default) -->
+        <div class="cc-acc-card" data-acc="keys">
+          <button type="button" class="cc-acc-head">
+            <span style="display:flex;align-items:center;gap:6px">
+              <span>Chaves Gratuitas Opcionais (Nível 2)</span>
+              <span id="cc-keys-acc-badge" class="cc-badge cc-badge-muted">0 salvas</span>
+            </span>
+            <svg class="cc-ico cc-ico-sm cc-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+          <div class="cc-acc-body">
+            <p style="margin:0;font-size:9.8px;color:var(--ttm-muted);line-height:1.4">
+              Dica: adicionar chaves gratuitas do <strong>Freesound</strong>, <strong>Pixabay</strong> e <strong>Jamendo</strong> multiplica muito o acervo de SFX e Música! As chaves ficam em <code>caecilia-secrets.json</code> (nunca exportadas).
+            </p>
+            <div class="cc-row-tight">
+              <button type="button" class="ttm-btn cc-btn-sm js-open-ext" data-ext="freesound">Chave Freesound</button>
+              <button type="button" class="ttm-btn cc-btn-sm js-open-ext" data-ext="pixabay">Chave Pixabay</button>
+              <button type="button" class="ttm-btn cc-btn-sm js-open-ext" data-ext="pexels">Chave Pexels</button>
+              <button type="button" class="ttm-btn cc-btn-sm js-open-ext" data-ext="jamendo">Chave Jamendo</button>
+            </div>
+            <div id="cc-keys-grid" class="cc-grid-2"></div>
+            <div class="cc-row">
+              <label class="cc-field" style="flex-direction:row;align-items:center;gap:6px">
+                <span>Modelo Gemini:</span>
+                <input id="cfg-gemini-model" class="ttm-input" style="width:170px" value="gemini-2.5-flash" />
+              </label>
+              <button id="btn-save-keys" type="button" class="ttm-btn ttm-btn-primary cc-btn-sm">Salvar Chaves</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- First Import Destination Notice Modal (shown only once globally) -->
+  <div id="cc-first-import-modal" class="cc-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="cc-fi-title">
+    <div class="cc-modal">
+      <div class="cc-row">
+        <strong id="cc-fi-title" style="font-size:12.5px">Onde os arquivos do Caecilia serão salvos</strong>
+      </div>
+      <p style="margin:0;font-size:10.8px;line-height:1.45;color:var(--ttm-text)">
+        O Premiere Pro cria uma referência direta para a pasta abaixo. Todos os arquivos baixados e verificados ficam organizados aqui — você pode alterar esse local quando quiser em <strong>Segurança &amp; Config &gt; Pasta Padrão de Downloads</strong>.
+      </p>
+      <label class="cc-field">Pasta atual:
+        <input id="cc-fi-path" type="text" class="ttm-input" readonly />
+      </label>
+      <div class="cc-row" style="gap:6px">
+        <div class="cc-row-tight">
+          <button id="btn-fi-change-dir" type="button" class="ttm-btn cc-btn-sm">Alterar Pasta Agora</button>
+          <button id="btn-fi-cancel" type="button" class="ttm-btn cc-btn-sm">Cancelar</button>
+        </div>
+        <button id="btn-fi-confirm" type="button" class="ttm-btn ttm-btn-primary cc-btn-sm">Entendi, Continuar Importação</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- License Guide Modal -->
+  <div id="cc-lic-modal" class="cc-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="cc-lic-modal-title">
+    <div class="cc-modal">
+      <div class="cc-row">
+        <strong id="cc-lic-modal-title" style="font-size:12.5px">Detalhes da Licença</strong>
+        <button id="btn-lic-close" type="button" class="ttm-btn cc-btn-sm">Fechar</button>
+      </div>
+      <div id="cc-lic-modal-badge"></div>
+      <p id="cc-lic-modal-guide" style="margin:0;font-size:11px;line-height:1.45;color:var(--ttm-text)"></p>
+      <label class="cc-field">Texto pronto para copiar (descrição do vídeo):
+        <textarea id="cc-lic-modal-text" class="ttm-textarea" rows="3" readonly></textarea>
+      </label>
+      <div class="cc-row">
+        <button id="btn-lic-copy" type="button" class="ttm-btn ttm-btn-primary cc-btn-sm">Copiar Crédito</button>
+        <span id="cc-lic-modal-source" class="cc-badge cc-badge-muted"></span>
+      </div>
+    </div>
+  </div>
+
+  <script src="../shared/theme-engine/theme-engine.js"></script>
+  <script src="../shared/search.js"></script>
+  <script src="../shared/sentiment-engine.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

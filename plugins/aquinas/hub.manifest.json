@@ -1,0 +1,18 @@
+{
+  "id": "com.totustuusmariae.aquinas",
+  "hub": "Totus Tuus Mariae",
+  "name": "Aquinas",
+  "version": "1.0.0",
+  "kind": "cep-panel",
+  "minPremiere": "24.0",
+  "hostApps": ["PPRO"],
+  "description": "Editor de gráficos de keyframes (Bézier, Speed Graph, Multi-Ponto, Back, Bounce, Elastic) com Smart Baking, Re-edição/Unbake, Mini-Timeline multi-clipe e integração HUB Bus.",
+  "entry": {
+    "cepManifest": "CSXS/manifest.xml",
+    "backgroundExt": "com.totustuusmariae.aquinas.bg",
+    "panelExt": "com.totustuusmariae.aquinas.panel"
+  },
+  "dataNamespace": "com.totustuusmariae.aquinas",
+  "supportsHubBus": true,
+  "supportsTheming": true
+}

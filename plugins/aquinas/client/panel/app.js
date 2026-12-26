@@ -1,0 +1,3541 @@
+(function () {
+  "use strict";
+
+  var cepRequire = (typeof window !== "undefined" && window.cep_node && typeof window.cep_node.require === "function")
+    ? window.cep_node.require
+    : ((typeof window !== "undefined" && typeof window.require === "function") ? window.require : null);
+
+  var fs = cepRequire ? cepRequire("fs") : null;
+  var path = cepRequire ? cepRequire("path") : null;
+  var os = cepRequire ? cepRequire("os") : null;
+
+  var PLUGIN_ID = "com.totustuusmariae.aquinas";
+
+  function getExtensionRoot() {
+    try {
+      if (typeof window !== "undefined" && window.__adobe_cep__ && typeof window.__adobe_cep__.getSystemPath === "function") {
+        var raw = String(window.__adobe_cep__.getSystemPath("extension") || "");
+        if (raw) {
+          var cleaned = raw.replace(/^file:\/\//i, "");
+          if (/^\/[a-zA-Z]:/.test(cleaned)) cleaned = cleaned.slice(1);
+          try { cleaned = decodeURIComponent(cleaned); } catch (_d) {}
+          if (path && fs) {
+            cleaned = path.normalize(cleaned);
+            if (fs.existsSync(cleaned)) return cleaned;
+          }
+        }
+      }
+    } catch (_e) {}
+    if (path) return path.resolve(__dirname, "..", "..");
+    return "";
+  }
+
+  function writePanelError(err) {
+    try {
+      if (!fs || !path || !os) return;
+      var appData = process.env.APPDATA || path.join(os.homedir(), ".totus-tuus-mariae-hub");
+      var logDir = path.join(appData, "TotusTuusMariaeHub", "logs");
+      if (!fs.existsSync(logDir)) fs.mkdirSync(logDir, { recursive: true });
+      var logFile = path.join(logDir, "aquinas-panel-error.log");
+      var msg = (err && (err.stack || err.message)) || String(err);
+      fs.appendFileSync(logFile, new Date().toISOString() + " [PANEL ERROR] " + msg + "\n", "utf8");
+    } catch (_e) {}
+  }
+
+  // Bulletproof UMD resolution for CEP 12 --mixed-context (window globals OR cepRequire fallback)
+  var pluginRoot = getExtensionRoot();
+  var curveEngine = window.AquinasCurveEngine || null;
+  var themeEngine = window.TTMThemeEngine || null;
+  var searchHelper = window.TTMSearch || null;
+
+  if (!curveEngine && cepRequire && path && pluginRoot) {
+    try { curveEngine = cepRequire(path.join(pluginRoot, "client", "shared", "curve-engine.js")); } catch (_ce) {}
+  }
+  if (!themeEngine && cepRequire && path && pluginRoot) {
+    try { themeEngine = cepRequire(path.join(pluginRoot, "client", "shared", "theme-engine", "theme-engine.js")); } catch (_te) {}
+  }
+  if (!searchHelper && cepRequire && path && pluginRoot) {
+    try { searchHelper = cepRequire(path.join(pluginRoot, "client", "shared", "search.js")); } catch (_se) {}
+  }
+
+  function setStatus(msg, kind) {
+    var el = document.getElementById("aq-status");
+    if (!el) return;
+    el.textContent = String(msg || "");
+    el.className = "aq-status" + (kind ? " is-" + kind : "");
+  }
+
+  if (!curveEngine) {
+    var missingErr = new Error("AquinasCurveEngine não carregou no painel CEP.");
+    writePanelError(missingErr);
+    setStatus(missingErr.message, "err");
+    return;
+  }
+
+  var CORE = null;
+  var STORE = null;
+  var builtInThemesDir = "";
+  var builtInThemesCache = {};
+  var hostLoadedChecked = false;
+  var hostJson2Path = "";
+  var hostPproPath = "";
+
+  var ORNAMENT_SVGS = {
+    aquinas: "<svg viewBox=\"0 0 18 18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.25\"><path d=\"M1 16V3L3 1h13\"/><rect x=\"4\" y=\"4\" width=\"4\" height=\"4\"/><path d=\"M8 6h6M6 8v6\" opacity=\"0.5\"/></svg>",
+    gothic: "<svg viewBox=\"0 0 18 18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.2\"><path d=\"M1 15V4L4 1h11\"/><path d=\"M4 10V6l2-2h4\"/><path d=\"M1 1l5 5\"/></svg>",
+    minimal: "<svg viewBox=\"0 0 18 18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.4\"><path d=\"M1 12V1h11\"/></svg>",
+    off: ""
+  };
+
+  var state = {
+    activeTab: "graph",
+    mode: "bezier", // bezier | speed | multipoint | back | bounce | elastic
+    curve: { type: "bezier", x1: 0.42, y1: 0, x2: 0.58, y2: 1 },
+    clipboardCurve: null,
+    activePresetMeta: null,
+    accent2Override: "#6b38a3",
+    config: {
+      density: "1frame",
+      applyMode: "smart_bake",
+      graphView: "value",
+      autoRefresh: true,
+      showSpeedOverlay: true,
+      maxKeysPerSpan: 600,
+      liveSyncMode: "fast",
+      ornamentStyle: "aquinas",
+      curveThickness: 2.6,
+      curveStyle: "gradient",
+      gridStyle: "golden",
+      clampGraphBounds: true,
+      presetsViewMode: "compact",
+      slotsPerRow: 6,
+      slotClickAction: "load",
+      activeBankIndex: 0,
+      showSlotPreviews: true,
+      showPreviewBar: true,
+      showMiniTimeline: true,
+      dockOrder: "presets_first",
+      screenArtGraph: "assets/art-aquinas.jpg",
+      screenArtPresets: "assets/art-augustine.jpg",
+      screenArtSettings: "assets/art-mary.jpg"
+    },
+    selectedHandles: { p1: false, p2: false },
+    marquee: null,
+    dragStartSnapshot: null,
+    undoStack: [],
+    redoStack: [],
+    pendingEditBurstTimer: 0,
+    pendingEditBurstSnap: null,
+    previewActiveT: null,
+    slotBanks: [],
+    activeBank: 0,
+    slotPage: 0,
+    selectedSlotIdx: 0,
+    slotEditorOpen: false,
+    lastSlotWheelMs: 0,
+    sendPopover: null,
+    seq: {
+      fps: 30,
+      timebase: String(Math.round(curveEngine.TICKS_PER_SEC / 30)),
+      playheadSec: 0,
+      sequenceName: "",
+      skippedTimeRemapping: false
+    },
+    clips: [],
+    spans: [],
+    selectedSpanIds: {},
+    presetCategory: "ALL",
+    presetQuery: "",
+    previewContinuous: false,
+    previewUntilTs: 0,
+    previewDurMs: 1000,
+    previewRafId: 0,
+    previewStartTs: 0,
+    drag: null,
+    applying: false,
+    pollTimer: 0,
+    pollInFlight: false,
+    lastDigest: "",
+    themeColors: {
+      accent: "#5b9aff",
+      accent2: "#6b38a3",
+      text: "#f2f4f8",
+      muted: "#9aa4b5",
+      border: "rgba(226, 232, 240, 0.16)",
+      borderSoft: "rgba(226, 232, 240, 0.08)",
+      warning: "#fbbf24"
+    }
+  };
+
+  function createCepEvent(type, dataObj) {
+    return {
+      type: String(type),
+      scope: "APPLICATION",
+      appId: "PPRO",
+      extensionId: PLUGIN_ID + ".panel",
+      data: JSON.stringify(dataObj || {})
+    };
+  }
+
+  function dispatchCepEvent(type, dataObj) {
+    try {
+      if (typeof window !== "undefined" && window.__adobe_cep__) {
+        window.__adobe_cep__.dispatchEvent(createCepEvent(type, dataObj));
+      }
+    } catch (_e) {}
+  }
+
+  function parseNumericToken(raw, fallback) {
+    if (raw === undefined || raw === null || raw === "") return fallback;
+    var n = parseFloat(raw);
+    return isNaN(n) ? fallback : n;
+  }
+
+  function clamp(v, lo, hi) {
+    return v < lo ? lo : (v > hi ? hi : v);
+  }
+
+  function round4(v) {
+    return Math.round(v * 10000) / 10000;
+  }
+
+  function escapeHtml(s) {
+    return String(s || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function formatTimeShort(sec) {
+    var s = Math.max(0, Number(sec) || 0);
+    return s.toFixed(2) + "s";
+  }
+
+  // ---- Node Store Bootstrap ----
+  function initStore() {
+    if (!cepRequire || !path || !fs) return;
+    try {
+      builtInThemesDir = path.join(pluginRoot, "client", "shared", "theme-engine", "themes");
+      hostJson2Path = path.join(pluginRoot, "host", "json2.jsx");
+      hostPproPath = path.join(pluginRoot, "host", "PPRO.jsx");
+      CORE = cepRequire(path.join(pluginRoot, "lib", "core-bridge"));
+      var storeMod = cepRequire(path.join(pluginRoot, "lib", "aquinas-store.js"));
+      STORE = storeMod.createAquinasStore({
+        core: CORE,
+        curveEngine: curveEngine
+      });
+      state.config = STORE.getConfig();
+      var sb = STORE.getSlotBanks();
+      state.slotBanks = (sb && Array.isArray(sb.banks) && sb.banks.length > 0) ? sb.banks : [];
+      state.activeBank = clamp(state.config.activeBankIndex || 0, 0, Math.max(0, state.slotBanks.length - 1));
+    } catch (e) {
+      writePanelError(e);
+      setStatus("Erro ao iniciar armazenamento: " + e.message, "err");
+    }
+    if (!state.slotBanks || state.slotBanks.length === 0) {
+      state.slotBanks = [{
+        name: "Essenciais",
+        slots: (curveEngine.BUILTIN_PRESETS || []).slice(0, 9).map(function (p, i) {
+          return {
+            code: (p.name || ("S" + (i + 1))).replace(/[^a-zA-Z0-9]/g, "").slice(0, 4).toUpperCase() || ("S" + (i + 1)),
+            label: p.name,
+            presetId: p.id,
+            empty: false,
+            curve: JSON.parse(JSON.stringify(p.curve))
+          };
+        })
+      }];
+      state.activeBank = 0;
+    }
+  }
+
+  // ---- History (Undo / Redo) ----
+  var MAX_HISTORY = 80;
+  var TEXT_INPUT_IDS = {
+    "inp-preset-search": true,
+    "inp-save-name": true,
+    "inp-save-cat": true,
+    "cfg-accent-hex": true,
+    "inp-slot-bank-name": true,
+    "inp-slot-code": true,
+    "inp-slot-label": true
+  };
+
+  function captureCurveSnapshot() {
+    return {
+      mode: state.mode,
+      curve: JSON.parse(JSON.stringify(state.curve)),
+      activePresetMeta: state.activePresetMeta ? Object.assign({}, state.activePresetMeta) : null
+    };
+  }
+
+  function snapshotsEqual(a, b) {
+    if (!a || !b) return false;
+    return a.mode === b.mode && JSON.stringify(a.curve) === JSON.stringify(b.curve);
+  }
+
+  function pushHistorySnapshot(snap) {
+    if (!snap) return;
+    if (snapshotsEqual(snap, captureCurveSnapshot()) && state.undoStack.length > 0 && snapshotsEqual(snap, state.undoStack[state.undoStack.length - 1])) {
+      return;
+    }
+    if (state.undoStack.length > 0 && snapshotsEqual(snap, state.undoStack[state.undoStack.length - 1])) {
+      return;
+    }
+    state.undoStack.push(snap);
+    if (state.undoStack.length > MAX_HISTORY) {
+      state.undoStack.shift();
+    }
+    state.redoStack = [];
+    syncGraphToolbarUI();
+  }
+
+  function recordBurstEditHistory() {
+    if (!state.pendingEditBurstSnap) {
+      state.pendingEditBurstSnap = captureCurveSnapshot();
+    }
+    if (state.pendingEditBurstTimer) clearTimeout(state.pendingEditBurstTimer);
+    state.pendingEditBurstTimer = setTimeout(function () {
+      var snap = state.pendingEditBurstSnap;
+      state.pendingEditBurstSnap = null;
+      state.pendingEditBurstTimer = 0;
+      if (snap && !snapshotsEqual(snap, captureCurveSnapshot())) {
+        pushHistorySnapshot(snap);
+      }
+    }, 400);
+  }
+
+  function flushPendingEditBurst() {
+    if (state.pendingEditBurstTimer) {
+      clearTimeout(state.pendingEditBurstTimer);
+      state.pendingEditBurstTimer = 0;
+    }
+    if (state.pendingEditBurstSnap) {
+      var snap = state.pendingEditBurstSnap;
+      state.pendingEditBurstSnap = null;
+      if (!snapshotsEqual(snap, captureCurveSnapshot())) {
+        pushHistorySnapshot(snap);
+      }
+    }
+  }
+
+  function applySnapshot(snap) {
+    state.mode = snap.mode;
+    state.curve = JSON.parse(JSON.stringify(snap.curve));
+    state.activePresetMeta = snap.activePresetMeta ? Object.assign({}, snap.activePresetMeta) : null;
+    Array.prototype.forEach.call(document.querySelectorAll(".aq-mode-btn"), function (b) {
+      b.classList.toggle("is-active", b.getAttribute("data-mode") === state.mode);
+    });
+    renderParamControls();
+    drawGraph();
+    syncGraphToolbarUI();
+  }
+
+  function performUndo() {
+    flushPendingEditBurst();
+    if (state.undoStack.length === 0) return false;
+    var cur = captureCurveSnapshot();
+    var prev = state.undoStack.pop();
+    state.redoStack.push(cur);
+    if (state.redoStack.length > MAX_HISTORY) state.redoStack.shift();
+    applySnapshot(prev);
+    setStatus("Desfeito (Ctrl+Z)", "ok");
+    return true;
+  }
+
+  function performRedo() {
+    flushPendingEditBurst();
+    if (state.redoStack.length === 0) return false;
+    var cur = captureCurveSnapshot();
+    var next = state.redoStack.pop();
+    state.undoStack.push(cur);
+    if (state.undoStack.length > MAX_HISTORY) state.undoStack.shift();
+    applySnapshot(next);
+    setStatus("Refeito (Ctrl+Shift+Z)", "ok");
+    return true;
+  }
+
+  function bothHandlesSelected() {
+    return Boolean(state.selectedHandles.p1 && state.selectedHandles.p2);
+  }
+
+  function applyYClamp(valY) {
+    if (state.config.clampGraphBounds) {
+      var c = clamp(valY, 0, 1);
+      if (Math.abs(c - 0) <= 0.05) return 0;
+      if (Math.abs(c - 1) <= 0.05) return 1;
+      return c;
+    }
+    return clamp(valY, -2, 3);
+  }
+
+  function syncGraphToolbarUI() {
+    var linkBtn = document.getElementById("btn-link-handles");
+    if (linkBtn) {
+      var linked = bothHandlesSelected();
+      linkBtn.classList.toggle("is-active", linked);
+    }
+    var clampBtn = document.getElementById("btn-clamp-bounds");
+    if (clampBtn) {
+      clampBtn.classList.toggle("is-active", Boolean(state.config.clampGraphBounds));
+    }
+    var undoBtn = document.getElementById("btn-undo");
+    if (undoBtn) undoBtn.disabled = state.undoStack.length === 0;
+    var redoBtn = document.getElementById("btn-redo");
+    if (redoBtn) redoBtn.disabled = state.redoStack.length === 0;
+  }
+
+  // ---- Theme Engine & Aquinas Visuals ----
+  function readThemeJson(themeId) {
+    var safeId = themeEngine ? themeEngine.sanitizeThemeId(themeId) : null;
+    if (!safeId) safeId = "christ-is-king";
+    if (Object.prototype.hasOwnProperty.call(builtInThemesCache, safeId)) {
+      return builtInThemesCache[safeId];
+    }
+    var baseDir = builtInThemesDir && path ? path.join(builtInThemesDir, safeId) : "";
+    var themeJsonPath = baseDir ? path.join(baseDir, "theme.json") : "";
+    var theme = { id: safeId, tokens: {} };
+    if (fs && themeJsonPath && fs.existsSync(themeJsonPath)) {
+      try { theme = JSON.parse(fs.readFileSync(themeJsonPath, "utf8")); } catch (_e) {}
+    }
+    builtInThemesCache[safeId] = theme;
+    return theme;
+  }
+
+  function preloadScreenArts(themeId) {
+    if (typeof Image !== "function") return;
+    var safeId = themeEngine ? themeEngine.sanitizeThemeId(themeId) : null;
+    if (!safeId || safeId === "wireframe-lowfi") return;
+    var base = "../shared/theme-engine/themes/" + encodeURIComponent(safeId) + "/";
+    var arts = [
+      state.config.screenArtGraph,
+      state.config.screenArtPresets,
+      state.config.screenArtSettings
+    ];
+    for (var i = 0; i < arts.length; i++) {
+      var rel = arts[i];
+      if (!rel || rel === "none") continue;
+      var clean = themeEngine && themeEngine.sanitizeAssetPath ? themeEngine.sanitizeAssetPath(rel) : rel;
+      if (!clean) continue;
+      try {
+        var img = new Image();
+        img.src = base + clean.split("/").map(encodeURIComponent).join("/");
+      } catch (_imgErr) {}
+    }
+  }
+
+  function refreshCanvasColors() {
+    if (!window.getComputedStyle) return;
+    var cs = window.getComputedStyle(document.documentElement);
+    state.themeColors = {
+      accent: cs.getPropertyValue("--ttm-accent").trim() || "#5b9aff",
+      accent2: cs.getPropertyValue("--ttm-accent-2").trim() || "#6b38a3",
+      text: cs.getPropertyValue("--ttm-text").trim() || "#f2f4f8",
+      muted: cs.getPropertyValue("--ttm-muted").trim() || "#9aa4b5",
+      border: cs.getPropertyValue("--ttm-border").trim() || "rgba(226, 232, 240, 0.20)",
+      borderSoft: cs.getPropertyValue("--ttm-border-soft").trim() || "rgba(226, 232, 240, 0.09)",
+      warning: cs.getPropertyValue("--ttm-warning").trim() || "#fbbf24"
+    };
+  }
+
+  function updateTabArtwork(tabName) {
+    var t = tabName || state.activeTab || "graph";
+    var varName = t === "presets"
+      ? "--ttm-screen-art-presets"
+      : (t === "settings" ? "--ttm-screen-art-settings" : "--ttm-screen-art-bar");
+    document.documentElement.style.setProperty("--ttm-active-screen-art", "var(" + varName + ")");
+    document.documentElement.style.setProperty("--ttm-active-screen-pos", "var(" + varName + "-pos, right 18%)");
+  }
+
+  function applyAquinasVisuals() {
+    var ornStyle = state.config.ornamentStyle || "aquinas";
+    var svg = ORNAMENT_SVGS[ornStyle] !== undefined ? ORNAMENT_SVGS[ornStyle] : ORNAMENT_SVGS.aquinas;
+    var nodes = document.querySelectorAll(".aq-corner-orn");
+    for (var i = 0; i < nodes.length; i++) {
+      nodes[i].innerHTML = svg;
+      nodes[i].style.display = ornStyle === "off" ? "none" : "";
+    }
+    updateLiveBadge();
+    drawGraph();
+  }
+
+  function applyHubTheme(hubCfgOverride) {
+    if (!themeEngine) return;
+    var hubCfg = hubCfgOverride || (STORE ? STORE.getHubConfig() : { activeTheme: "christ-is-king", themeOverrides: {} });
+    var themeId = hubCfg.activeTheme || "christ-is-king";
+    var theme = readThemeJson(themeId);
+    var tokens = Object.assign({}, theme.tokens || {});
+    var ov = hubCfg.themeOverrides || hubCfg.overrides || {};
+
+    if (themeId !== "wireframe-lowfi") {
+      tokens["screen-art-bar"] = state.config.screenArtGraph || "assets/art-aquinas.jpg";
+      tokens["screen-art-presets"] = state.config.screenArtPresets || "assets/art-augustine.jpg";
+      tokens["screen-art-settings"] = state.config.screenArtSettings || "assets/art-mary.jpg";
+      tokens["panel-bg-image"] = tokens["screen-art-bar"];
+    } else {
+      tokens["screen-art-bar"] = "none";
+      tokens["screen-art-presets"] = "none";
+      tokens["screen-art-settings"] = "none";
+      tokens["panel-bg-image"] = "none";
+    }
+
+    var assetBaseUrl = "../shared/theme-engine/themes/" + encodeURIComponent(themeId);
+    themeEngine.applyThemeToDocument({
+      id: themeId,
+      tokens: tokens
+    }, {
+      assetBaseUrl: assetBaseUrl,
+      cssHref: assetBaseUrl + "/theme.css",
+      overrides: ov
+    });
+    updateTabArtwork(state.activeTab);
+
+    var selTheme = document.getElementById("cfg-theme-select");
+    if (selTheme) selTheme.value = themeId;
+
+    var rawOp = ov["bg-overlay-opacity"] !== undefined ? ov["bg-overlay-opacity"] : tokens["bg-overlay-opacity"];
+    var opPct = clamp(Math.round(parseNumericToken(rawOp, 0.22) * 100), 0, 45);
+    var slider = document.getElementById("cfg-art-opacity");
+    var lblOp = document.getElementById("lbl-art-opacity");
+    if (slider) slider.value = String(opPct);
+    if (lblOp) lblOp.textContent = opPct + "%";
+
+    var hexInp = document.getElementById("cfg-accent-hex");
+    if (hexInp) hexInp.value = ov.accent || "";
+    if (ov["accent-2"]) state.accent2Override = ov["accent-2"];
+
+    var chkAnim = document.getElementById("cfg-animations");
+    if (chkAnim) chkAnim.checked = (ov.animations || tokens.animations || "on") !== "off";
+
+    refreshCanvasColors();
+    applyAquinasVisuals();
+  }
+
+  function collectThemeOverridesFromUI() {
+    var ov = {};
+    var slider = document.getElementById("cfg-art-opacity");
+    var opPct = slider ? clamp(parseInt(slider.value, 10) || 0, 0, 45) : 22;
+    ov["bg-overlay-opacity"] = (opPct / 100).toFixed(2);
+    var hexInp = document.getElementById("cfg-accent-hex");
+    var acc = hexInp ? String(hexInp.value || "").trim() : "";
+    if (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(acc)) {
+      ov.accent = acc;
+      ov["accent-2"] = state.accent2Override || "#6b38a3";
+    }
+    var chkAnim = document.getElementById("cfg-animations");
+    if (chkAnim) ov.animations = chkAnim.checked ? "on" : "off";
+    return ov;
+  }
+
+  function saveThemeChange(nextThemeId, overridePatch, broadcast) {
+    if (!STORE) return;
+    var cur = STORE.getHubConfig();
+    var mergedOv = Object.assign({}, cur.themeOverrides || cur.overrides || {}, overridePatch || {});
+    if (overridePatch && overridePatch.accent === "") {
+      delete mergedOv.accent;
+      delete mergedOv["accent-2"];
+    }
+    var candidate = {
+      activeTheme: nextThemeId || cur.activeTheme || "christ-is-king",
+      themeOverrides: mergedOv
+    };
+    var next = candidate;
+    if (CORE && typeof CORE.validateHubConfig === "function") {
+      var checked = CORE.validateHubConfig(candidate, cur);
+      if (!checked.ok) {
+        setStatus(checked.error, "err");
+        return;
+      }
+      next = checked.value;
+    }
+    if (broadcast !== false) {
+      STORE.saveHubConfig(next);
+      dispatchCepEvent("com.totustuusmariae.hub.themeChanged", next);
+    }
+    applyHubTheme(next);
+  }
+
+  function updateLiveBadge(offline) {
+    var dot = document.getElementById("aq-live-dot");
+    var txt = document.getElementById("aq-live-text");
+    if (!dot || !txt) return;
+    var mode = state.config.liveSyncMode || "fast";
+    if (offline) {
+      dot.className = "aq-live-dot is-offline";
+      txt.textContent = "Offline";
+    } else if (mode === "manual") {
+      dot.className = "aq-live-dot is-manual";
+      txt.textContent = "Manual";
+    } else {
+      dot.className = "aq-live-dot";
+      txt.textContent = "Ao vivo";
+    }
+  }
+
+  // ---- ExtendScript Host Bridge ----
+  function escapeExtendScriptPath(p) {
+    return String(p || "").replace(/\\/g, "/").replace(/"/g, "\\\"");
+  }
+
+  function ensureHostLoaded() {
+    if (hostLoadedChecked) return Promise.resolve(true);
+    return new Promise(function (resolve) {
+      if (typeof window === "undefined" || !window.__adobe_cep__) return resolve(false);
+      window.__adobe_cep__.evalScript("typeof $._TTM_AQUINAS === \"object\"", function (res) {
+        if (res === "true") {
+          hostLoadedChecked = true;
+          return resolve(true);
+        }
+        var loader = "(function(){try{if(typeof JSON!=='object'){$.evalFile(\"" +
+          escapeExtendScriptPath(hostJson2Path) +
+          "\");}$.evalFile(\"" +
+          escapeExtendScriptPath(hostPproPath) +
+          "\");return typeof $._TTM_AQUINAS==='object'?'ok':'missing';}catch(e){return 'err:'+e.message;}})()";
+        window.__adobe_cep__.evalScript(loader, function (loadRes) {
+          if (loadRes === "ok") {
+            hostLoadedChecked = true;
+            return resolve(true);
+          }
+          resolve(false);
+        });
+      });
+    });
+  }
+
+  function evalHost(fnName, payloadObj) {
+    return ensureHostLoaded().then(function () {
+      return new Promise(function (resolve) {
+        if (typeof window === "undefined" || !window.__adobe_cep__) {
+          return resolve({ ok: false, error: "Abra dentro do Adobe Premiere Pro 2026." });
+        }
+        var safeFn = String(fnName || "").replace(/[^a-zA-Z0-9_]/g, "");
+        var call;
+        if (payloadObj !== undefined) {
+          var jsonStr = JSON.stringify(payloadObj);
+          var escaped = jsonStr
+            .replace(/\\/g, "\\\\")
+            .replace(/'/g, "\\'")
+            .replace(/\r/g, "\\r")
+            .replace(/\n/g, "\\n");
+          call = "$._TTM_AQUINAS." + safeFn + "('" + escaped + "')";
+        } else {
+          call = "$._TTM_AQUINAS." + safeFn + "()";
+        }
+        window.__adobe_cep__.evalScript(call, function (result) {
+          if (!result || result === "EvalScript error.") {
+            return resolve({ ok: false, error: "Erro ExtendScript: " + String(result) });
+          }
+          try { resolve(JSON.parse(result)); } catch (_e) { resolve({ ok: false, error: "Resposta inválida do Premiere Pro." }); }
+        });
+      });
+    });
+  }
+
+  // ---- Graph Canvas Geometry & Rendering ----
+  var PAD_X = 28;
+  var PAD_TOP = 30;
+  var PAD_BOT = 30;
+
+  function getCanvasRect(canvas) {
+    var rect = canvas.getBoundingClientRect ? canvas.getBoundingClientRect() : { width: 440, height: 230 };
+    var w = Math.max(200, Math.round(rect.width || 440));
+    var h = Math.max(160, Math.round(rect.height || 230));
+    return { w: w, h: h, innerW: w - PAD_X * 2, innerH: h - PAD_TOP - PAD_BOT };
+  }
+
+  function getActiveSpan() {
+    for (var i = 0; i < state.spans.length; i++) {
+      if (state.selectedSpanIds[state.spans[i].id]) return state.spans[i];
+    }
+    return state.spans.length > 0 ? state.spans[0] : null;
+  }
+
+  function updateActiveSpanPill() {
+    var pill = document.getElementById("aq-active-span-pill");
+    var desc = document.getElementById("aq-curve-desc");
+    if (desc) desc.textContent = curveEngine.describeCurve(state.curve);
+    if (!pill) return;
+    var sp = getActiveSpan();
+    if (!sp) {
+      pill.textContent = "Trecho: Nenhum selecionado";
+      return;
+    }
+    var tag = sp.isBaked ? (" · " + sp.badge) : "";
+    pill.textContent = "Trecho: " + sp.propLabel + tag;
+  }
+
+  function getValueYBounds() {
+    if (state.config.clampGraphBounds) {
+      return { minY: -0.10, maxY: 1.10 };
+    }
+    var minY = 0;
+    var maxY = 1;
+    var samples = curveEngine.sampleCurve(state.curve, 64);
+    for (var i = 0; i < samples.length; i++) {
+      if (samples[i].y < minY) minY = samples[i].y;
+      if (samples[i].y > maxY) maxY = samples[i].y;
+    }
+    if (state.curve.type === "bezier") {
+      minY = Math.min(minY, state.curve.y1, state.curve.y2);
+      maxY = Math.max(maxY, state.curve.y1, state.curve.y2);
+    } else if (state.curve.type === "multipoint" && state.curve.points) {
+      for (var p = 0; p < state.curve.points.length; p++) {
+        var pt = state.curve.points[p];
+        minY = Math.min(minY, pt.y, pt.inY, pt.outY);
+        maxY = Math.max(maxY, pt.y, pt.inY, pt.outY);
+      }
+    }
+    var span = Math.max(1, maxY - minY);
+    if (minY < -0.02 || maxY > 1.02) {
+      return { minY: minY - span * 0.08, maxY: maxY + span * 0.08 };
+    }
+    return { minY: -0.18, maxY: 1.18 };
+  }
+
+  function toPx(t, y, geom, bounds) {
+    var x = PAD_X + t * geom.innerW;
+    var py = PAD_TOP + (1 - (y - bounds.minY) / (bounds.maxY - bounds.minY)) * geom.innerH;
+    return { x: x, y: py };
+  }
+
+  function fromPx(x, y, geom, bounds) {
+    var t = (x - PAD_X) / geom.innerW;
+    var v = bounds.minY + (1 - (y - PAD_TOP) / geom.innerH) * (bounds.maxY - bounds.minY);
+    return { t: t, y: v };
+  }
+
+  function buildCurveStroke(ctx, p00, p11, colors) {
+    var style = state.config.curveStyle || "gradient";
+    if (style === "gradient" && typeof ctx.createLinearGradient === "function") {
+      var grad = ctx.createLinearGradient(p00.x, p00.y, p11.x, p11.y);
+      grad.addColorStop(0, colors.accent);
+      grad.addColorStop(1, colors.accent2 || colors.accent);
+      return grad;
+    }
+    return colors.accent;
+  }
+
+  function drawGrid(ctx, p00, p11, geom, bounds, colors) {
+    var gs = state.config.gridStyle || "golden";
+    ctx.strokeStyle = colors.borderSoft;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    var lines = gs === "golden" ? [0.382, 0.5, 0.618] : (gs === "minimal" ? [0.5] : [0.25, 0.5, 0.75]);
+    for (var i = 0; i < lines.length; i++) {
+      var frac = lines[i];
+      var gx = PAD_X + frac * geom.innerW;
+      ctx.moveTo(gx, p11.y);
+      ctx.lineTo(gx, p00.y);
+      var gy = toPx(0, frac, geom, bounds).y;
+      ctx.moveTo(p00.x, gy);
+      ctx.lineTo(p11.x, gy);
+    }
+    ctx.stroke();
+    ctx.strokeStyle = colors.border;
+    ctx.strokeRect(p00.x, p11.y, p11.x - p00.x, p00.y - p11.y);
+  }
+
+  function drawGraph() {
+    updateActiveSpanPill();
+    var canvas = document.getElementById("aq-canvas");
+    if (!canvas) return;
+    var geom = getCanvasRect(canvas);
+    var dpr = (typeof window.devicePixelRatio === "number" && window.devicePixelRatio > 0) ? window.devicePixelRatio : 1;
+    if (canvas.width !== Math.round(geom.w * dpr) || canvas.height !== Math.round(geom.h * dpr)) {
+      canvas.width = Math.round(geom.w * dpr);
+      canvas.height = Math.round(geom.h * dpr);
+    }
+    var ctx = canvas.getContext ? canvas.getContext("2d") : null;
+    if (!ctx) return;
+    if (ctx.setTransform) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, geom.w, geom.h);
+
+    var colors = state.themeColors;
+    var hintEl = document.getElementById("aq-graph-hint");
+    var thickness = Number(state.config.curveThickness) || 2.6;
+
+    if (state.mode === "speed") {
+      drawSpeedGraph(ctx, geom, colors, thickness);
+      if (hintEl) {
+        hintEl.textContent = bothHandlesSelected()
+          ? "2 alças vinculadas · arraste p/ acelerar/desacelerar"
+          : (state.config.clampGraphBounds
+            ? "Snap Limites ON · caixa p/ selecionar 2 alças"
+            : "Arraste alças ou caixa p/ selecionar 2 (Shift = 5%)");
+      }
+      return;
+    }
+
+    var bounds = getValueYBounds();
+    var p00 = toPx(0, 0, geom, bounds);
+    var p11 = toPx(1, 1, geom, bounds);
+
+    ctx.fillStyle = "rgba(255, 255, 255, 0.02)";
+    ctx.fillRect(p00.x, p11.y, p11.x - p00.x, p00.y - p11.y);
+
+    if (!state.config.clampGraphBounds && bounds.maxY > 1.01) {
+      ctx.fillStyle = "rgba(251, 191, 36, 0.04)";
+      ctx.fillRect(p00.x, PAD_TOP, p11.x - p00.x, p11.y - PAD_TOP);
+    }
+    if (!state.config.clampGraphBounds && bounds.minY < -0.01) {
+      ctx.fillStyle = "rgba(251, 191, 36, 0.04)";
+      ctx.fillRect(p00.x, p00.y, p11.x - p00.x, geom.h - PAD_BOT - p00.y);
+    }
+
+    drawGrid(ctx, p00, p11, geom, bounds, colors);
+
+    // Highlight crisp boundary lines when Snap Limites is ON
+    if (state.config.clampGraphBounds) {
+      ctx.save();
+      ctx.strokeStyle = colors.accent;
+      ctx.globalAlpha = 0.45;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(p00.x, p00.y);
+      ctx.lineTo(p11.x, p00.y);
+      ctx.moveTo(p00.x, p11.y);
+      ctx.lineTo(p11.x, p11.y);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Diagonal linear reference
+    ctx.save();
+    if (ctx.setLineDash) ctx.setLineDash([4, 4]);
+    ctx.strokeStyle = "rgba(154, 164, 181, 0.24)";
+    ctx.beginPath();
+    ctx.moveTo(p00.x, p00.y);
+    ctx.lineTo(p11.x, p11.y);
+    ctx.stroke();
+    ctx.restore();
+
+    // Ghost curve showing REAL inspected keyframes of the active span
+    var activeSpan = getActiveSpan();
+    if (activeSpan && activeSpan.rawGhost && activeSpan.rawGhost.length >= 2) {
+      ctx.save();
+      if (ctx.setLineDash) ctx.setLineDash([2, 3]);
+      ctx.strokeStyle = "rgba(248, 250, 252, 0.36)";
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      for (var gi = 0; gi < activeSpan.rawGhost.length; gi++) {
+        var gp = toPx(activeSpan.rawGhost[gi].t, activeSpan.rawGhost[gi].y, geom, bounds);
+        if (gi === 0) ctx.moveTo(gp.x, gp.y);
+        else ctx.lineTo(gp.x, gp.y);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Optional speed overlay
+    if (state.config.showSpeedOverlay) {
+      var spData = curveEngine.sampleSpeedCurve(state.curve, 64);
+      var peak = spData.maxSpeed || 1;
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(p00.x, p00.y);
+      for (var si = 0; si < spData.samples.length; si++) {
+        var spt = spData.samples[si];
+        var sn = toPx(spt.t, (spt.speed / peak) * 0.45, geom, bounds);
+        ctx.lineTo(sn.x, sn.y);
+      }
+      ctx.lineTo(p11.x, p00.y);
+      ctx.closePath();
+      ctx.fillStyle = "rgba(107, 56, 163, 0.14)";
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Main curve stroke
+    var samples = curveEngine.sampleCurve(state.curve, 96);
+    ctx.save();
+    if (state.config.curveStyle === "glow") {
+      ctx.shadowColor = colors.accent;
+      ctx.shadowBlur = 10;
+    }
+    ctx.strokeStyle = buildCurveStroke(ctx, p00, p11, colors);
+    ctx.lineWidth = thickness;
+    ctx.beginPath();
+    for (var i = 0; i < samples.length; i++) {
+      var ptPx = toPx(samples[i].t, samples[i].y, geom, bounds);
+      if (i === 0) ctx.moveTo(ptPx.x, ptPx.y);
+      else ctx.lineTo(ptPx.x, ptPx.y);
+    }
+    ctx.stroke();
+    ctx.restore();
+
+    // Handles
+    if (state.curve.type === "bezier") {
+      var h1 = toPx(state.curve.x1, state.curve.y1, geom, bounds);
+      var h2 = toPx(state.curve.x2, state.curve.y2, geom, bounds);
+      ctx.strokeStyle = colors.muted;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(p00.x, p00.y);
+      ctx.lineTo(h1.x, h1.y);
+      ctx.moveTo(p11.x, p11.y);
+      ctx.lineTo(h2.x, h2.y);
+      ctx.stroke();
+      drawHandle(ctx, h1.x, h1.y, 6, colors.accent, colors.text, Boolean(state.selectedHandles.p1));
+      drawHandle(ctx, h2.x, h2.y, 6, colors.accent2, colors.text, Boolean(state.selectedHandles.p2));
+      if (hintEl) {
+        hintEl.textContent = bothHandlesSelected()
+          ? "2 alças vinculadas · arraste p/ acelerar/desacelerar"
+          : (state.config.clampGraphBounds
+            ? "Snap Limites ON · caixa p/ selecionar 2 alças"
+            : "Arraste P1 / P2 ou caixa p/ selecionar 2 (Shift = 5%)");
+      }
+    } else if (state.curve.type === "multipoint" && state.curve.points) {
+      var pts = state.curve.points;
+      for (var mp = 0; mp < pts.length; mp++) {
+        var anchor = pts[mp];
+        var ap = toPx(anchor.x, anchor.y, geom, bounds);
+        if (mp > 0) {
+          var hpIn = toPx(anchor.inX, anchor.inY, geom, bounds);
+          ctx.strokeStyle = "rgba(154, 164, 181, 0.55)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(ap.x, ap.y);
+          ctx.lineTo(hpIn.x, hpIn.y);
+          ctx.stroke();
+          drawHandle(ctx, hpIn.x, hpIn.y, 4, colors.accent2, colors.muted, false);
+        }
+        if (mp < pts.length - 1) {
+          var hpOut = toPx(anchor.outX, anchor.outY, geom, bounds);
+          ctx.strokeStyle = "rgba(154, 164, 181, 0.55)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(ap.x, ap.y);
+          ctx.lineTo(hpOut.x, hpOut.y);
+          ctx.stroke();
+          drawHandle(ctx, hpOut.x, hpOut.y, 4, colors.accent, colors.muted, false);
+        }
+        drawSquareNode(ctx, ap.x, ap.y, mp === 0 || mp === pts.length - 1 ? 5 : 6, colors.text, colors.accent);
+      }
+      if (hintEl) hintEl.textContent = "Clique duplo p/ adicionar · Botão direito p/ remover";
+    } else {
+      drawSquareNode(ctx, p00.x, p00.y, 4, colors.text, colors.accent);
+      drawSquareNode(ctx, p11.x, p11.y, 4, colors.text, colors.accent);
+      if (hintEl) hintEl.textContent = curveEngine.describeCurve(state.curve);
+    }
+
+    // Marquee selection box
+    drawMarqueeBox(ctx, colors);
+
+    // Live preview dot along curve (only when preview is actively playing)
+    if (state.previewActiveT !== null) {
+      var prevY = curveEngine.evaluateCurve(state.curve, state.previewActiveT);
+      var prevPx = toPx(state.previewActiveT, prevY, geom, bounds);
+      drawHandle(ctx, prevPx.x, prevPx.y, 4.5, colors.warning || "#fbbf24", colors.text, false);
+    }
+
+    ctx.fillStyle = colors.muted;
+    ctx.font = "9.5px Poppins, Segoe UI, sans-serif";
+    ctx.fillText("1.0", 5, p11.y + 3);
+    ctx.fillText("0.0", 5, p00.y + 3);
+    ctx.fillText("100%", p11.x - 18, geom.h - 10);
+  }
+
+  function drawMarqueeBox(ctx, colors) {
+    if (!state.marquee) return;
+    var x = Math.min(state.marquee.x0, state.marquee.x1);
+    var y = Math.min(state.marquee.y0, state.marquee.y1);
+    var w = Math.abs(state.marquee.x1 - state.marquee.x0);
+    var h = Math.abs(state.marquee.y1 - state.marquee.y0);
+    if (w < 2 && h < 2) return;
+    ctx.save();
+    ctx.fillStyle = "rgba(91, 154, 255, 0.14)";
+    ctx.fillRect(x, y, w, h);
+    if (ctx.setLineDash) ctx.setLineDash([4, 3]);
+    ctx.strokeStyle = colors.accent;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x, y, w, h);
+    ctx.restore();
+  }
+
+  function drawSpeedGraph(ctx, geom, colors, thickness) {
+    var sp = curveEngine.sampleSpeedCurve(state.curve, 96);
+    var maxSpd = Math.max(2.0, sp.maxSpeed * 1.15);
+    var bounds = { minY: 0, maxY: maxSpd };
+    var p00 = toPx(0, 0, geom, bounds);
+    var p10 = toPx(1, 0, geom, bounds);
+
+    ctx.strokeStyle = colors.borderSoft;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (var g = 0; g <= 4; g++) {
+      var x = PAD_X + (g / 4) * geom.innerW;
+      ctx.moveTo(x, PAD_TOP);
+      ctx.lineTo(x, geom.h - PAD_BOT);
+      var y = PAD_TOP + (g / 4) * geom.innerH;
+      ctx.moveTo(PAD_X, y);
+      ctx.lineTo(PAD_X + geom.innerW, y);
+    }
+    ctx.stroke();
+    ctx.strokeStyle = colors.border;
+    ctx.strokeRect(PAD_X, PAD_TOP, geom.innerW, geom.innerH);
+
+    // Highlight 0x baseline when Snap Limites is ON
+    if (state.config.clampGraphBounds) {
+      ctx.save();
+      ctx.strokeStyle = colors.accent;
+      ctx.globalAlpha = 0.45;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(p00.x, p00.y);
+      ctx.lineTo(p10.x, p10.y);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.beginPath();
+    ctx.moveTo(p00.x, p00.y);
+    for (var i = 0; i < sp.samples.length; i++) {
+      var pt = toPx(sp.samples[i].t, sp.samples[i].speed, geom, bounds);
+      ctx.lineTo(pt.x, pt.y);
+    }
+    ctx.lineTo(p10.x, p10.y);
+    ctx.closePath();
+    ctx.fillStyle = "rgba(91, 154, 255, 0.16)";
+    ctx.fill();
+
+    ctx.save();
+    if (state.config.curveStyle === "glow") {
+      ctx.shadowColor = colors.accent;
+      ctx.shadowBlur = 10;
+    }
+    ctx.strokeStyle = buildCurveStroke(ctx, p00, p10, colors);
+    ctx.lineWidth = thickness;
+    ctx.beginPath();
+    for (var j = 0; j < sp.samples.length; j++) {
+      var pt2 = toPx(sp.samples[j].t, sp.samples[j].speed, geom, bounds);
+      if (j === 0) ctx.moveTo(pt2.x, pt2.y);
+      else ctx.lineTo(pt2.x, pt2.y);
+    }
+    ctx.stroke();
+    ctx.restore();
+
+    var bez = state.curve.type === "bezier"
+      ? state.curve
+      : { type: "bezier", x1: 0.42, y1: 0, x2: 0.58, y2: 1 };
+    var sh = curveEngine.bezierToSpeedHandles(bez.x1, bez.y1, bez.x2, bez.y2);
+    var outPt = toPx(sh.outInfluence, clamp(Math.abs(sh.outSlope), 0, maxSpd), geom, bounds);
+    var inPt = toPx(1 - sh.inInfluence, clamp(Math.abs(sh.inSlope), 0, maxSpd), geom, bounds);
+
+    ctx.strokeStyle = colors.muted;
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(p00.x, p00.y);
+    ctx.lineTo(outPt.x, outPt.y);
+    ctx.moveTo(p10.x, p10.y);
+    ctx.lineTo(inPt.x, inPt.y);
+    ctx.stroke();
+
+    drawHandle(ctx, outPt.x, outPt.y, 6, colors.accent, colors.text, Boolean(state.selectedHandles.p1));
+    drawHandle(ctx, inPt.x, inPt.y, 6, colors.accent2, colors.text, Boolean(state.selectedHandles.p2));
+
+    drawMarqueeBox(ctx, colors);
+
+    // Live preview dot along speed curve (only while preview is actively playing)
+    if (state.previewActiveT !== null) {
+      var sIdx = clamp(Math.round(state.previewActiveT * (sp.samples.length - 1)), 0, sp.samples.length - 1);
+      var sPt = toPx(sp.samples[sIdx].t, sp.samples[sIdx].speed, geom, bounds);
+      drawHandle(ctx, sPt.x, sPt.y, 4.5, colors.warning || "#fbbf24", colors.text, false);
+    }
+
+    ctx.fillStyle = colors.muted;
+    ctx.font = "9.5px Poppins, Segoe UI, sans-serif";
+    ctx.fillText(maxSpd.toFixed(1) + "x", 3, PAD_TOP + 6);
+    ctx.fillText("0x", 10, p00.y + 3);
+  }
+
+  function drawHandle(ctx, x, y, r, fill, stroke, isSelected) {
+    if (isSelected) {
+      ctx.beginPath();
+      ctx.arc(x, y, r + 4, 0, Math.PI * 2);
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fillStyle = fill;
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = stroke;
+    ctx.stroke();
+  }
+
+  function drawSquareNode(ctx, x, y, half, fill, stroke) {
+    ctx.fillStyle = fill;
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(x - half, y - half, half * 2, half * 2);
+    ctx.strokeRect(x - half, y - half, half * 2, half * 2);
+  }
+
+  // ---- Graph Pointer Interaction ----
+  function hitDist(ax, ay, bx, by) {
+    var dx = ax - bx;
+    var dy = ay - by;
+    return Math.sqrt(dx * dx + dy * dy);
+  }
+
+  function getPointerPos(canvas, evt) {
+    var rect = canvas.getBoundingClientRect();
+    return { x: evt.clientX - rect.left, y: evt.clientY - rect.top };
+  }
+
+  function bindCanvasEvents() {
+    var canvas = document.getElementById("aq-canvas");
+    if (!canvas) return;
+
+    canvas.addEventListener("pointerdown", function (evt) {
+      if (evt.button === 2) return;
+      var pos = getPointerPos(canvas, evt);
+      var geom = getCanvasRect(canvas);
+      state.dragStartSnapshot = captureCurveSnapshot();
+      state.marquee = null;
+
+      if (state.mode === "speed") {
+        if (state.curve.type !== "bezier") {
+          state.curve = { type: "bezier", x1: 0.42, y1: 0, x2: 0.58, y2: 1 };
+        }
+        var sp = curveEngine.sampleSpeedCurve(state.curve, 64);
+        var maxSpd = Math.max(2.0, sp.maxSpeed * 1.15);
+        var sBounds = { minY: 0, maxY: maxSpd };
+        var sh = curveEngine.bezierToSpeedHandles(state.curve.x1, state.curve.y1, state.curve.x2, state.curve.y2);
+        var outPt = toPx(sh.outInfluence, clamp(Math.abs(sh.outSlope), 0, maxSpd), geom, sBounds);
+        var inPt = toPx(1 - sh.inInfluence, clamp(Math.abs(sh.inSlope), 0, maxSpd), geom, sBounds);
+        var hitOut = hitDist(pos.x, pos.y, outPt.x, outPt.y) <= 14;
+        var hitIn = hitDist(pos.x, pos.y, inPt.x, inPt.y) <= 14;
+        var sv0 = fromPx(pos.x, pos.y, geom, sBounds);
+
+        if (hitOut || hitIn) {
+          var leadSpeed = hitOut ? "out" : "in";
+          if (evt.shiftKey) {
+            if (hitOut) state.selectedHandles.p1 = !state.selectedHandles.p1;
+            else state.selectedHandles.p2 = !state.selectedHandles.p2;
+            syncGraphToolbarUI();
+            drawGraph();
+            return;
+          }
+          if (bothHandlesSelected()) {
+            state.drag = { kind: "speed-both", lead: leadSpeed, startSh: Object.assign({}, sh), startT: sv0.t, startY: sv0.y, maxSpd: maxSpd };
+          } else {
+            state.selectedHandles = { p1: hitOut, p2: hitIn };
+            state.drag = { kind: hitOut ? "speed-out" : "speed-in", maxSpd: maxSpd };
+            syncGraphToolbarUI();
+            drawGraph();
+          }
+        } else {
+          state.marquee = { x0: pos.x, y0: pos.y, x1: pos.x, y1: pos.y, maxSpd: maxSpd };
+          if (!evt.shiftKey) {
+            state.selectedHandles = { p1: false, p2: false };
+            syncGraphToolbarUI();
+          }
+          drawGraph();
+        }
+      } else if (state.curve.type === "bezier") {
+        var bBounds = getValueYBounds();
+        var h1 = toPx(state.curve.x1, state.curve.y1, geom, bBounds);
+        var h2 = toPx(state.curve.x2, state.curve.y2, geom, bBounds);
+        var hit1 = hitDist(pos.x, pos.y, h1.x, h1.y) <= 14;
+        var hit2 = hitDist(pos.x, pos.y, h2.x, h2.y) <= 14;
+        var bv0 = fromPx(pos.x, pos.y, geom, bBounds);
+
+        if (hit1 || hit2) {
+          if (evt.shiftKey) {
+            if (hit1) state.selectedHandles.p1 = !state.selectedHandles.p1;
+            else state.selectedHandles.p2 = !state.selectedHandles.p2;
+            syncGraphToolbarUI();
+            drawGraph();
+            return;
+          }
+          if (bothHandlesSelected()) {
+            state.drag = {
+              kind: "bez-both",
+              lead: hit1 ? "p1" : "p2",
+              startCurve: { x1: state.curve.x1, y1: state.curve.y1, x2: state.curve.x2, y2: state.curve.y2 },
+              startVal: bv0,
+              bounds: bBounds
+            };
+          } else {
+            state.selectedHandles = { p1: hit1, p2: hit2 };
+            state.drag = { kind: hit1 ? "bez-1" : "bez-2", bounds: bBounds };
+            syncGraphToolbarUI();
+            drawGraph();
+          }
+        } else {
+          state.marquee = { x0: pos.x, y0: pos.y, x1: pos.x, y1: pos.y, bounds: bBounds };
+          if (!evt.shiftKey) {
+            state.selectedHandles = { p1: false, p2: false };
+            syncGraphToolbarUI();
+          }
+          drawGraph();
+        }
+      } else if (state.curve.type === "multipoint" && state.curve.points) {
+        var mpBounds = getValueYBounds();
+        var pts = state.curve.points;
+        for (var i = 0; i < pts.length; i++) {
+          if (i > 0) {
+            var hpIn = toPx(pts[i].inX, pts[i].inY, geom, mpBounds);
+            if (hitDist(pos.x, pos.y, hpIn.x, hpIn.y) <= 10) {
+              state.drag = { kind: "mp-in", index: i, bounds: mpBounds };
+              break;
+            }
+          }
+          if (i < pts.length - 1) {
+            var hpOut = toPx(pts[i].outX, pts[i].outY, geom, mpBounds);
+            if (hitDist(pos.x, pos.y, hpOut.x, hpOut.y) <= 10) {
+              state.drag = { kind: "mp-out", index: i, bounds: mpBounds };
+              break;
+            }
+          }
+        }
+        if (!state.drag) {
+          for (var j = 1; j < pts.length - 1; j++) {
+            var ap = toPx(pts[j].x, pts[j].y, geom, mpBounds);
+            if (hitDist(pos.x, pos.y, ap.x, ap.y) <= 12) {
+              state.drag = { kind: "mp-anchor", index: j, bounds: mpBounds };
+              break;
+            }
+          }
+        }
+      }
+
+      if ((state.drag || state.marquee) && canvas.setPointerCapture) {
+        try { canvas.setPointerCapture(evt.pointerId); } catch (_e) {}
+      }
+    });
+
+    canvas.addEventListener("pointermove", function (evt) {
+      var pos = getPointerPos(canvas, evt);
+      var geom = getCanvasRect(canvas);
+
+      if (state.marquee) {
+        state.marquee.x1 = pos.x;
+        state.marquee.y1 = pos.y;
+        var minX = Math.min(state.marquee.x0, state.marquee.x1);
+        var maxX = Math.max(state.marquee.x0, state.marquee.x1);
+        var minY = Math.min(state.marquee.y0, state.marquee.y1);
+        var maxY = Math.max(state.marquee.y0, state.marquee.y1);
+        function insideBox(pt) {
+          return pt.x >= minX && pt.x <= maxX && pt.y >= minY && pt.y <= maxY;
+        }
+        if (state.mode === "speed" && state.curve.type === "bezier") {
+          var sBoundsM = { minY: 0, maxY: state.marquee.maxSpd || 2.0 };
+          var shM = curveEngine.bezierToSpeedHandles(state.curve.x1, state.curve.y1, state.curve.x2, state.curve.y2);
+          var outM = toPx(shM.outInfluence, clamp(Math.abs(shM.outSlope), 0, sBoundsM.maxY), geom, sBoundsM);
+          var inM = toPx(1 - shM.inInfluence, clamp(Math.abs(shM.inSlope), 0, sBoundsM.maxY), geom, sBoundsM);
+          state.selectedHandles = { p1: insideBox(outM), p2: insideBox(inM) };
+        } else if (state.curve.type === "bezier") {
+          var bBoundsM = state.marquee.bounds || getValueYBounds();
+          var h1M = toPx(state.curve.x1, state.curve.y1, geom, bBoundsM);
+          var h2M = toPx(state.curve.x2, state.curve.y2, geom, bBoundsM);
+          state.selectedHandles = { p1: insideBox(h1M), p2: insideBox(h2M) };
+        }
+        syncGraphToolbarUI();
+        drawGraph();
+        return;
+      }
+
+      if (!state.drag) return;
+      var snap = evt.shiftKey ? 0.05 : 0;
+      function maybeSnap(v) { return snap > 0 ? Math.round(v / snap) * snap : v; }
+
+      if (state.drag.kind === "bez-1" || state.drag.kind === "bez-2") {
+        var val = fromPx(pos.x, pos.y, geom, state.drag.bounds);
+        var nx = round4(clamp(maybeSnap(val.t), 0, 1));
+        var ny = round4(applyYClamp(maybeSnap(val.y)));
+        if (state.drag.kind === "bez-1") {
+          state.curve.x1 = nx;
+          state.curve.y1 = ny;
+        } else {
+          state.curve.x2 = nx;
+          state.curve.y2 = ny;
+        }
+      } else if (state.drag.kind === "bez-both") {
+        var curVal = fromPx(pos.x, pos.y, geom, state.drag.bounds);
+        var dx = curVal.t - state.drag.startVal.t;
+        var dy = curVal.y - state.drag.startVal.y;
+        var sc = state.drag.startCurve;
+        if (state.drag.lead === "p1") {
+          state.curve.x1 = round4(clamp(maybeSnap(sc.x1 + dx), 0, 1));
+          state.curve.x2 = round4(clamp(maybeSnap(sc.x2 - dx), 0, 1));
+          state.curve.y1 = round4(applyYClamp(maybeSnap(sc.y1 + dy)));
+          state.curve.y2 = round4(applyYClamp(maybeSnap(sc.y2 - dy)));
+        } else {
+          state.curve.x2 = round4(clamp(maybeSnap(sc.x2 + dx), 0, 1));
+          state.curve.x1 = round4(clamp(maybeSnap(sc.x1 - dx), 0, 1));
+          state.curve.y2 = round4(applyYClamp(maybeSnap(sc.y2 + dy)));
+          state.curve.y1 = round4(applyYClamp(maybeSnap(sc.y1 - dy)));
+        }
+      } else if (state.drag.kind === "speed-out" || state.drag.kind === "speed-in") {
+        var sBounds = { minY: 0, maxY: state.drag.maxSpd };
+        var sv = fromPx(pos.x, pos.y, geom, sBounds);
+        var curSh = curveEngine.bezierToSpeedHandles(state.curve.x1, state.curve.y1, state.curve.x2, state.curve.y2);
+        if (state.drag.kind === "speed-out") {
+          curSh.outInfluence = clamp(maybeSnap(sv.t), 0.05, 0.99);
+          curSh.outSlope = state.config.clampGraphBounds ? 0 : clamp(sv.y, 0, 6);
+        } else {
+          curSh.inInfluence = clamp(maybeSnap(1 - sv.t), 0.05, 0.99);
+          curSh.inSlope = state.config.clampGraphBounds ? 0 : clamp(sv.y, 0, 6);
+        }
+        state.curve = curveEngine.speedHandlesToBezier(curSh.outInfluence, curSh.outSlope, curSh.inInfluence, curSh.inSlope);
+      } else if (state.drag.kind === "speed-both") {
+        var sbBoth = { minY: 0, maxY: state.drag.maxSpd };
+        var svB = fromPx(pos.x, pos.y, geom, sbBoth);
+        var dT = svB.t - state.drag.startT;
+        var dY = svB.y - state.drag.startY;
+        var dInf = state.drag.lead === "out" ? dT : -dT;
+        var stSh = state.drag.startSh;
+        var newOutInf = clamp(maybeSnap(stSh.outInfluence + dInf), 0.05, 0.99);
+        var newInInf = clamp(maybeSnap(stSh.inInfluence + dInf), 0.05, 0.99);
+        var newOutSlp = state.config.clampGraphBounds ? 0 : clamp(stSh.outSlope + dY, 0, 6);
+        var newInSlp = state.config.clampGraphBounds ? 0 : clamp(stSh.inSlope + dY, 0, 6);
+        state.curve = curveEngine.speedHandlesToBezier(newOutInf, newOutSlp, newInInf, newInSlp);
+      } else if (state.curve.type === "multipoint" && state.curve.points) {
+        var mp = fromPx(pos.x, pos.y, geom, state.drag.bounds);
+        var pts = state.curve.points;
+        var idx = state.drag.index;
+        var p = pts[idx];
+        if (p) {
+          if (state.drag.kind === "mp-anchor" && idx > 0 && idx < pts.length - 1) {
+            var minX = pts[idx - 1].x + 0.02;
+            var maxX = pts[idx + 1].x - 0.02;
+            var targetX = round4(clamp(maybeSnap(mp.t), minX, maxX));
+            var targetY = round4(applyYClamp(maybeSnap(mp.y)));
+            var mdx = targetX - p.x;
+            var mdy = targetY - p.y;
+            p.x = targetX;
+            p.y = targetY;
+            p.inX = round4(clamp(p.inX + mdx, pts[idx - 1].x, targetX));
+            p.inY = round4(applyYClamp(p.inY + mdy));
+            p.outX = round4(clamp(p.outX + mdx, targetX, pts[idx + 1].x));
+            p.outY = round4(applyYClamp(p.outY + mdy));
+          } else if (state.drag.kind === "mp-in" && idx > 0) {
+            p.inX = round4(clamp(mp.t, pts[idx - 1].x, p.x));
+            p.inY = round4(applyYClamp(mp.y));
+          } else if (state.drag.kind === "mp-out" && idx < pts.length - 1) {
+            p.outX = round4(clamp(mp.t, p.x, pts[idx + 1].x));
+            p.outY = round4(applyYClamp(mp.y));
+          }
+        }
+      }
+      state.activePresetMeta = null;
+      syncParamInputsFromCurve();
+      drawGraph();
+    });
+
+    canvas.addEventListener("pointerup", function () {
+      if (state.marquee) {
+        state.marquee = null;
+        syncGraphToolbarUI();
+        drawGraph();
+      }
+      if (state.drag) {
+        if (state.dragStartSnapshot && !snapshotsEqual(state.dragStartSnapshot, captureCurveSnapshot())) {
+          pushHistorySnapshot(state.dragStartSnapshot);
+        }
+        triggerPreviewBurst();
+      }
+      state.drag = null;
+      state.dragStartSnapshot = null;
+    });
+    canvas.addEventListener("pointercancel", function () {
+      state.marquee = null;
+      state.drag = null;
+      state.dragStartSnapshot = null;
+      drawGraph();
+    });
+
+    canvas.addEventListener("dblclick", function (evt) {
+      if (state.mode !== "multipoint" || state.curve.type !== "multipoint") return;
+      if (state.curve.points.length >= curveEngine.MAX_MULTIPOINT_ANCHORS) {
+        setStatus("Máximo de " + curveEngine.MAX_MULTIPOINT_ANCHORS + " pontos atingido.", "warn");
+        return;
+      }
+      pushHistorySnapshot(captureCurveSnapshot());
+      var pos = getPointerPos(canvas, evt);
+      var geom = getCanvasRect(canvas);
+      var bounds = getValueYBounds();
+      var v = fromPx(pos.x, pos.y, geom, bounds);
+      var nx = round4(clamp(v.t, 0.03, 0.97));
+      var ny = round4(clamp(v.y, -2, 3));
+      state.curve.points.push({
+        x: nx,
+        y: ny,
+        inX: round4(Math.max(0, nx - 0.08)),
+        inY: ny,
+        outX: round4(Math.min(1, nx + 0.08)),
+        outY: ny
+      });
+      var valid = curveEngine.validateCurve(state.curve);
+      if (valid.ok) state.curve = valid.value;
+      renderParamControls();
+      drawGraph();
+      triggerPreviewBurst();
+    });
+
+    canvas.addEventListener("contextmenu", function (evt) {
+      if (state.mode !== "multipoint" || state.curve.type !== "multipoint") return;
+      evt.preventDefault();
+      var pts = state.curve.points;
+      if (pts.length <= 3) {
+        setStatus("Multi-Ponto precisa de pelo menos 3 pontos.", "warn");
+        return;
+      }
+      var pos = getPointerPos(canvas, evt);
+      var geom = getCanvasRect(canvas);
+      var bounds = getValueYBounds();
+      for (var i = 1; i < pts.length - 1; i++) {
+        var ap = toPx(pts[i].x, pts[i].y, geom, bounds);
+        if (hitDist(pos.x, pos.y, ap.x, ap.y) <= 14) {
+          pushHistorySnapshot(captureCurveSnapshot());
+          pts.splice(i, 1);
+          renderParamControls();
+          drawGraph();
+          setStatus("Ponto removido.", "ok");
+          break;
+        }
+      }
+    });
+  }
+
+  // ---- Dynamic Curve Parameter Controls ----
+  function setMode(mode, skipHistory) {
+    if (!skipHistory && mode !== state.mode) {
+      pushHistorySnapshot(captureCurveSnapshot());
+    }
+    state.mode = mode;
+    Array.prototype.forEach.call(document.querySelectorAll(".aq-mode-btn"), function (b) {
+      b.classList.toggle("is-active", b.getAttribute("data-mode") === mode);
+    });
+    if (mode === "bezier" || mode === "speed") {
+      if (state.curve.type !== "bezier") {
+        state.curve = { type: "bezier", x1: 0.42, y1: 0, x2: 0.58, y2: 1 };
+      }
+    } else if (mode === "multipoint") {
+      if (state.curve.type !== "multipoint") {
+        state.curve = { type: "multipoint", points: curveEngine.defaultMultipoint() };
+      }
+    } else if (mode === "back") {
+      if (state.curve.type !== "back") {
+        state.curve = { type: "back", direction: "out", overshoot: 1.70158 };
+      }
+    } else if (mode === "bounce") {
+      if (state.curve.type !== "bounce") {
+        state.curve = { type: "bounce", direction: "out", bounces: 3, decay: 0.45 };
+      }
+    } else if (mode === "elastic") {
+      if (state.curve.type !== "elastic") {
+        state.curve = { type: "elastic", direction: "out", amplitude: 1.0, period: 0.3 };
+      }
+    }
+    renderParamControls();
+    drawGraph();
+    syncGraphToolbarUI();
+    triggerPreviewBurst();
+  }
+
+  function loadCurveIntoEditor(curve, presetMeta, silentBurst, skipHistory) {
+    var checked = curveEngine.validateCurve(curve);
+    if (!checked.ok) return;
+    if (!skipHistory && JSON.stringify(checked.value) !== JSON.stringify(state.curve)) {
+      pushHistorySnapshot(captureCurveSnapshot());
+    }
+    state.curve = JSON.parse(JSON.stringify(checked.value));
+    state.activePresetMeta = presetMeta || null;
+    if (state.curve.type === "linear") {
+      state.mode = "bezier";
+    } else {
+      state.mode = state.curve.type;
+    }
+    Array.prototype.forEach.call(document.querySelectorAll(".aq-mode-btn"), function (b) {
+      b.classList.toggle("is-active", b.getAttribute("data-mode") === state.mode);
+    });
+    renderParamControls();
+    drawGraph();
+    syncGraphToolbarUI();
+    if (!silentBurst) triggerPreviewBurst();
+  }
+
+  function renderParamControls() {
+    var box = document.getElementById("aq-param-controls");
+    if (!box) return;
+
+    if (state.mode === "speed" && state.curve.type === "bezier") {
+      var sh = curveEngine.bezierToSpeedHandles(state.curve.x1, state.curve.y1, state.curve.x2, state.curve.y2);
+      var outPct = clamp(Math.round(sh.outInfluence * 100), 1, 100);
+      var inPct = clamp(Math.round(sh.inInfluence * 100), 1, 100);
+      box.innerHTML =
+        "<div class=\"aq-controls-grid\">" +
+        "<label class=\"aq-field\">Saída (%)<input id=\"p-out-pct\" class=\"ttm-input\" type=\"number\" step=\"1\" min=\"1\" max=\"100\" value=\"" + outPct + "\"/></label>" +
+        "<label class=\"aq-field\">Vel. Saída<input id=\"p-out-slp\" class=\"ttm-input\" type=\"number\" step=\"0.1\" min=\"0\" max=\"6\" value=\"" + sh.outSlope.toFixed(2) + "\"/></label>" +
+        "<label class=\"aq-field\">Entrada (%)<input id=\"p-in-pct\" class=\"ttm-input\" type=\"number\" step=\"1\" min=\"1\" max=\"100\" value=\"" + inPct + "\"/></label>" +
+        "<label class=\"aq-field\">Vel. Entrada<input id=\"p-in-slp\" class=\"ttm-input\" type=\"number\" step=\"0.1\" min=\"0\" max=\"6\" value=\"" + sh.inSlope.toFixed(2) + "\"/></label>" +
+        "</div>";
+      ["p-out-pct", "p-out-slp", "p-in-pct", "p-in-slp"].forEach(function (id) {
+        var el = document.getElementById(id);
+        if (!el) return;
+        el.addEventListener("input", function () {
+          recordBurstEditHistory();
+          var elOutPct = document.getElementById("p-out-pct");
+          var elOutSlp = document.getElementById("p-out-slp");
+          var elInPct = document.getElementById("p-in-pct");
+          var elInSlp = document.getElementById("p-in-slp");
+          var nextOutPct = clamp(parseFloat(elOutPct.value) || 1, 1, 100);
+          var nextInPct = clamp(parseFloat(elInPct.value) || 1, 1, 100);
+          var nextOutSlp = state.config.clampGraphBounds ? 0 : clamp(parseFloat(elOutSlp.value) || 0, 0, 6);
+          var nextInSlp = state.config.clampGraphBounds ? 0 : clamp(parseFloat(elInSlp.value) || 0, 0, 6);
+
+          if (bothHandlesSelected()) {
+            if (id === "p-out-pct") { nextInPct = nextOutPct; elInPct.value = String(Math.round(nextOutPct)); }
+            else if (id === "p-in-pct") { nextOutPct = nextInPct; elOutPct.value = String(Math.round(nextInPct)); }
+            else if (id === "p-out-slp") { nextInSlp = nextOutSlp; elInSlp.value = nextOutSlp.toFixed(2); }
+            else if (id === "p-in-slp") { nextOutSlp = nextInSlp; elOutSlp.value = nextInSlp.toFixed(2); }
+          }
+          state.curve = curveEngine.speedHandlesToBezier(
+            nextOutPct / 100,
+            nextOutSlp,
+            nextInPct / 100,
+            nextInSlp
+          );
+          state.activePresetMeta = null;
+          drawGraph();
+          triggerPreviewBurst();
+        });
+      });
+      return;
+    }
+
+    if (state.curve.type === "bezier" || state.curve.type === "linear") {
+      var bx1 = state.curve.type === "bezier" ? state.curve.x1 : 0;
+      var by1 = state.curve.type === "bezier" ? state.curve.y1 : 0;
+      var bx2 = state.curve.type === "bezier" ? state.curve.x2 : 1;
+      var by2 = state.curve.type === "bezier" ? state.curve.y2 : 1;
+      var x1Pct = clamp(Math.round(bx1 * 100), 0, 100);
+      var x2Pct = clamp(Math.round((1 - bx2) * 100), 0, 100);
+      var yMin = state.config.clampGraphBounds ? "0" : "-2";
+      var yMax = state.config.clampGraphBounds ? "1" : "3";
+      box.innerHTML =
+        "<div class=\"aq-controls-grid\">" +
+        "<label class=\"aq-field\">Saída (%)<input id=\"p-x1-pct\" class=\"ttm-input\" type=\"number\" step=\"1\" min=\"0\" max=\"100\" value=\"" + x1Pct + "\"/></label>" +
+        "<label class=\"aq-field\">Y1<input id=\"p-y1\" class=\"ttm-input\" type=\"number\" step=\"0.05\" min=\"" + yMin + "\" max=\"" + yMax + "\" value=\"" + by1.toFixed(2) + "\"/></label>" +
+        "<label class=\"aq-field\">Entrada (%)<input id=\"p-x2-pct\" class=\"ttm-input\" type=\"number\" step=\"1\" min=\"0\" max=\"100\" value=\"" + x2Pct + "\"/></label>" +
+        "<label class=\"aq-field\">Y2<input id=\"p-y2\" class=\"ttm-input\" type=\"number\" step=\"0.05\" min=\"" + yMin + "\" max=\"" + yMax + "\" value=\"" + by2.toFixed(2) + "\"/></label>" +
+        "</div>";
+      ["p-x1-pct", "p-y1", "p-x2-pct", "p-y2"].forEach(function (id) {
+        var el = document.getElementById(id);
+        if (!el) return;
+        el.addEventListener("input", function () {
+          recordBurstEditHistory();
+          var elX1Pct = document.getElementById("p-x1-pct");
+          var elY1 = document.getElementById("p-y1");
+          var elX2Pct = document.getElementById("p-x2-pct");
+          var elY2 = document.getElementById("p-y2");
+          var nextX1Pct = clamp(parseFloat(elX1Pct.value), 0, 100);
+          var nextX2Pct = clamp(parseFloat(elX2Pct.value), 0, 100);
+          if (isNaN(nextX1Pct)) nextX1Pct = 0;
+          if (isNaN(nextX2Pct)) nextX2Pct = 0;
+
+          if (bothHandlesSelected()) {
+            if (id === "p-x1-pct") { nextX2Pct = nextX1Pct; elX2Pct.value = String(Math.round(nextX1Pct)); }
+            else if (id === "p-x2-pct") { nextX1Pct = nextX2Pct; elX1Pct.value = String(Math.round(nextX2Pct)); }
+          }
+          var rawY1 = parseFloat(elY1.value);
+          var rawY2 = parseFloat(elY2.value);
+          var nextY1 = state.config.clampGraphBounds ? clamp(isNaN(rawY1) ? 0 : rawY1, 0, 1) : (isNaN(rawY1) ? 0 : rawY1);
+          var nextY2 = state.config.clampGraphBounds ? clamp(isNaN(rawY2) ? 1 : rawY2, 0, 1) : (isNaN(rawY2) ? 1 : rawY2);
+          var v = curveEngine.validateCurve({
+            type: "bezier",
+            x1: nextX1Pct / 100,
+            y1: nextY1,
+            x2: 1 - (nextX2Pct / 100),
+            y2: nextY2
+          });
+          if (v.ok) {
+            state.curve = v.value;
+            state.activePresetMeta = null;
+            drawGraph();
+            triggerPreviewBurst();
+          }
+        });
+      });
+      return;
+    }
+
+    if (state.curve.type === "multipoint") {
+      box.innerHTML =
+        "<div class=\"aq-row\">" +
+        "<span class=\"ttm-muted\" style=\"font-size:10.5px\">Pontos: <strong style=\"color:var(--ttm-text)\">" + state.curve.points.length + "</strong> / " + curveEngine.MAX_MULTIPOINT_ANCHORS + "</span>" +
+        "<div class=\"aq-row-tight\">" +
+        "<button type=\"button\" class=\"ttm-btn aq-btn-sm\" id=\"btn-mp-add\">+ Ponto no Meio</button>" +
+        "<button type=\"button\" class=\"ttm-btn aq-btn-sm\" id=\"btn-mp-reset\">Resetar</button>" +
+        "</div></div>";
+      var addBtn = document.getElementById("btn-mp-add");
+      if (addBtn) {
+        addBtn.addEventListener("click", function () {
+          if (state.curve.points.length >= curveEngine.MAX_MULTIPOINT_ANCHORS) return;
+          pushHistorySnapshot(captureCurveSnapshot());
+          var pts = state.curve.points;
+          var bestGap = 0;
+          var bestIdx = 0;
+          for (var i = 0; i < pts.length - 1; i++) {
+            var gap = pts[i + 1].x - pts[i].x;
+            if (gap > bestGap) { bestGap = gap; bestIdx = i; }
+          }
+          var midX = round4((pts[bestIdx].x + pts[bestIdx + 1].x) * 0.5);
+          var midY = round4(curveEngine.evaluateCurve(state.curve, midX));
+          pts.splice(bestIdx + 1, 0, {
+            x: midX, y: midY,
+            inX: round4(midX - bestGap * 0.16), inY: midY,
+            outX: round4(midX + bestGap * 0.16), outY: midY
+          });
+          renderParamControls();
+          drawGraph();
+          triggerPreviewBurst();
+        });
+      }
+      var resetBtn = document.getElementById("btn-mp-reset");
+      if (resetBtn) {
+        resetBtn.addEventListener("click", function () {
+          pushHistorySnapshot(captureCurveSnapshot());
+          state.curve = { type: "multipoint", points: curveEngine.defaultMultipoint() };
+          renderParamControls();
+          drawGraph();
+          triggerPreviewBurst();
+        });
+      }
+      return;
+    }
+
+    var dirSelectHtml =
+      "<label class=\"aq-field\">Direção<select id=\"p-dir\" class=\"ttm-select\">" +
+      "<option value=\"out\"" + (state.curve.direction === "out" ? " selected" : "") + ">Out (Chegada)</option>" +
+      "<option value=\"in\"" + (state.curve.direction === "in" ? " selected" : "") + ">In (Saída)</option>" +
+      "<option value=\"inOut\"" + (state.curve.direction === "inOut" ? " selected" : "") + ">In Out</option>" +
+      "</select></label>";
+
+    if (state.curve.type === "back") {
+      box.innerHTML =
+        "<div class=\"aq-grid-2\">" + dirSelectHtml +
+        "<label class=\"aq-field\">Overshoot (<span id=\"lbl-back-s\">" + state.curve.overshoot.toFixed(2) + "</span>)" +
+        "<div class=\"aq-slider-row\"><input id=\"p-back-s\" type=\"range\" min=\"0.2\" max=\"5\" step=\"0.05\" value=\"" + state.curve.overshoot + "\"/></div></label></div>";
+      document.getElementById("p-dir").addEventListener("change", function (e) {
+        pushHistorySnapshot(captureCurveSnapshot());
+        state.curve.direction = e.target.value; state.activePresetMeta = null; drawGraph(); triggerPreviewBurst();
+      });
+      document.getElementById("p-back-s").addEventListener("input", function (e) {
+        recordBurstEditHistory();
+        state.curve.overshoot = parseFloat(e.target.value);
+        document.getElementById("lbl-back-s").textContent = state.curve.overshoot.toFixed(2);
+        state.activePresetMeta = null; drawGraph(); triggerPreviewBurst();
+      });
+      return;
+    }
+
+    if (state.curve.type === "bounce") {
+      box.innerHTML =
+        "<div class=\"aq-controls-grid-3\">" + dirSelectHtml +
+        "<label class=\"aq-field\">Quiques (<span id=\"lbl-bnc-n\">" + state.curve.bounces + "</span>)" +
+        "<input id=\"p-bnc-n\" type=\"range\" min=\"1\" max=\"7\" step=\"1\" value=\"" + state.curve.bounces + "\"/></label>" +
+        "<label class=\"aq-field\">Decaimento (<span id=\"lbl-bnc-d\">" + state.curve.decay.toFixed(2) + "</span>)" +
+        "<input id=\"p-bnc-d\" type=\"range\" min=\"0.15\" max=\"0.85\" step=\"0.05\" value=\"" + state.curve.decay + "\"/></label></div>";
+      document.getElementById("p-dir").addEventListener("change", function (e) {
+        pushHistorySnapshot(captureCurveSnapshot());
+        state.curve.direction = e.target.value; state.activePresetMeta = null; drawGraph(); triggerPreviewBurst();
+      });
+      document.getElementById("p-bnc-n").addEventListener("input", function (e) {
+        recordBurstEditHistory();
+        state.curve.bounces = parseInt(e.target.value, 10);
+        document.getElementById("lbl-bnc-n").textContent = String(state.curve.bounces);
+        state.activePresetMeta = null; drawGraph(); triggerPreviewBurst();
+      });
+      document.getElementById("p-bnc-d").addEventListener("input", function (e) {
+        recordBurstEditHistory();
+        state.curve.decay = parseFloat(e.target.value);
+        document.getElementById("lbl-bnc-d").textContent = state.curve.decay.toFixed(2);
+        state.activePresetMeta = null; drawGraph(); triggerPreviewBurst();
+      });
+      return;
+    }
+
+    if (state.curve.type === "elastic") {
+      box.innerHTML =
+        "<div class=\"aq-controls-grid-3\">" + dirSelectHtml +
+        "<label class=\"aq-field\">Amplitude (<span id=\"lbl-el-a\">" + state.curve.amplitude.toFixed(2) + "</span>)" +
+        "<input id=\"p-el-a\" type=\"range\" min=\"0.8\" max=\"2.5\" step=\"0.05\" value=\"" + state.curve.amplitude + "\"/></label>" +
+        "<label class=\"aq-field\">Período (<span id=\"lbl-el-p\">" + state.curve.period.toFixed(2) + "</span>)" +
+        "<input id=\"p-el-p\" type=\"range\" min=\"0.1\" max=\"1.0\" step=\"0.05\" value=\"" + state.curve.period + "\"/></label></div>";
+      document.getElementById("p-dir").addEventListener("change", function (e) {
+        pushHistorySnapshot(captureCurveSnapshot());
+        state.curve.direction = e.target.value; state.activePresetMeta = null; drawGraph(); triggerPreviewBurst();
+      });
+      document.getElementById("p-el-a").addEventListener("input", function (e) {
+        recordBurstEditHistory();
+        state.curve.amplitude = parseFloat(e.target.value);
+        document.getElementById("lbl-el-a").textContent = state.curve.amplitude.toFixed(2);
+        state.activePresetMeta = null; drawGraph(); triggerPreviewBurst();
+      });
+      document.getElementById("p-el-p").addEventListener("input", function (e) {
+        recordBurstEditHistory();
+        state.curve.period = parseFloat(e.target.value);
+        document.getElementById("lbl-el-p").textContent = state.curve.period.toFixed(2);
+        state.activePresetMeta = null; drawGraph(); triggerPreviewBurst();
+      });
+    }
+  }
+
+  function syncParamInputsFromCurve() {
+    if (state.mode === "speed" && state.curve.type === "bezier") {
+      var sh = curveEngine.bezierToSpeedHandles(state.curve.x1, state.curve.y1, state.curve.x2, state.curve.y2);
+      var op = document.getElementById("p-out-pct");
+      var os = document.getElementById("p-out-slp");
+      var ip = document.getElementById("p-in-pct");
+      var is = document.getElementById("p-in-slp");
+      if (op) op.value = String(clamp(Math.round(sh.outInfluence * 100), 1, 100));
+      if (os) os.value = sh.outSlope.toFixed(2);
+      if (ip) ip.value = String(clamp(Math.round(sh.inInfluence * 100), 1, 100));
+      if (is) is.value = sh.inSlope.toFixed(2);
+    } else if (state.curve.type === "bezier") {
+      var x1p = document.getElementById("p-x1-pct");
+      var y1 = document.getElementById("p-y1");
+      var x2p = document.getElementById("p-x2-pct");
+      var y2 = document.getElementById("p-y2");
+      if (x1p) x1p.value = String(clamp(Math.round(state.curve.x1 * 100), 0, 100));
+      if (y1) y1.value = state.curve.y1.toFixed(2);
+      if (x2p) x2p.value = String(clamp(Math.round((1 - state.curve.x2) * 100), 0, 100));
+      if (y2) y2.value = state.curve.y2.toFixed(2);
+    }
+  }
+
+  // ---- Zero-Idle-CPU GPU-Composited Motion Preview ----
+  function updatePreviewToggleIcon() {
+    var ico = document.getElementById("ico-preview-state");
+    if (!ico) return;
+    ico.innerHTML = state.previewContinuous
+      ? "<rect x=\"6\" y=\"5\" width=\"4\" height=\"14\"/><rect x=\"14\" y=\"5\" width=\"4\" height=\"14\"/>"
+      : "<polygon points=\"6 4 20 12 6 20 6 4\"/>";
+  }
+
+  function stopPreview(resetToStart) {
+    state.previewContinuous = false;
+    state.previewUntilTs = 0;
+    state.previewActiveT = null;
+    if (state.previewRafId && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(state.previewRafId);
+    }
+    state.previewRafId = 0;
+    updatePreviewToggleIcon();
+    if (resetToStart) {
+      var dot = document.getElementById("aq-preview-dot");
+      var fill = document.getElementById("aq-preview-fill");
+      if (dot && dot.style) dot.style.transform = "translateX(0px)";
+      if (fill && fill.style) fill.style.transform = "scaleX(0)";
+    }
+    drawGraph();
+  }
+
+  function triggerPreviewBurst() {
+    if (!state.config.showPreviewBar) return;
+    if (state.activeTab !== "graph") return;
+    if (typeof document.visibilityState === "string" && document.visibilityState !== "visible") return;
+    var now = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
+    state.previewStartTs = now;
+    if (!state.previewContinuous) {
+      state.previewUntilTs = now + state.previewDurMs + 120;
+    }
+    if (!state.previewRafId && typeof requestAnimationFrame === "function") {
+      state.previewRafId = requestAnimationFrame(previewTick);
+    }
+  }
+
+  function previewTick(now) {
+    state.previewRafId = 0;
+    if (state.activeTab !== "graph") {
+      stopPreview(true);
+      return;
+    }
+    if (typeof document.visibilityState === "string" && document.visibilityState !== "visible") {
+      stopPreview(true);
+      return;
+    }
+    var keepRunning = state.previewContinuous || now < state.previewUntilTs;
+    if (!keepRunning) {
+      stopPreview(true);
+      return;
+    }
+    var cycle = state.previewDurMs + 280;
+    var elapsed = Math.max(0, (now - state.previewStartTs)) % cycle;
+    var t = Math.min(1, elapsed / state.previewDurMs);
+    var p = curveEngine.evaluateCurve(state.curve, t);
+    state.previewActiveT = t;
+
+    var dot = document.getElementById("aq-preview-dot");
+    var fill = document.getElementById("aq-preview-fill");
+    if (dot && dot.style) {
+      var track = dot.parentNode;
+      var tw = (track && track.clientWidth) ? Math.max(40, track.clientWidth - 28) : 200;
+      dot.style.transform = "translateX(" + (p * tw).toFixed(1) + "px)";
+    }
+    if (fill && fill.style) {
+      fill.style.transform = "scaleX(" + clamp(p, 0, 1).toFixed(3) + ")";
+    }
+    drawGraph();
+    if (typeof requestAnimationFrame === "function") {
+      state.previewRafId = requestAnimationFrame(previewTick);
+    }
+  }
+
+  // ---- Mini-Timeline Inspection & Smart Span Grouping ----
+  function rebuildLogicalSpans(clips) {
+    var allSpans = [];
+    var tol = 0.06;
+    var frameDur = 1 / ((state.seq && state.seq.fps > 0) ? state.seq.fps : 30);
+    for (var c = 0; c < clips.length; c++) {
+      var clip = clips[c];
+      var props = clip.properties || [];
+      for (var p = 0; p < props.length; p++) {
+        var prop = props[p];
+        var keys = prop.keys || [];
+        var saved = STORE
+          ? STORE.findBakedSpansForProperty(clip.clipUid, prop.compMatchName, prop.propDisplayName)
+          : [];
+        var propSpans = [];
+        var usedEndIdx = -1;
+        for (var i = 0; i < keys.length - 1; i++) {
+          if (i < usedEndIdx) continue;
+          var kA = keys[i];
+          var matched = null;
+          for (var s = 0; s < saved.length; s++) {
+            var sv = saved[s];
+            if (Math.abs(kA.timeSec - sv.startSec) <= tol) {
+              for (var j = i + 1; j < keys.length; j++) {
+                if (Math.abs(keys[j].timeSec - sv.endSec) <= tol) {
+                  matched = { saved: sv, endIdx: j };
+                  break;
+                }
+              }
+              if (matched) break;
+            }
+          }
+          var spanObj;
+          if (matched) {
+            var sliceKeys = keys.slice(i, matched.endIdx + 1);
+            spanObj = {
+              id: clip.clipUid + "|" + prop.compIndex + "|" + prop.propIndex + "|" + matched.saved.startTicks + "|" + matched.saved.endTicks,
+              clipUid: clip.clipUid,
+              clipName: clip.name,
+              clipInSec: clip.inPointSec,
+              clipDurationSec: clip.durationSec,
+              compIndex: prop.compIndex,
+              compMatchName: prop.compMatchName,
+              compDisplayName: prop.compDisplayName,
+              compLabel: prop.compLabel,
+              propIndex: prop.propIndex,
+              propDisplayName: prop.propDisplayName,
+              propLabel: prop.propLabel,
+              startSec: matched.saved.startSec,
+              endSec: matched.saved.endSec,
+              startTicks: matched.saved.startTicks,
+              endTicks: matched.saved.endTicks,
+              startRelSec: Math.max(0, matched.saved.startSec - clip.inPointSec),
+              endRelSec: Math.min(clip.durationSec, matched.saved.endSec - clip.inPointSec),
+              startValue: matched.saved.startValue,
+              endValue: matched.saved.endValue,
+              isBaked: true,
+              externalBaked: false,
+              bakedCurve: matched.saved.curve,
+              badge: matched.saved.presetName || curveEngine.describeCurve(matched.saved.curve),
+              rawGhost: curveEngine.normalizeRawKeyframesToCurvePoints(sliceKeys),
+              absStartSec: clip.startSec + Math.max(0, matched.saved.startSec - clip.inPointSec),
+              absEndSec: clip.startSec + Math.max(0, matched.saved.endSec - clip.inPointSec)
+            };
+            usedEndIdx = matched.endIdx;
+            i = matched.endIdx - 1;
+          } else {
+            var extEnd = (typeof curveEngine.detectExternalBakedSpanEnd === "function")
+              ? curveEngine.detectExternalBakedSpanEnd(keys, i, frameDur)
+              : -1;
+            if (extEnd !== -1) {
+              var kEnd = keys[extEnd];
+              var extSlice = keys.slice(i, extEnd + 1);
+              spanObj = {
+                id: clip.clipUid + "|" + prop.compIndex + "|" + prop.propIndex + "|" + kA.ticks + "|" + kEnd.ticks,
+                clipUid: clip.clipUid,
+                clipName: clip.name,
+                clipInSec: clip.inPointSec,
+                clipDurationSec: clip.durationSec,
+                compIndex: prop.compIndex,
+                compMatchName: prop.compMatchName,
+                compDisplayName: prop.compDisplayName,
+                compLabel: prop.compLabel,
+                propIndex: prop.propIndex,
+                propDisplayName: prop.propDisplayName,
+                propLabel: prop.propLabel,
+                startSec: kA.timeSec,
+                endSec: kEnd.timeSec,
+                startTicks: kA.ticks,
+                endTicks: kEnd.ticks,
+                startRelSec: Math.max(0, kA.relSec),
+                endRelSec: Math.min(clip.durationSec, kEnd.relSec),
+                startValue: kA.value,
+                endValue: kEnd.value,
+                isBaked: true,
+                externalBaked: true,
+                bakedCurve: null,
+                badge: "Externo (" + extSlice.length + "kf)",
+                rawGhost: curveEngine.normalizeRawKeyframesToCurvePoints(extSlice),
+                absStartSec: clip.startSec + Math.max(0, kA.relSec),
+                absEndSec: clip.startSec + Math.max(0, kEnd.relSec)
+              };
+              usedEndIdx = extEnd;
+              i = extEnd - 1;
+            } else {
+              var kB = keys[i + 1];
+              spanObj = {
+                id: clip.clipUid + "|" + prop.compIndex + "|" + prop.propIndex + "|" + kA.ticks + "|" + kB.ticks,
+                clipUid: clip.clipUid,
+                clipName: clip.name,
+                clipInSec: clip.inPointSec,
+                clipDurationSec: clip.durationSec,
+                compIndex: prop.compIndex,
+                compMatchName: prop.compMatchName,
+                compDisplayName: prop.compDisplayName,
+                compLabel: prop.compLabel,
+                propIndex: prop.propIndex,
+                propDisplayName: prop.propDisplayName,
+                propLabel: prop.propLabel,
+                startSec: kA.timeSec,
+                endSec: kB.timeSec,
+                startTicks: kA.ticks,
+                endTicks: kB.ticks,
+                startRelSec: Math.max(0, kA.relSec),
+                endRelSec: Math.min(clip.durationSec, kB.relSec),
+                startValue: kA.value,
+                endValue: kB.value,
+                isBaked: false,
+                externalBaked: false,
+                bakedCurve: null,
+                badge: "",
+                rawGhost: curveEngine.normalizeRawKeyframesToCurvePoints([kA, kB]),
+                absStartSec: clip.startSec + Math.max(0, kA.relSec),
+                absEndSec: clip.startSec + Math.max(0, kB.relSec)
+              };
+            }
+          }
+          propSpans.push(spanObj);
+          allSpans.push(spanObj);
+        }
+        prop._logicalSpans = propSpans;
+      }
+    }
+    state.spans = allSpans;
+    var nextSel = {};
+    var kept = 0;
+    for (var k = 0; k < allSpans.length; k++) {
+      if (state.selectedSpanIds[allSpans[k].id]) {
+        nextSel[allSpans[k].id] = true;
+        kept++;
+      }
+    }
+    if (kept === 0) {
+      for (var m = 0; m < allSpans.length; m++) nextSel[allSpans[m].id] = true;
+    }
+    state.selectedSpanIds = nextSel;
+  }
+
+  function renderMiniTimeline() {
+    var list = document.getElementById("aq-timeline-list");
+    var summary = document.getElementById("aq-sel-summary");
+    if (!list) return;
+
+    var selectedCount = 0;
+    for (var i = 0; i < state.spans.length; i++) {
+      if (state.selectedSpanIds[state.spans[i].id]) selectedCount++;
+    }
+    if (summary) {
+      summary.textContent = state.clips.length + " clipe(s) · " + selectedCount + "/" + state.spans.length + " trecho(s)";
+    }
+
+    if (state.clips.length === 0) {
+      list.innerHTML = "<div class=\"aq-timeline-empty\">Nenhum clipe selecionado na timeline do Premiere Pro.</div>";
+      updateActiveSpanPill();
+      return;
+    }
+
+    var frag = document.createDocumentFragment();
+    for (var c = 0; c < state.clips.length; c++) {
+      var clip = state.clips[c];
+      var block = document.createElement("div");
+      block.className = "aq-clip-block";
+
+      var head = document.createElement("div");
+      head.className = "aq-clip-head";
+      head.innerHTML =
+        "<span style=\"overflow:hidden;text-overflow:ellipsis;white-space:nowrap\">" + escapeHtml(clip.name) +
+        (clip.isAdjustmentLayer ? " <span class=\"ttm-badge\" style=\"font-size:9px\">Ajuste</span>" : "") +
+        "</span>" +
+        "<span class=\"ttm-muted\" style=\"font-weight:400;font-size:10px\">" + formatTimeShort(clip.durationSec) + "</span>";
+      block.appendChild(head);
+
+      var props = clip.properties || [];
+      if (props.length === 0) {
+        var emptyP = document.createElement("div");
+        emptyP.className = "aq-prop-row";
+        emptyP.innerHTML = "<span class=\"ttm-muted\" style=\"font-size:10.5px\">Sem keyframes numéricos animados neste clipe.</span>";
+        block.appendChild(emptyP);
+      } else {
+        for (var p = 0; p < props.length; p++) {
+          var prop = props[p];
+          var row = document.createElement("div");
+          row.className = "aq-prop-row";
+
+          var lbl = document.createElement("div");
+          lbl.className = "aq-prop-label";
+          lbl.title = prop.compLabel + " · " + prop.propLabel;
+          lbl.innerHTML = "<strong>" + escapeHtml(prop.propLabel) + "</strong><br/><span>" + escapeHtml(prop.compLabel) + "</span>";
+          row.appendChild(lbl);
+
+          var track = document.createElement("div");
+          track.className = "aq-prop-track";
+          var dur = Math.max(0.01, clip.durationSec);
+          var spans = prop._logicalSpans || [];
+
+          for (var s = 0; s < spans.length; s++) {
+            (function (sp) {
+              var leftPct = clamp((sp.startRelSec / dur) * 100, 0, 99);
+              var widthPct = clamp(((sp.endRelSec - sp.startRelSec) / dur) * 100, 4, 100 - leftPct);
+              var bar = document.createElement("button");
+              bar.type = "button";
+              bar.className = "aq-span-bar" +
+                (sp.isBaked ? " is-baked" : "") +
+                (state.selectedSpanIds[sp.id] ? " is-selected" : "");
+              bar.style.left = leftPct + "%";
+              bar.style.width = widthPct + "%";
+              bar.title = sp.compLabel + " · " + sp.propLabel + " (" + formatTimeShort(sp.startRelSec) + " → " + formatTimeShort(sp.endRelSec) + ")" + (sp.isBaked ? " — " + sp.badge : "");
+              bar.textContent = sp.isBaked ? sp.badge : "";
+              bar.addEventListener("click", function (evt) {
+                if (evt && (evt.ctrlKey || evt.metaKey || evt.shiftKey)) {
+                  if (state.selectedSpanIds[sp.id]) delete state.selectedSpanIds[sp.id];
+                  else state.selectedSpanIds[sp.id] = true;
+                } else {
+                  state.selectedSpanIds = {};
+                  state.selectedSpanIds[sp.id] = true;
+                }
+                if (sp.isBaked && sp.bakedCurve) {
+                  loadCurveIntoEditor(sp.bakedCurve, { name: sp.badge });
+                } else {
+                  drawGraph();
+                }
+                renderMiniTimeline();
+              });
+              track.appendChild(bar);
+
+              var d1 = document.createElement("div");
+              d1.className = "aq-kf-diamond";
+              d1.style.left = leftPct + "%";
+              d1.title = "Ir para " + formatTimeShort(sp.absStartSec);
+              d1.addEventListener("click", function (evt) {
+                if (evt && evt.stopPropagation) evt.stopPropagation();
+                evalHost("jumpPlayhead", { timeSec: sp.absStartSec });
+              });
+              track.appendChild(d1);
+
+              if (s === spans.length - 1) {
+                var d2 = document.createElement("div");
+                d2.className = "aq-kf-diamond";
+                d2.style.left = clamp(leftPct + widthPct, 1, 100) + "%";
+                d2.title = "Ir para " + formatTimeShort(sp.absEndSec);
+                d2.addEventListener("click", function (evt) {
+                  if (evt && evt.stopPropagation) evt.stopPropagation();
+                  evalHost("jumpPlayhead", { timeSec: sp.absEndSec });
+                });
+                track.appendChild(d2);
+              }
+            })(spans[s]);
+          }
+          row.appendChild(track);
+          block.appendChild(row);
+        }
+      }
+      frag.appendChild(block);
+    }
+
+    list.innerHTML = "";
+    list.appendChild(frag);
+    updateActiveSpanPill();
+  }
+
+  function refreshSelection(fromLiveSync) {
+    return evalHost("inspectSelectedClips").then(function (res) {
+      if (!res || !res.ok || !res.data) {
+        updateLiveBadge(true);
+        if (!fromLiveSync) {
+          setStatus((res && res.error) || "Erro ao ler clipes selecionados.", "err");
+        }
+        return;
+      }
+      updateLiveBadge(false);
+      state.seq = {
+        fps: res.data.fps || 30,
+        timebase: res.data.timebase || String(Math.round(curveEngine.TICKS_PER_SEC / 30)),
+        playheadSec: res.data.playheadSec || 0,
+        sequenceName: res.data.sequenceName || "",
+        skippedTimeRemapping: Boolean(res.data.skippedTimeRemapping)
+      };
+      var seqInfo = document.getElementById("aq-seq-info");
+      if (seqInfo) {
+        seqInfo.textContent = (state.seq.sequenceName || "Sem sequência") + " · " + state.seq.fps + " fps";
+      }
+      state.clips = res.data.clips || [];
+      rebuildLogicalSpans(state.clips);
+      renderMiniTimeline();
+      updateSpanCacheLabel();
+
+      // Live-sync graph when switching onto an already-eased span
+      var activeSp = getActiveSpan();
+      if (fromLiveSync && activeSp && activeSp.isBaked && activeSp.bakedCurve) {
+        loadCurveIntoEditor(activeSp.bakedCurve, { name: activeSp.badge }, true, true);
+      } else {
+        drawGraph();
+      }
+
+      if (state.seq.skippedTimeRemapping) {
+        setStatus("Seleção atualizada. Aviso: Time Remapping foi ignorado na v1.0.", "warn");
+      } else if (state.spans.length > 0) {
+        setStatus("Pronto: " + state.spans.length + " trecho(s) animado(s) detectado(s).", "ok");
+      } else if (state.clips.length > 0) {
+        setStatus("Clipe selecionado sem 2+ keyframes numéricos animados.", "warn");
+      } else {
+        setStatus("Selecione clipes com keyframes na timeline do Premiere Pro.", "");
+      }
+    });
+  }
+
+  // ---- Non-overlapping Live Selection Poll ----
+  function stopLiveSync() {
+    if (state.pollTimer) {
+      clearInterval(state.pollTimer);
+      state.pollTimer = 0;
+    }
+  }
+
+  function pollSelectionDigest() {
+    if (state.pollInFlight || state.drag || state.applying) return;
+    if (state.config.liveSyncMode === "manual") return;
+    if (typeof document.visibilityState === "string" && document.visibilityState !== "visible") return;
+    if (typeof window === "undefined" || !window.__adobe_cep__) return;
+
+    state.pollInFlight = true;
+    evalHost("getSelectionDigest").then(function (res) {
+      state.pollInFlight = false;
+      if (!res || !res.ok || !res.data) return;
+      var nextDigest = String(res.data.digest || "");
+      if (nextDigest !== state.lastDigest) {
+        state.lastDigest = nextDigest;
+        refreshSelection(true);
+      }
+    }, function () {
+      state.pollInFlight = false;
+    });
+  }
+
+  function startLiveSync() {
+    stopLiveSync();
+    updateLiveBadge(false);
+    if (state.config.liveSyncMode === "manual") return;
+    var intervalMs = state.config.liveSyncMode === "eco" ? 1000 : 500;
+    state.pollTimer = setInterval(pollSelectionDigest, intervalMs);
+  }
+
+  function getSelectedModeAndDensity() {
+    var sel = document.getElementById("sel-apply-mode");
+    var raw = sel ? sel.value : "smart_bake:1frame";
+    var parts = raw.split(":");
+    return {
+      applyMode: parts[0] === "native_bezier" ? "native_bezier" : "smart_bake",
+      density: parts[1] || "1frame"
+    };
+  }
+
+  function applyCurveToSelectedSpans(curveToApply, metaOverride, forceMode) {
+    var selected = [];
+    for (var i = 0; i < state.spans.length; i++) {
+      if (state.selectedSpanIds[state.spans[i].id]) selected.push(state.spans[i]);
+    }
+    if (selected.length === 0) {
+      setStatus("Selecione pelo menos um trecho na Mini-Timeline.", "warn");
+      return;
+    }
+    var md = getSelectedModeAndDensity();
+    var mode = forceMode || md.applyMode;
+    if (mode === "unbake" && typeof curveEngine.mergeContiguousSpansForUnbake === "function") {
+      selected = curveEngine.mergeContiguousSpansForUnbake(selected);
+    }
+    var fps = state.seq.fps || 30;
+    var timebaseTicks = Number(state.seq.timebase) || Math.round(curveEngine.TICKS_PER_SEC / fps);
+    var operations = [];
+    var records = [];
+    var firstWarning = null;
+
+    for (var s = 0; s < selected.length; s++) {
+      var sp = selected[s];
+      if (mode === "unbake" || mode === "native_bezier") {
+        operations.push({
+          clipUid: sp.clipUid,
+          compIndex: sp.compIndex,
+          compMatchName: sp.compMatchName,
+          compDisplayName: sp.compDisplayName,
+          propIndex: sp.propIndex,
+          propDisplayName: sp.propDisplayName,
+          startSec: sp.startSec,
+          endSec: sp.endSec,
+          startTicks: sp.startTicks,
+          endTicks: sp.endTicks,
+          startValue: sp.startValue,
+          endValue: sp.endValue,
+          mode: mode
+        });
+        records.push({ unbake: true, span: sp });
+      } else {
+        var baked = curveEngine.bakeSpanKeyframes(sp, curveToApply, {
+          fps: fps,
+          timebaseTicks: timebaseTicks,
+          density: md.density,
+          maxKeys: state.config.maxKeysPerSpan || 600
+        });
+        if (!baked.ok) {
+          setStatus("Trecho ignorado: " + baked.error, "warn");
+          continue;
+        }
+        if (baked.warning && !firstWarning) firstWarning = baked.warning;
+        operations.push({
+          clipUid: sp.clipUid,
+          compIndex: sp.compIndex,
+          compMatchName: sp.compMatchName,
+          compDisplayName: sp.compDisplayName,
+          propIndex: sp.propIndex,
+          propDisplayName: sp.propDisplayName,
+          startSec: sp.startSec,
+          endSec: sp.endSec,
+          startTicks: sp.startTicks,
+          endTicks: sp.endTicks,
+          startValue: sp.startValue,
+          endValue: sp.endValue,
+          mode: "smart_bake",
+          keys: baked.keys
+        });
+        records.push({ unbake: false, span: sp, baked: baked });
+      }
+    }
+
+    if (operations.length === 0) return;
+    state.applying = true;
+    evalHost("applyBakedSpans", { operations: operations }).then(function (res) {
+      state.applying = false;
+      if (!res || !res.ok) {
+        setStatus((res && res.error) || "Erro ao aplicar curva no Premiere.", "err");
+        return;
+      }
+      var meta = metaOverride || state.activePresetMeta;
+      if (STORE) {
+        for (var r = 0; r < records.length; r++) {
+          var rec = records[r];
+          if (rec.unbake) {
+            STORE.removeBakedSpan(
+              rec.span.clipUid,
+              rec.span.compMatchName,
+              rec.span.propDisplayName,
+              rec.span.startSec,
+              rec.span.endSec
+            );
+          } else {
+            STORE.recordBakedSpan({
+              clipUid: rec.span.clipUid,
+              compMatchName: rec.span.compMatchName,
+              propDisplayName: rec.span.propDisplayName,
+              startSec: rec.span.startSec,
+              endSec: rec.span.endSec,
+              startTicks: rec.span.startTicks,
+              endTicks: rec.span.endTicks,
+              startValue: rec.span.startValue,
+              endValue: rec.span.endValue,
+              curve: rec.baked.curve,
+              presetId: meta && meta.id ? meta.id : "",
+              presetName: meta && meta.name ? meta.name : curveEngine.describeCurve(rec.baked.curve),
+              density: md.density
+            });
+          }
+        }
+      }
+      var label = mode === "unbake"
+        ? "Limpo (Linear) em " + res.data.appliedSpans + " trecho(s)."
+        : (mode === "native_bezier"
+          ? "Bézier nativo aplicado em " + res.data.appliedSpans + " trecho(s)."
+          : "Aplicado em " + res.data.appliedSpans + " trecho(s) (" + res.data.writtenKeys + " keyframes).");
+      setStatus(firstWarning ? (label + " " + firstWarning) : label, firstWarning ? "warn" : "ok");
+      state.lastDigest = "";
+      refreshSelection(false);
+    });
+  }
+
+  // ---- Modular Layout & Augustinus-Style Preset Banks/Slots ----
+  function getTotalSlotCount() {
+    var total = 0;
+    for (var i = 0; i < state.slotBanks.length; i++) {
+      var b = state.slotBanks[i];
+      if (b && Array.isArray(b.slots)) total += b.slots.length;
+    }
+    return total;
+  }
+
+  function suggestCurveCode(name, curve) {
+    if (searchHelper && typeof searchHelper.suggestSlotCode === "function" && name) {
+      var sc = String(searchHelper.suggestSlotCode(name) || "").trim();
+      if (sc) return sc.slice(0, 6).toUpperCase();
+    }
+    var cleaned = String(name || "").replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
+    if (cleaned.length >= 2) return cleaned.slice(0, 4);
+    var t = (curve && curve.type) ? String(curve.type).toUpperCase().slice(0, 4) : "CURV";
+    return t;
+  }
+
+  function applyModularLayout() {
+    var cfg = state.config;
+    var view = cfg.presetsViewMode || "compact";
+    var compactBody = document.getElementById("aq-presets-compact-body");
+    var expandedBody = document.getElementById("aq-presets-expanded-body");
+    if (compactBody) compactBody.style.display = (view === "compact" || view === "both") ? "" : "none";
+    if (expandedBody) expandedBody.style.display = (view === "expanded" || view === "both") ? "" : "none";
+
+    Array.prototype.forEach.call(document.querySelectorAll(".aq-pview-btn"), function (btn) {
+      btn.classList.toggle("is-active", btn.getAttribute("data-pview") === view);
+    });
+
+    var cols = clamp(parseInt(cfg.slotsPerRow, 10) || 6, 3, 9);
+    var slotsGrid = document.getElementById("aq-slots-grid");
+    if (slotsGrid && slotsGrid.style && slotsGrid.style.setProperty) {
+      slotsGrid.style.setProperty("--aq-slot-cols", String(cols));
+    }
+
+    var previewBar = document.getElementById("aq-preview-bar");
+    if (previewBar) previewBar.style.display = cfg.showPreviewBar === false ? "none" : "";
+
+    var timelineCard = document.getElementById("aq-timeline-card");
+    if (timelineCard) timelineCard.style.display = cfg.showMiniTimeline === false ? "none" : "";
+
+    var stack = document.getElementById("aq-graph-dock-stack");
+    if (stack && stack.classList) {
+      stack.classList.toggle("is-timeline-first", cfg.dockOrder === "timeline_first");
+    }
+
+    var clickModeBtn = document.getElementById("btn-slot-click-mode");
+    if (clickModeBtn) {
+      var isApply = cfg.slotClickAction === "apply";
+      clickModeBtn.textContent = isApply ? "1x: Aplicar" : "1x: Carregar";
+      clickModeBtn.classList.toggle("is-active", isApply);
+    }
+
+    var editToggle = document.getElementById("btn-slot-edit-toggle");
+    if (editToggle) editToggle.classList.toggle("is-active", Boolean(state.slotEditorOpen));
+    var editorBox = document.getElementById("aq-slot-editor");
+    if (editorBox) editorBox.style.display = state.slotEditorOpen ? "" : "none";
+  }
+
+  function saveSlotBanksToStore() {
+    if (!STORE) return true;
+    var r = STORE.saveSlotBanks({ banks: state.slotBanks });
+    if (!r.ok) {
+      setStatus(r.error, "err");
+      return false;
+    }
+    state.slotBanks = r.value.banks;
+    return true;
+  }
+
+  function populateSlotPresetSelect() {
+    var sel = document.getElementById("sel-slot-preset");
+    if (!sel) return;
+    var all = STORE ? STORE.listPresets() : (curveEngine.BUILTIN_PRESETS || []);
+    var prev = sel.value;
+    var html = "<option value=\"\">-- Escolher da biblioteca --</option>";
+    for (var i = 0; i < all.length; i++) {
+      var p = all[i];
+      html += "<option value=\"" + escapeHtml(p.id) + "\">" + escapeHtml(p.name) + " (" + escapeHtml(p.category) + ")</option>";
+    }
+    sel.innerHTML = html;
+    if (prev) sel.value = prev;
+  }
+
+  function syncSlotEditorFields() {
+    var bank = state.slotBanks[state.activeBank];
+    if (!bank) return;
+    var totalBadge = document.getElementById("aq-slot-total-badge");
+    if (totalBadge) totalBadge.textContent = getTotalSlotCount() + "/100 slots";
+    var bankNameInp = document.getElementById("inp-slot-bank-name");
+    if (bankNameInp) bankNameInp.value = bank.name || "";
+
+    var slotIdx = clamp(state.selectedSlotIdx, 0, Math.max(0, bank.slots.length - 1));
+    state.selectedSlotIdx = slotIdx;
+    var sl = bank.slots[slotIdx] || { code: "S1", label: "", presetId: "", empty: true, curve: null };
+    var numEl = document.getElementById("aq-edit-slot-num");
+    if (numEl) numEl.textContent = String(slotIdx + 1);
+    var codeInp = document.getElementById("inp-slot-code");
+    if (codeInp) codeInp.value = sl.code || ("S" + (slotIdx + 1));
+    var lblInp = document.getElementById("inp-slot-label");
+    if (lblInp) lblInp.value = sl.label || "";
+    populateSlotPresetSelect();
+    var selP = document.getElementById("sel-slot-preset");
+    if (selP) selP.value = sl.presetId || "";
+  }
+
+  function stepBankOrPage(dir) {
+    if (!state.slotBanks.length) return;
+    var cols = clamp(parseInt(state.config.slotsPerRow, 10) || 6, 3, 9);
+    var bank = state.slotBanks[state.activeBank];
+    var totalPages = Math.max(1, Math.ceil(((bank && bank.slots.length) || 1) / cols));
+    var nextPage = state.slotPage + dir;
+    if (nextPage >= 0 && nextPage < totalPages) {
+      state.slotPage = nextPage;
+      renderSlotBanks();
+      return;
+    }
+    var nextBank = (state.activeBank + dir + state.slotBanks.length) % state.slotBanks.length;
+    state.activeBank = nextBank;
+    var targetBank = state.slotBanks[nextBank];
+    var targetPages = Math.max(1, Math.ceil(((targetBank && targetBank.slots.length) || 1) / cols));
+    state.slotPage = dir > 0 ? 0 : (targetPages - 1);
+    state.selectedSlotIdx = 0;
+    saveAquinasPatch({ activeBankIndex: nextBank }, false);
+    renderSlotBanks();
+  }
+
+  function assignPresetToSlot(preset, bankIdx, slotIdx) {
+    var bi = clamp(bankIdx !== undefined ? bankIdx : state.activeBank, 0, Math.max(0, state.slotBanks.length - 1));
+    var bank = state.slotBanks[bi];
+    if (!bank || !preset) return;
+    var si = slotIdx;
+    if (si === undefined || si === null) {
+      si = clamp(state.selectedSlotIdx, 0, Math.max(0, bank.slots.length - 1));
+      if (!state.slotEditorOpen) {
+        for (var e = 0; e < bank.slots.length; e++) {
+          if (bank.slots[e].empty) { si = e; break; }
+        }
+      }
+    }
+    var code = suggestCurveCode(preset.name, preset.curve);
+    bank.slots[si] = {
+      code: code,
+      label: String(preset.name || "").slice(0, 64),
+      presetId: preset.id ? String(preset.id) : "",
+      empty: false,
+      curve: JSON.parse(JSON.stringify(preset.curve))
+    };
+    if (saveSlotBanksToStore()) {
+      state.activeBank = bi;
+      state.selectedSlotIdx = si;
+      renderSlotBanks();
+      setStatus("Slot #" + (si + 1) + " (" + bank.name + ") → " + preset.name, "ok");
+    }
+  }
+
+  function renderSlotBanks() {
+    var grid = document.getElementById("aq-slots-grid");
+    var dots = document.getElementById("aq-bank-dots");
+    var badge = document.getElementById("aq-slot-bank-badge");
+    var pageInfo = document.getElementById("aq-slot-page-info");
+    if (!grid) return;
+
+    var totalBanks = state.slotBanks.length || 1;
+    state.activeBank = clamp(state.activeBank, 0, totalBanks - 1);
+    var bank = state.slotBanks[state.activeBank] || { name: "Essenciais", slots: [] };
+    var cols = clamp(parseInt(state.config.slotsPerRow, 10) || 6, 3, 9);
+    var totalPages = Math.max(1, Math.ceil(Math.max(1, bank.slots.length) / cols));
+    state.slotPage = clamp(state.slotPage, 0, totalPages - 1);
+
+    if (badge) {
+      badge.textContent = "Banco " + (state.activeBank + 1) + "/" + totalBanks + " · " + bank.name;
+    }
+    if (pageInfo) {
+      if (totalPages > 1) {
+        pageInfo.style.display = "";
+        pageInfo.textContent = "Pág. " + (state.slotPage + 1) + "/" + totalPages;
+      } else {
+        pageInfo.style.display = "none";
+        pageInfo.textContent = "";
+      }
+    }
+
+    var startIdx = state.slotPage * cols;
+    var endIdx = Math.min(bank.slots.length, startIdx + cols);
+    var frag = document.createDocumentFragment();
+    for (var absIdxLoop = startIdx; absIdxLoop < endIdx; absIdxLoop++) {
+      (function (absIdx) {
+        var sl = bank.slots[absIdx] || null;
+        if (!sl) return;
+        var btn = document.createElement("button");
+        btn.type = "button";
+        var isEmpty = sl.empty || !sl.curve;
+        btn.className = "aq-slot-btn" +
+          (isEmpty ? " is-empty" : "") +
+          (state.slotEditorOpen && absIdx === state.selectedSlotIdx ? " is-editing" : "");
+        btn.title = isEmpty
+          ? ("Slot #" + (absIdx + 1) + " vazio — clique para vincular curva")
+          : ((sl.label || sl.code) + " — " + curveEngine.describeCurve(sl.curve) + " (Shift ou 2x clique: aplicar)");
+
+        var inner = "";
+        if (state.config.showSlotPreviews !== false && !isEmpty) {
+          var svgPath = curveEngine.buildCurveSvgPath(sl.curve, 54, 24, 3);
+          inner +=
+            "<svg class=\"aq-slot-svg\" viewBox=\"0 0 54 24\" preserveAspectRatio=\"none\" aria-hidden=\"true\">" +
+            "<line x1=\"3\" y1=\"21\" x2=\"51\" y2=\"3\" stroke=\"rgba(255,255,255,0.12)\" stroke-dasharray=\"2,2\"/>" +
+            "<path d=\"" + svgPath + "\" fill=\"none\" stroke=\"" + escapeHtml(state.themeColors.accent) + "\" stroke-width=\"1.8\" stroke-linecap=\"round\"/>" +
+            "</svg>";
+        }
+        inner += "<span class=\"aq-slot-code\">" + escapeHtml(isEmpty ? ("+" + (absIdx + 1)) : (sl.code || ("S" + (absIdx + 1)))) + "</span>";
+        if (state.config.showSlotPreviews === false || isEmpty) {
+          inner += "<span class=\"aq-slot-num\">" + String(absIdx + 1) + "</span>";
+        }
+        btn.innerHTML = inner;
+
+        btn.addEventListener("click", function (evt) {
+          state.selectedSlotIdx = absIdx;
+          if (state.slotEditorOpen) {
+            if (!isEmpty) loadCurveIntoEditor(sl.curve, { id: sl.presetId, name: sl.label || sl.code });
+            renderSlotBanks();
+            return;
+          }
+          if (isEmpty) {
+            state.slotEditorOpen = true;
+            applyModularLayout();
+            renderSlotBanks();
+            setStatus("Slot #" + (absIdx + 1) + " vazio selecionado. Salve uma curva ou escolha um preset.", "");
+            return;
+          }
+          loadCurveIntoEditor(sl.curve, { id: sl.presetId, name: sl.label || sl.code });
+          if (state.config.slotClickAction === "apply" || (evt && evt.shiftKey)) {
+            applyCurveToSelectedSpans(sl.curve, { id: sl.presetId, name: sl.label || sl.code });
+          } else {
+            setStatus("Slot #" + (absIdx + 1) + " carregado: " + (sl.label || sl.code), "ok");
+          }
+        });
+        btn.addEventListener("dblclick", function () {
+          if (isEmpty) return;
+          loadCurveIntoEditor(sl.curve, { id: sl.presetId, name: sl.label || sl.code });
+          applyCurveToSelectedSpans(sl.curve, { id: sl.presetId, name: sl.label || sl.code });
+        });
+        btn.addEventListener("contextmenu", function (evt) {
+          if (evt && evt.preventDefault) evt.preventDefault();
+          state.selectedSlotIdx = absIdx;
+          state.slotEditorOpen = true;
+          applyModularLayout();
+          renderSlotBanks();
+        });
+        frag.appendChild(btn);
+      })(absIdxLoop);
+    }
+    grid.innerHTML = "";
+    grid.appendChild(frag);
+
+    if (dots) {
+      var dFrag = document.createDocumentFragment();
+      for (var bi = 0; bi < totalBanks; bi++) {
+        (function (idx) {
+          var dot = document.createElement("button");
+          dot.type = "button";
+          dot.className = "aq-bank-dot" + (idx === state.activeBank ? " is-active" : "");
+          dot.title = state.slotBanks[idx].name + " (" + (idx + 1) + "/" + totalBanks + ")";
+          dot.addEventListener("click", function () {
+            state.activeBank = idx;
+            state.slotPage = 0;
+            state.selectedSlotIdx = 0;
+            saveAquinasPatch({ activeBankIndex: idx }, false);
+            renderSlotBanks();
+          });
+          dFrag.appendChild(dot);
+        })(bi);
+      }
+      dots.innerHTML = "";
+      dots.appendChild(dFrag);
+    }
+
+    if (state.slotEditorOpen) {
+      syncSlotEditorFields();
+    }
+  }
+
+  // ---- Cross-Plugin Send-to-Slot Popover (Aquinas & Augustinus) ----
+  function closeSendSlotPopover() {
+    state.sendPopover = null;
+    var pop = document.getElementById("aq-send-slot-popover");
+    if (pop) pop.style.display = "none";
+  }
+
+  function openSendSlotPopover(preset) {
+    if (!preset) return;
+    state.sendPopover = {
+      preset: preset,
+      target: "aquinas",
+      bankIndex: clamp(state.activeBank, 0, Math.max(0, state.slotBanks.length - 1))
+    };
+    var pop = document.getElementById("aq-send-slot-popover");
+    if (pop) pop.style.display = "";
+    renderSendSlotPopover();
+  }
+
+  function renderSendSlotPopover() {
+    var pop = document.getElementById("aq-send-slot-popover");
+    if (!pop || !state.sendPopover) return;
+    var sp = state.sendPopover;
+    var titleEl = document.getElementById("aq-send-popover-title");
+    if (titleEl) titleEl.textContent = "Enviar \"" + (sp.preset.name || "Curva") + "\" para Slot";
+
+    Array.prototype.forEach.call(document.querySelectorAll(".aq-pview-btn[data-slot-target]"), function (b) {
+      b.classList.toggle("is-active", b.getAttribute("data-slot-target") === sp.target);
+    });
+
+    var banks = [];
+    var hintEl = document.getElementById("aq-send-popover-hint");
+    if (sp.target === "augustinus") {
+      var augRes = (STORE && typeof STORE.getAugustinusSlotBanks === "function")
+        ? STORE.getAugustinusSlotBanks()
+        : { ok: false, error: "Augustinus indisponível.", banks: [] };
+      banks = augRes.banks || [];
+      if (hintEl) {
+        hintEl.textContent = augRes.ok
+          ? "Ao enviar para o Augustinus, a curva também é favoritada automaticamente."
+          : (augRes.error || "Não foi possível carregar os bancos do Augustinus.");
+      }
+    } else {
+      banks = state.slotBanks || [];
+      if (hintEl) hintEl.textContent = "Clique em qualquer slot do Aquinas para gravar esta curva.";
+    }
+
+    var bankSel = document.getElementById("sel-send-bank");
+    var grid = document.getElementById("aq-send-slot-grid");
+    if (!bankSel || !grid) return;
+
+    if (banks.length === 0) {
+      bankSel.innerHTML = "<option value=\"0\">Sem bancos</option>";
+      grid.innerHTML = "<div class=\"aq-timeline-empty\" style=\"grid-column:1/-1\">Nenhum banco encontrado.</div>";
+      return;
+    }
+
+    sp.bankIndex = clamp(sp.bankIndex, 0, banks.length - 1);
+    var optsHtml = "";
+    for (var bi = 0; bi < banks.length; bi++) {
+      optsHtml += "<option value=\"" + bi + "\"" + (bi === sp.bankIndex ? " selected" : "") + ">" +
+        escapeHtml("Banco " + (bi + 1) + "/" + banks.length + " · " + (banks[bi].name || ("Banco " + (bi + 1)))) +
+        "</option>";
+    }
+    bankSel.innerHTML = optsHtml;
+    bankSel.value = String(sp.bankIndex);
+
+    var bank = banks[sp.bankIndex];
+    var slots = (bank && Array.isArray(bank.slots)) ? bank.slots : [];
+    var frag = document.createDocumentFragment();
+    for (var si = 0; si < slots.length; si++) {
+      (function (slotIdx, sl) {
+        var isOccupied = sp.target === "augustinus"
+          ? Boolean(sl && sl.type && sl.type !== "EMPTY")
+          : Boolean(sl && !sl.empty && sl.curve);
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "aq-send-slot-btn" + (isOccupied ? " is-occupied" : "");
+        btn.title = isOccupied
+          ? ("Slot #" + (slotIdx + 1) + ": " + (sl.label || sl.code) + " (clique para substituir)")
+          : ("Slot #" + (slotIdx + 1) + " vazio");
+        var codeTxt = isOccupied ? (sl.code || ("S" + (slotIdx + 1))) : "Livre";
+        btn.innerHTML = "<span class=\"aq-send-slot-num\">#" + (slotIdx + 1) + "</span><span>" + escapeHtml(codeTxt) + "</span>";
+        btn.addEventListener("click", function () {
+          if (sp.target === "augustinus") {
+            if (!STORE || typeof STORE.assignPresetToAugustinusSlot !== "function") {
+              setStatus("Integração com Augustinus indisponível.", "err");
+              return;
+            }
+            var code = suggestCurveCode(sp.preset.name, sp.preset.curve).slice(0, 4);
+            var r = STORE.assignPresetToAugustinusSlot({
+              bankIndex: sp.bankIndex,
+              slotIndex: slotIdx,
+              preset: sp.preset,
+              code: code
+            });
+            if (!r.ok) {
+              setStatus(r.error, "err");
+              return;
+            }
+            dispatchCepEvent(PLUGIN_ID + ".presetsUpdated", { id: sp.preset.id, favorite: true });
+            dispatchCepEvent("com.totustuusmariae.augustinus.slotsUpdated", { source: PLUGIN_ID, targetId: r.targetId });
+            renderPresetsGrid();
+            renderHubBusCommands();
+            closeSendSlotPopover();
+            setStatus("Enviado para Augustinus · " + r.bankName + " · Slot #" + r.slotNumber + "!", "ok");
+          } else {
+            assignPresetToSlot(sp.preset, sp.bankIndex, slotIdx);
+            closeSendSlotPopover();
+          }
+        });
+        frag.appendChild(btn);
+      })(si, slots[si]);
+    }
+    grid.innerHTML = "";
+    grid.appendChild(frag);
+  }
+
+  // ---- Presets Library Grid ----
+  function renderPresetsGrid() {
+    var grid = document.getElementById("aq-presets-grid");
+    if (!grid || !STORE) return;
+    var all = STORE.listPresets();
+    var q = state.presetQuery.trim();
+    var cat = state.presetCategory;
+
+    var filtered = all.filter(function (p) {
+      if (cat === "CUSTOM" && p.builtin) return false;
+      if (cat === "FAV" && !p.favorite) return false;
+      if (cat !== "ALL" && cat !== "CUSTOM" && cat !== "FAV" && p.category !== cat) return false;
+      if (q) {
+        if (searchHelper && typeof searchHelper.scoreMatch === "function") {
+          return searchHelper.scoreMatch(q, p.name + " " + p.category) > 0;
+        }
+        return (p.name + " " + p.category).toLowerCase().indexOf(q.toLowerCase()) !== -1;
+      }
+      return true;
+    });
+
+    if (filtered.length === 0) {
+      grid.innerHTML = "<div class=\"aq-timeline-empty\" style=\"grid-column:1/-1\">Nenhum preset encontrado para este filtro.</div>";
+      return;
+    }
+
+    var frag = document.createDocumentFragment();
+    for (var i = 0; i < filtered.length; i++) {
+      (function (p) {
+        var card = document.createElement("div");
+        card.className = "aq-preset-card";
+        var svgPath = curveEngine.buildCurveSvgPath(p.curve, 90, 40, 6);
+        var starSvg = p.favorite
+          ? "<svg class=\"aq-ico aq-ico-sm\" viewBox=\"0 0 24 24\" fill=\"currentColor\"><polygon points=\"12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2\"/></svg>"
+          : "<svg class=\"aq-ico aq-ico-sm\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"><polygon points=\"12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2\"/></svg>";
+
+        card.innerHTML =
+          "<svg class=\"aq-preset-svg\" viewBox=\"0 0 90 40\" preserveAspectRatio=\"none\">" +
+          "<line x1=\"6\" y1=\"34\" x2=\"84\" y2=\"6\" stroke=\"rgba(255,255,255,0.12)\" stroke-dasharray=\"2,2\"/>" +
+          "<path d=\"" + svgPath + "\" fill=\"none\" stroke=\"" + escapeHtml(state.themeColors.accent) + "\" stroke-width=\"2\" stroke-linecap=\"round\"/>" +
+          "</svg>" +
+          "<div class=\"aq-preset-name\" title=\"" + escapeHtml(p.name) + "\">" + escapeHtml(p.name) + "</div>" +
+          "<div class=\"aq-preset-foot\">" +
+          "<span class=\"aq-preset-cat\">" + escapeHtml(p.category) + "</span>" +
+          "<div class=\"aq-row-tight\" style=\"gap:3px\">" +
+          "<button type=\"button\" class=\"aq-icon-btn js-send-slot\" title=\"Enviar para o slot ativo\"><svg class=\"aq-ico aq-ico-sm\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\"><rect x=\"3\" y=\"5\" width=\"18\" height=\"14\" rx=\"2\"/><path d=\"M12 9v6M9 12h6\"/></svg></button>" +
+          "<button type=\"button\" class=\"aq-icon-btn js-fav" + (p.favorite ? " is-fav" : "") + "\" title=\"Favoritar no Augustinus\">" + starSvg + "</button>" +
+          "<button type=\"button\" class=\"aq-icon-btn js-apply\" title=\"Aplicar direto nos trechos selecionados\"><svg class=\"aq-ico aq-ico-sm\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><polyline points=\"20 6 9 17 4 12\"/></svg></button>" +
+          (!p.builtin ? "<button type=\"button\" class=\"aq-icon-btn js-del\" title=\"Excluir preset\"><svg class=\"aq-ico aq-ico-sm\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"><polyline points=\"3 6 5 6 21 6\"/><path d=\"M19 6l-1 14H6L5 6\"/></svg></button>" : "") +
+          "</div></div>";
+
+        card.addEventListener("click", function () {
+          loadCurveIntoEditor(p.curve, p);
+          setStatus("Curva carregada: " + p.name, "ok");
+        });
+        var sendSlotBtn = card.querySelector(".js-send-slot");
+        if (sendSlotBtn) {
+          sendSlotBtn.addEventListener("click", function (evt) {
+            if (evt && evt.stopPropagation) evt.stopPropagation();
+            openSendSlotPopover(p);
+          });
+        }
+        card.querySelector(".js-fav").addEventListener("click", function (evt) {
+          if (evt && evt.stopPropagation) evt.stopPropagation();
+          var r = STORE.toggleFavorite(p.id);
+          if (r.ok) {
+            dispatchCepEvent(PLUGIN_ID + ".presetsUpdated", { id: p.id, favorite: r.favorite });
+            renderPresetsGrid();
+            renderHubBusCommands();
+          }
+        });
+        card.querySelector(".js-apply").addEventListener("click", function (evt) {
+          if (evt && evt.stopPropagation) evt.stopPropagation();
+          loadCurveIntoEditor(p.curve, p);
+          applyCurveToSelectedSpans(p.curve, p);
+        });
+        var delBtn = card.querySelector(".js-del");
+        if (delBtn) {
+          delBtn.addEventListener("click", function (evt) {
+            if (evt && evt.stopPropagation) evt.stopPropagation();
+            STORE.deleteCustomPreset(p.id);
+            dispatchCepEvent(PLUGIN_ID + ".presetsUpdated", { deleted: p.id });
+            renderPresetsGrid();
+            renderHubBusCommands();
+          });
+        }
+        frag.appendChild(card);
+      })(filtered[i]);
+    }
+    grid.innerHTML = "";
+    grid.appendChild(frag);
+  }
+
+  function renderHubBusCommands() {
+    var box = document.getElementById("aq-hub-cmd-list");
+    if (!box || !STORE) return;
+    var payload = STORE.buildHubBusPayload();
+    var cmds = payload.commands || [];
+    var html = "";
+    for (var i = 0; i < cmds.length; i++) {
+      html += "<div class=\"aq-list-item\"><span>" + escapeHtml(cmds[i].name) + "</span><span class=\"ttm-badge\" style=\"font-size:9px\">HUB</span></div>";
+    }
+    box.innerHTML = html;
+  }
+
+  function updateSpanCacheLabel() {
+    var el = document.getElementById("aq-span-cache-info");
+    if (el && STORE) {
+      el.textContent = "Spans salvos para re-edição: " + STORE.getBakedSpanCount();
+    }
+  }
+
+  function syncSettingsUIFromConfig() {
+    var cfg = state.config;
+    var map = [
+      ["cfg-max-keys", String(cfg.maxKeysPerSpan || 600)],
+      ["cfg-live-sync", cfg.liveSyncMode || "fast"],
+      ["cfg-ornament-style", cfg.ornamentStyle || "aquinas"],
+      ["cfg-grid-style", cfg.gridStyle || "golden"],
+      ["cfg-curve-thickness", String(cfg.curveThickness || 2.6)],
+      ["cfg-curve-style", cfg.curveStyle || "gradient"],
+      ["cfg-presets-view", cfg.presetsViewMode || "compact"],
+      ["cfg-slots-cols", String(cfg.slotsPerRow || 6)],
+      ["cfg-slot-click", cfg.slotClickAction || "load"],
+      ["cfg-dock-order", cfg.dockOrder || "presets_first"],
+      ["cfg-art-graph", cfg.screenArtGraph || "assets/art-aquinas.jpg"],
+      ["cfg-art-presets", cfg.screenArtPresets || "assets/art-augustine.jpg"],
+      ["cfg-art-settings", cfg.screenArtSettings || "assets/art-mary.jpg"]
+    ];
+    for (var i = 0; i < map.length; i++) {
+      var el = document.getElementById(map[i][0]);
+      if (el) el.value = map[i][1];
+    }
+    var ov = document.getElementById("cfg-speed-overlay");
+    if (ov) ov.checked = Boolean(cfg.showSpeedOverlay);
+    var spPrev = document.getElementById("cfg-slot-previews");
+    if (spPrev) spPrev.checked = cfg.showSlotPreviews !== false;
+    var barPrev = document.getElementById("cfg-show-preview-bar");
+    if (barPrev) barPrev.checked = cfg.showPreviewBar !== false;
+    var mtChk = document.getElementById("cfg-show-mini-timeline");
+    if (mtChk) mtChk.checked = cfg.showMiniTimeline !== false;
+    var cbChk = document.getElementById("cfg-clamp-bounds");
+    if (cbChk) cbChk.checked = Boolean(cfg.clampGraphBounds);
+    var selMode = document.getElementById("sel-apply-mode");
+    if (selMode) {
+      selMode.value = cfg.applyMode === "native_bezier"
+        ? "native_bezier:1frame"
+        : ((cfg.applyMode || "smart_bake") + ":" + (cfg.density || "1frame"));
+    }
+  }
+
+  function saveAquinasPatch(patch, redrawVisuals) {
+    if (!STORE) {
+      Object.assign(state.config, patch);
+      if (redrawVisuals) applyHubTheme();
+      return;
+    }
+    var r = STORE.saveConfig(patch);
+    if (!r.ok) {
+      setStatus(r.error, "err");
+      return;
+    }
+    state.config = r.value;
+    if (redrawVisuals) applyHubTheme();
+  }
+
+  function switchTab(name) {
+    state.activeTab = name;
+    Array.prototype.forEach.call(document.querySelectorAll(".aq-tab[data-tab]"), function (b) {
+      b.classList.toggle("ttm-btn-active", b.getAttribute("data-tab") === name);
+    });
+    Array.prototype.forEach.call(document.querySelectorAll(".aq-section"), function (sec) {
+      sec.classList.toggle("is-active", sec.id === "tab-" + name);
+    });
+    updateTabArtwork(name);
+    if (name === "graph") {
+      applyModularLayout();
+      drawGraph();
+      renderSlotBanks();
+      renderPresetsGrid();
+    } else if (name === "settings") {
+      stopPreview(true);
+      renderHubBusCommands();
+      updateSpanCacheLabel();
+      syncSettingsUIFromConfig();
+    }
+  }
+
+  function bindUIEvents() {
+    document.addEventListener("click", function (evt) {
+      var btn = evt.target && evt.target.closest ? evt.target.closest(".ttm-btn") : null;
+      if (btn && themeEngine && typeof themeEngine.spawnRipple === "function") {
+        themeEngine.spawnRipple(btn, evt);
+      }
+    });
+
+    // Keyboard Undo / Redo (guarded against text inputs)
+    document.addEventListener("keydown", function (evt) {
+      if (!evt || !(evt.ctrlKey || evt.metaKey) || evt.altKey) return;
+      var target = evt.target;
+      var targetId = (target && target.id) ? String(target.id) : "";
+      if (TEXT_INPUT_IDS[targetId]) return;
+      var k = String(evt.key || "").toLowerCase();
+      if (k === "z" && evt.shiftKey) {
+        if (evt.preventDefault) evt.preventDefault();
+        performRedo();
+      } else if (k === "z") {
+        if (evt.preventDefault) evt.preventDefault();
+        performUndo();
+      } else if (k === "y") {
+        if (evt.preventDefault) evt.preventDefault();
+        performRedo();
+      }
+    });
+
+    Array.prototype.forEach.call(document.querySelectorAll(".aq-tab[data-tab]"), function (b) {
+      b.addEventListener("click", function () { switchTab(b.getAttribute("data-tab")); });
+    });
+
+    var presetsShortcut = document.getElementById("btn-tab-presets-shortcut");
+    if (presetsShortcut) {
+      presetsShortcut.addEventListener("click", function () {
+        if (state.config.presetsViewMode === "collapsed") {
+          saveAquinasPatch({ presetsViewMode: "expanded" }, false);
+        }
+        switchTab("graph");
+        var dock = document.getElementById("aq-presets-dock");
+        if (dock && typeof dock.scrollIntoView === "function") {
+          dock.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      });
+    }
+
+    Array.prototype.forEach.call(document.querySelectorAll(".aq-mode-btn"), function (b) {
+      b.addEventListener("click", function () { setMode(b.getAttribute("data-mode")); });
+    });
+
+    // Graph toolbar controls
+    var linkBtn = document.getElementById("btn-link-handles");
+    if (linkBtn) {
+      linkBtn.addEventListener("click", function () {
+        var next = !bothHandlesSelected();
+        state.selectedHandles = { p1: next, p2: next };
+        syncGraphToolbarUI();
+        drawGraph();
+        setStatus(next ? "2 alças vinculadas: arraste ou ajuste % para acelerar/desacelerar uniformemente." : "Alças independentes.", "");
+      });
+    }
+    var clampBtn = document.getElementById("btn-clamp-bounds");
+    if (clampBtn) {
+      clampBtn.addEventListener("click", function () {
+        var nextClamp = !state.config.clampGraphBounds;
+        if (nextClamp && state.curve.type === "bezier" && (state.curve.y1 < 0 || state.curve.y1 > 1 || state.curve.y2 < 0 || state.curve.y2 > 1)) {
+          pushHistorySnapshot(captureCurveSnapshot());
+        }
+        saveAquinasPatch({ clampGraphBounds: nextClamp }, false);
+        if (nextClamp && state.curve.type === "bezier") {
+          state.curve.y1 = clamp(state.curve.y1, 0, 1);
+          state.curve.y2 = clamp(state.curve.y2, 0, 1);
+        }
+        renderParamControls();
+        syncGraphToolbarUI();
+        syncSettingsUIFromConfig();
+        drawGraph();
+        setStatus(nextClamp ? "Snap Limites ativado (linhas 0.0 e 1.0 travadas)." : "Snap Limites desligado (alças livres).", "");
+      });
+    }
+    var modeHelpBtn = document.getElementById("btn-mode-help");
+    if (modeHelpBtn) {
+      modeHelpBtn.addEventListener("click", function () {
+        var box = document.getElementById("aq-mode-help-box");
+        if (!box) return;
+        var open = box.style.display === "none";
+        box.style.display = open ? "" : "none";
+        modeHelpBtn.classList.toggle("is-active", open);
+      });
+    }
+    var undoBtn = document.getElementById("btn-undo");
+    if (undoBtn) undoBtn.addEventListener("click", function () { performUndo(); });
+    var redoBtn = document.getElementById("btn-redo");
+    if (redoBtn) redoBtn.addEventListener("click", function () { performRedo(); });
+
+    // Fixed Preview Play/Pause (stops immediately, zero mouseenter re-trigger)
+    document.getElementById("btn-preview-toggle").addEventListener("click", function () {
+      if (state.previewContinuous || state.previewRafId !== 0) {
+        stopPreview(true);
+      } else {
+        state.previewContinuous = true;
+        state.previewUntilTs = 0;
+        var now = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
+        state.previewStartTs = now;
+        updatePreviewToggleIcon();
+        if (typeof requestAnimationFrame === "function") {
+          state.previewRafId = requestAnimationFrame(previewTick);
+        }
+      }
+    });
+    document.getElementById("sel-preview-dur").addEventListener("change", function (e) {
+      state.previewDurMs = parseInt(e.target.value, 10) || 1000;
+      triggerPreviewBurst();
+    });
+
+    document.getElementById("btn-apply-curve").addEventListener("click", function () {
+      applyCurveToSelectedSpans(state.curve, state.activePresetMeta);
+    });
+    document.getElementById("btn-unbake").addEventListener("click", function () {
+      applyCurveToSelectedSpans({ type: "linear" }, { id: "linear", name: "Linear" }, "unbake");
+    });
+    document.getElementById("btn-copy-curve").addEventListener("click", function () {
+      state.clipboardCurve = JSON.parse(JSON.stringify(state.curve));
+      setStatus("Curva copiada: " + curveEngine.describeCurve(state.curve), "ok");
+    });
+    document.getElementById("btn-paste-curve").addEventListener("click", function () {
+      if (!state.clipboardCurve) {
+        setStatus("Nenhuma curva copiada ainda.", "warn");
+        return;
+      }
+      loadCurveIntoEditor(state.clipboardCurve, null);
+      setStatus("Curva colada no editor.", "ok");
+    });
+    document.getElementById("sel-apply-mode").addEventListener("change", function () {
+      var md = getSelectedModeAndDensity();
+      saveAquinasPatch({ applyMode: md.applyMode, density: md.density }, false);
+    });
+
+    // Send-to-Slot Popover controls (Aquinas + Augustinus)
+    var closePopBtn = document.getElementById("btn-close-send-popover");
+    if (closePopBtn) closePopBtn.addEventListener("click", closeSendSlotPopover);
+    Array.prototype.forEach.call(document.querySelectorAll(".aq-pview-btn[data-slot-target]"), function (b) {
+      b.addEventListener("click", function () {
+        if (!state.sendPopover) return;
+        state.sendPopover.target = b.getAttribute("data-slot-target") === "augustinus" ? "augustinus" : "aquinas";
+        state.sendPopover.bankIndex = 0;
+        renderSendSlotPopover();
+      });
+    });
+    var sendBankSel = document.getElementById("sel-send-bank");
+    if (sendBankSel) {
+      sendBankSel.addEventListener("change", function (e) {
+        if (!state.sendPopover) return;
+        state.sendPopover.bankIndex = parseInt(e.target.value, 10) || 0;
+        renderSendSlotPopover();
+      });
+    }
+
+    // Modular Presets Dock controls
+    Array.prototype.forEach.call(document.querySelectorAll(".aq-pview-btn[data-pview]"), function (b) {
+      b.addEventListener("click", function () {
+        var view = b.getAttribute("data-pview");
+        saveAquinasPatch({ presetsViewMode: view }, false);
+        applyModularLayout();
+        syncSettingsUIFromConfig();
+        if (view === "expanded" || view === "both") renderPresetsGrid();
+        if (view === "compact" || view === "both") renderSlotBanks();
+      });
+    });
+    var slotClickBtn = document.getElementById("btn-slot-click-mode");
+    if (slotClickBtn) {
+      slotClickBtn.addEventListener("click", function () {
+        var next = state.config.slotClickAction === "apply" ? "load" : "apply";
+        saveAquinasPatch({ slotClickAction: next }, false);
+        applyModularLayout();
+        syncSettingsUIFromConfig();
+        setStatus(next === "apply" ? "Slots: 1 clique carrega e aplica na timeline." : "Slots: 1 clique apenas carrega no gráfico.", "");
+      });
+    }
+    var slotEditToggle = document.getElementById("btn-slot-edit-toggle");
+    if (slotEditToggle) {
+      slotEditToggle.addEventListener("click", function () {
+        state.slotEditorOpen = !state.slotEditorOpen;
+        applyModularLayout();
+        renderSlotBanks();
+      });
+    }
+    var prevBankBtn = document.getElementById("btn-bank-prev");
+    if (prevBankBtn) prevBankBtn.addEventListener("click", function () { stepBankOrPage(-1); });
+    var nextBankBtn = document.getElementById("btn-bank-next");
+    if (nextBankBtn) nextBankBtn.addEventListener("click", function () { stepBankOrPage(1); });
+
+    var slotBarEl = document.getElementById("aq-slot-bar");
+    if (slotBarEl) {
+      slotBarEl.addEventListener("wheel", function (evt) {
+        var now = Date.now();
+        if (now - state.lastSlotWheelMs < 65) return;
+        state.lastSlotWheelMs = now;
+        if (evt && evt.preventDefault) evt.preventDefault();
+        stepBankOrPage((evt && evt.deltaY > 0) ? 1 : -1);
+      });
+    }
+
+    // Inline Slot & Bank Editor buttons
+    var addSlotBtn = document.getElementById("btn-aq-add-slot");
+    if (addSlotBtn) {
+      addSlotBtn.addEventListener("click", function () {
+        if (getTotalSlotCount() >= 100) { setStatus("Limite máximo de 100 slots atingido.", "warn"); return; }
+        var bank = state.slotBanks[state.activeBank];
+        if (!bank) return;
+        bank.slots.push({ code: "S" + (bank.slots.length + 1), label: "", presetId: "", empty: true, curve: null });
+        if (saveSlotBanksToStore()) renderSlotBanks();
+      });
+    }
+    var remSlotBtn = document.getElementById("btn-aq-rem-slot");
+    if (remSlotBtn) {
+      remSlotBtn.addEventListener("click", function () {
+        var bank = state.slotBanks[state.activeBank];
+        if (!bank || bank.slots.length <= 1) { setStatus("Cada banco precisa de pelo menos 1 slot.", "warn"); return; }
+        bank.slots.pop();
+        if (saveSlotBanksToStore()) renderSlotBanks();
+      });
+    }
+    var addBankBtn = document.getElementById("btn-aq-add-bank");
+    if (addBankBtn) {
+      addBankBtn.addEventListener("click", function () {
+        if (state.slotBanks.length >= 20) { setStatus("Limite máximo de 20 bancos atingido.", "warn"); return; }
+        if (getTotalSlotCount() + 6 > 100) { setStatus("Espaço insuficiente para mais 6 slots (limite 100).", "warn"); return; }
+        var n = state.slotBanks.length + 1;
+        var emptySlots = [];
+        for (var i = 1; i <= 6; i++) emptySlots.push({ code: "S" + i, label: "", presetId: "", empty: true, curve: null });
+        state.slotBanks.push({ name: "Banco " + n, slots: emptySlots });
+        if (saveSlotBanksToStore()) {
+          state.activeBank = state.slotBanks.length - 1;
+          state.slotPage = 0;
+          state.selectedSlotIdx = 0;
+          saveAquinasPatch({ activeBankIndex: state.activeBank }, false);
+          renderSlotBanks();
+        }
+      });
+    }
+    var remBankBtn = document.getElementById("btn-aq-rem-bank");
+    if (remBankBtn) {
+      remBankBtn.addEventListener("click", function () {
+        if (state.slotBanks.length <= 1) { setStatus("Deve existir pelo menos 1 banco.", "warn"); return; }
+        state.slotBanks.splice(state.activeBank, 1);
+        state.activeBank = clamp(state.activeBank, 0, state.slotBanks.length - 1);
+        state.slotPage = 0;
+        state.selectedSlotIdx = 0;
+        if (saveSlotBanksToStore()) {
+          saveAquinasPatch({ activeBankIndex: state.activeBank }, false);
+          renderSlotBanks();
+        }
+      });
+    }
+    var slotPresetSel = document.getElementById("sel-slot-preset");
+    if (slotPresetSel) {
+      slotPresetSel.addEventListener("change", function (e) {
+        var pid = e.target.value;
+        if (!pid || !STORE) return;
+        var preset = STORE.getPresetById(pid);
+        if (preset) assignPresetToSlot(preset, state.activeBank, state.selectedSlotIdx);
+      });
+    }
+    var slotBindCurrent = document.getElementById("btn-slot-bind-current");
+    if (slotBindCurrent) {
+      slotBindCurrent.addEventListener("click", function () {
+        var lblInp = document.getElementById("inp-slot-label");
+        var codeInp = document.getElementById("inp-slot-code");
+        var name = (lblInp && lblInp.value.trim()) || (state.activePresetMeta && state.activePresetMeta.name) || curveEngine.describeCurve(state.curve);
+        var code = (codeInp && codeInp.value.trim()) || suggestCurveCode(name, state.curve);
+        var bank = state.slotBanks[state.activeBank];
+        if (!bank) return;
+        bank.slots[state.selectedSlotIdx] = {
+          code: code.slice(0, 6).toUpperCase(),
+          label: name.slice(0, 64),
+          presetId: (state.activePresetMeta && state.activePresetMeta.id) || "",
+          empty: false,
+          curve: JSON.parse(JSON.stringify(state.curve))
+        };
+        if (saveSlotBanksToStore()) {
+          renderSlotBanks();
+          setStatus("Curva atual salva no Slot #" + (state.selectedSlotIdx + 1) + ".", "ok");
+        }
+      });
+    }
+    var slotClearBtn = document.getElementById("btn-slot-clear");
+    if (slotClearBtn) {
+      slotClearBtn.addEventListener("click", function () {
+        var bank = state.slotBanks[state.activeBank];
+        if (!bank) return;
+        bank.slots[state.selectedSlotIdx] = {
+          code: "S" + (state.selectedSlotIdx + 1),
+          label: "",
+          presetId: "",
+          empty: true,
+          curve: null
+        };
+        if (saveSlotBanksToStore()) {
+          renderSlotBanks();
+          setStatus("Slot #" + (state.selectedSlotIdx + 1) + " limpo.", "ok");
+        }
+      });
+    }
+    var slotSaveBtn = document.getElementById("btn-slot-save");
+    if (slotSaveBtn) {
+      slotSaveBtn.addEventListener("click", function () {
+        var bank = state.slotBanks[state.activeBank];
+        if (!bank) return;
+        var bName = document.getElementById("inp-slot-bank-name").value.trim();
+        if (bName) bank.name = bName.slice(0, 32);
+        var sl = bank.slots[state.selectedSlotIdx];
+        if (sl && !sl.empty) {
+          var cVal = document.getElementById("inp-slot-code").value.trim();
+          var lVal = document.getElementById("inp-slot-label").value.trim();
+          if (cVal) sl.code = cVal.slice(0, 6).toUpperCase();
+          if (lVal) sl.label = lVal.slice(0, 64);
+        }
+        if (saveSlotBanksToStore()) {
+          renderSlotBanks();
+          setStatus("Banco e slot salvos.", "ok");
+        }
+      });
+    }
+
+    document.getElementById("btn-refresh").addEventListener("click", function () {
+      state.lastDigest = "";
+      refreshSelection(false);
+    });
+    document.getElementById("btn-sel-all").addEventListener("click", function () {
+      state.selectedSpanIds = {};
+      for (var i = 0; i < state.spans.length; i++) state.selectedSpanIds[state.spans[i].id] = true;
+      renderMiniTimeline();
+      drawGraph();
+    });
+    document.getElementById("btn-sel-none").addEventListener("click", function () {
+      state.selectedSpanIds = {};
+      renderMiniTimeline();
+      drawGraph();
+    });
+    document.getElementById("btn-sel-playhead").addEventListener("click", function () {
+      evalHost("ping").then(function (res) {
+        var ph = (res && res.ok && res.data) ? Number(res.data.playheadSec) : state.seq.playheadSec;
+        state.selectedSpanIds = {};
+        var count = 0;
+        for (var i = 0; i < state.spans.length; i++) {
+          var sp = state.spans[i];
+          if (ph >= sp.absStartSec - 0.05 && ph <= sp.absEndSec + 0.05) {
+            state.selectedSpanIds[sp.id] = true;
+            count++;
+          }
+        }
+        renderMiniTimeline();
+        drawGraph();
+        setStatus(count > 0 ? (count + " trecho(s) sob o playhead selecionado(s).") : "Nenhum trecho sob o playhead.", count > 0 ? "ok" : "warn");
+      });
+    });
+
+    // Presets tab
+    document.getElementById("inp-preset-search").addEventListener("input", function (e) {
+      state.presetQuery = String(e.target.value || "");
+      renderPresetsGrid();
+    });
+    Array.prototype.forEach.call(document.querySelectorAll(".aq-chip[data-cat]"), function (c) {
+      c.addEventListener("click", function () {
+        Array.prototype.forEach.call(document.querySelectorAll(".aq-chip[data-cat]"), function (x) {
+          x.classList.remove("is-active");
+        });
+        c.classList.add("is-active");
+        state.presetCategory = c.getAttribute("data-cat");
+        renderPresetsGrid();
+      });
+    });
+    document.getElementById("btn-save-preset").addEventListener("click", function () {
+      if (!STORE) return;
+      var name = document.getElementById("inp-save-name").value.trim();
+      var cat = document.getElementById("inp-save-cat").value.trim() || "Meus Presets";
+      var fav = Boolean(document.getElementById("chk-save-fav").checked);
+      var res = STORE.saveCustomPreset({ name: name, category: cat, curve: state.curve, favorite: fav });
+      if (!res.ok) { setStatus(res.error, "err"); return; }
+      document.getElementById("inp-save-name").value = "";
+      dispatchCepEvent(PLUGIN_ID + ".presetsUpdated", { id: res.preset.id });
+      renderPresetsGrid();
+      renderHubBusCommands();
+      setStatus("Preset salvo: " + res.preset.name, "ok");
+    });
+
+    document.getElementById("btn-export-presets").addEventListener("click", function () {
+      if (!STORE) return;
+      var bundle = STORE.exportPresetsBundle();
+      var blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url;
+      a.download = "aquinas-presets.json";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    });
+    document.getElementById("btn-import-presets").addEventListener("click", function () {
+      document.getElementById("inp-import-file").click();
+    });
+    document.getElementById("inp-import-file").addEventListener("change", function (e) {
+      var file = e.target.files && e.target.files[0];
+      if (!file || !STORE) return;
+      var reader = new FileReader();
+      reader.onload = function () {
+        try {
+          var bundle = JSON.parse(String(reader.result || ""));
+          var r = STORE.importPresetsBundle(bundle, "merge");
+          if (!r.ok) { setStatus(r.error, "err"); return; }
+          dispatchCepEvent(PLUGIN_ID + ".presetsUpdated", { imported: r.importedCount });
+          renderPresetsGrid();
+          renderHubBusCommands();
+          setStatus(r.importedCount + " preset(s) importado(s).", "ok");
+        } catch (err) {
+          setStatus("JSON de presets inválido: " + err.message, "err");
+        }
+        e.target.value = "";
+      };
+      reader.readAsText(file, "utf8");
+    });
+
+    // Settings — Shared HUB Theme controls
+    document.getElementById("cfg-theme-select").addEventListener("change", function (e) {
+      saveThemeChange(e.target.value, collectThemeOverridesFromUI(), false);
+    });
+    document.getElementById("cfg-art-opacity").addEventListener("input", function (e) {
+      var pct = clamp(parseInt(e.target.value, 10) || 0, 0, 45);
+      document.getElementById("lbl-art-opacity").textContent = pct + "%";
+      saveThemeChange(document.getElementById("cfg-theme-select").value, { "bg-overlay-opacity": (pct / 100).toFixed(2) }, false);
+    });
+    document.getElementById("cfg-animations").addEventListener("change", function (e) {
+      saveThemeChange(document.getElementById("cfg-theme-select").value, { animations: e.target.checked ? "on" : "off" }, false);
+    });
+    document.getElementById("cfg-accent-hex").addEventListener("input", function (e) {
+      var val = String(e.target.value || "").trim();
+      if (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(val) || val === "") {
+        saveThemeChange(document.getElementById("cfg-theme-select").value, { accent: val }, false);
+      }
+    });
+    Array.prototype.forEach.call(document.querySelectorAll(".js-accent-swatch"), function (sw) {
+      sw.addEventListener("click", function () {
+        var acc = sw.getAttribute("data-accent");
+        var acc2 = sw.getAttribute("data-accent2");
+        state.accent2Override = acc2;
+        document.getElementById("cfg-accent-hex").value = acc;
+        saveThemeChange(document.getElementById("cfg-theme-select").value, { accent: acc, "accent-2": acc2 }, false);
+      });
+    });
+    document.getElementById("btn-apply-hub-theme").addEventListener("click", function () {
+      var tid = document.getElementById("cfg-theme-select").value;
+      saveThemeChange(tid, collectThemeOverridesFromUI(), true);
+      setStatus("Tema '" + tid + "' aplicado e sincronizado com o HUB!", "ok");
+    });
+
+    // Per-tab Aquinas artwork pickers
+    document.getElementById("cfg-art-graph").addEventListener("change", function (e) {
+      saveAquinasPatch({ screenArtGraph: e.target.value }, true);
+    });
+    document.getElementById("cfg-art-presets").addEventListener("change", function (e) {
+      saveAquinasPatch({ screenArtPresets: e.target.value }, true);
+    });
+    document.getElementById("cfg-art-settings").addEventListener("change", function (e) {
+      saveAquinasPatch({ screenArtSettings: e.target.value }, true);
+    });
+
+    // Aquinas ornaments & curve visuals
+    document.getElementById("cfg-ornament-style").addEventListener("change", function (e) {
+      saveAquinasPatch({ ornamentStyle: e.target.value }, true);
+    });
+    document.getElementById("cfg-grid-style").addEventListener("change", function (e) {
+      saveAquinasPatch({ gridStyle: e.target.value }, true);
+    });
+    document.getElementById("cfg-curve-thickness").addEventListener("change", function (e) {
+      saveAquinasPatch({ curveThickness: parseFloat(e.target.value) }, true);
+    });
+    document.getElementById("cfg-curve-style").addEventListener("change", function (e) {
+      saveAquinasPatch({ curveStyle: e.target.value }, true);
+    });
+    document.getElementById("cfg-speed-overlay").addEventListener("change", function (e) {
+      saveAquinasPatch({ showSpeedOverlay: Boolean(e.target.checked) }, true);
+    });
+
+    // Modular layout config controls
+    var cfgView = document.getElementById("cfg-presets-view");
+    if (cfgView) {
+      cfgView.addEventListener("change", function (e) {
+        saveAquinasPatch({ presetsViewMode: e.target.value }, false);
+        applyModularLayout();
+        if (e.target.value === "expanded" || e.target.value === "both") renderPresetsGrid();
+        if (e.target.value === "compact" || e.target.value === "both") renderSlotBanks();
+      });
+    }
+    var cfgCols = document.getElementById("cfg-slots-cols");
+    if (cfgCols) {
+      cfgCols.addEventListener("change", function (e) {
+        saveAquinasPatch({ slotsPerRow: parseInt(e.target.value, 10) }, false);
+        state.slotPage = 0;
+        applyModularLayout();
+        renderSlotBanks();
+      });
+    }
+    var cfgClick = document.getElementById("cfg-slot-click");
+    if (cfgClick) {
+      cfgClick.addEventListener("change", function (e) {
+        saveAquinasPatch({ slotClickAction: e.target.value }, false);
+        applyModularLayout();
+      });
+    }
+    var cfgOrder = document.getElementById("cfg-dock-order");
+    if (cfgOrder) {
+      cfgOrder.addEventListener("change", function (e) {
+        saveAquinasPatch({ dockOrder: e.target.value }, false);
+        applyModularLayout();
+      });
+    }
+    var cfgSlotPrev = document.getElementById("cfg-slot-previews");
+    if (cfgSlotPrev) {
+      cfgSlotPrev.addEventListener("change", function (e) {
+        saveAquinasPatch({ showSlotPreviews: Boolean(e.target.checked) }, false);
+        renderSlotBanks();
+      });
+    }
+    var cfgBarPrev = document.getElementById("cfg-show-preview-bar");
+    if (cfgBarPrev) {
+      cfgBarPrev.addEventListener("change", function (e) {
+        var show = Boolean(e.target.checked);
+        saveAquinasPatch({ showPreviewBar: show }, false);
+        if (!show) stopPreview(true);
+        applyModularLayout();
+      });
+    }
+    var cfgTimelineChk = document.getElementById("cfg-show-mini-timeline");
+    if (cfgTimelineChk) {
+      cfgTimelineChk.addEventListener("change", function (e) {
+        saveAquinasPatch({ showMiniTimeline: Boolean(e.target.checked) }, false);
+        applyModularLayout();
+      });
+    }
+    var cfgClampChk = document.getElementById("cfg-clamp-bounds");
+    if (cfgClampChk) {
+      cfgClampChk.addEventListener("change", function (e) {
+        var nextClamp = Boolean(e.target.checked);
+        saveAquinasPatch({ clampGraphBounds: nextClamp }, false);
+        if (nextClamp && state.curve.type === "bezier") {
+          state.curve.y1 = clamp(state.curve.y1, 0, 1);
+          state.curve.y2 = clamp(state.curve.y2, 0, 1);
+        }
+        renderParamControls();
+        syncGraphToolbarUI();
+        drawGraph();
+      });
+    }
+
+    // Live sync & engine
+    document.getElementById("cfg-live-sync").addEventListener("change", function (e) {
+      saveAquinasPatch({ liveSyncMode: e.target.value }, false);
+      startLiveSync();
+      setStatus("Sincronização: " + e.target.value, "ok");
+    });
+    document.getElementById("cfg-max-keys").addEventListener("change", function (e) {
+      saveAquinasPatch({ maxKeysPerSpan: parseInt(e.target.value, 10) }, false);
+    });
+    document.getElementById("btn-clear-spans").addEventListener("click", function () {
+      if (!STORE) return;
+      STORE.clearAllBakedSpans();
+      updateSpanCacheLabel();
+      refreshSelection(false);
+      setStatus("Histórico de spans limpo.", "ok");
+    });
+    document.getElementById("btn-reregister-hub").addEventListener("click", function () {
+      dispatchCepEvent(PLUGIN_ID + ".requestHubRegister", { source: "panel" });
+      renderHubBusCommands();
+      setStatus("Comandos re-enviados ao HUB Bus.", "ok");
+    });
+
+    // Cross-plugin & window events
+    if (typeof window !== "undefined" && window.__adobe_cep__) {
+      window.__adobe_cep__.addEventListener("com.totustuusmariae.hub.themeChanged", function (evt) {
+        try {
+          var cfg = typeof evt.data === "string" ? JSON.parse(evt.data) : evt.data;
+          applyHubTheme(cfg);
+        } catch (_e) {
+          applyHubTheme();
+        }
+      });
+      window.__adobe_cep__.addEventListener(PLUGIN_ID + ".stateChanged", function () {
+        state.lastDigest = "";
+        refreshSelection(false);
+      });
+      window.__adobe_cep__.addEventListener(PLUGIN_ID + ".panel.ping", function (evt) {
+        var reqId = "";
+        try {
+          var data = evt && typeof evt.data === "string" ? JSON.parse(evt.data) : (evt && evt.data) || {};
+          reqId = data.reqId || "";
+        } catch (_e) {}
+        dispatchCepEvent(PLUGIN_ID + ".panel.pong", { reqId: reqId });
+        try { if (typeof window.focus === "function") window.focus(); } catch (_wf) {}
+        var card = document.getElementById("aq-graph-card");
+        if (card && card.classList) {
+          card.classList.add("is-focused-flash");
+          setTimeout(function () {
+            if (card && card.classList) card.classList.remove("is-focused-flash");
+          }, 700);
+        }
+        setStatus("Aquinas já está aberto.", "ok");
+        refreshSelection(false);
+      });
+    }
+
+    window.addEventListener("resize", function () { drawGraph(); });
+    window.addEventListener("focus", function () { pollSelectionDigest(); });
+    window.addEventListener("blur", function () {
+      if (state.previewContinuous || state.previewRafId !== 0) {
+        stopPreview(true);
+      }
+    });
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState === "visible") {
+        pollSelectionDigest();
+      } else if (state.previewContinuous || state.previewRafId !== 0) {
+        stopPreview(true);
+      }
+    });
+  }
+
+  function boot() {
+    try {
+      initStore();
+      syncSettingsUIFromConfig();
+      applyModularLayout();
+      applyHubTheme();
+      bindCanvasEvents();
+      bindUIEvents();
+      renderParamControls();
+      syncGraphToolbarUI();
+      drawGraph();
+      renderSlotBanks();
+      renderPresetsGrid();
+      renderHubBusCommands();
+      updateSpanCacheLabel();
+      updatePreviewToggleIcon();
+      startLiveSync();
+      // Defer initial ExtendScript poll slightly so panel first paint & canvas render are never blocked
+      if (typeof window !== "undefined" && window.__adobe_cep__) {
+        setTimeout(function () { pollSelectionDigest(); }, 80);
+      }
+      // Safety redraw after initial CEP 12 layout settles + passive art pre-decode for zero-flash tab switching
+      setTimeout(function () { drawGraph(); }, 120);
+      setTimeout(function () {
+        var curId = (STORE ? STORE.getHubConfig().activeTheme : "christ-is-king") || "christ-is-king";
+        preloadScreenArts(curId);
+      }, 250);
+    } catch (err) {
+      writePanelError(err);
+      setStatus("Erro ao iniciar Aquinas: " + (err && err.message ? err.message : String(err)), "err");
+    }
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot);
+  } else {
+    boot();
+  }
+})();

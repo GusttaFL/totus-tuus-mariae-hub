@@ -66,7 +66,8 @@
           <input id="hub-op" type="range" min="0" max="45" value="22" style="accent-color:var(--ttm-accent);" />
         </label>
       </div>
-      <div style="display:flex;gap:8px;">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button id="hub-check-updates" type="button" class="ttm-btn" style="display:none;"><span>Buscar atualizações</span></button>
         <button id="hub-save-theme" type="button" class="ttm-btn" style="display:none;"><span>Salvar Tema</span></button>
         <button id="hub-shutdown" type="button" class="ttm-btn" style="display:none;"><span>Encerrar HUB</span></button>
       </div>
@@ -78,21 +79,25 @@
       <div class="ttm-card" style="display:flex;flex-direction:column;gap:8px;">
         <div style="display:flex;justify-content:space-between;align-items:center;">
           <strong style="font-size:14px;">Augustinus</strong>
-          <span id="aug-status-badge" class="ttm-badge">v1.0.0</span>
+          <span class="ttm-badge">v1.0.0</span>
         </div>
         <p class="ttm-muted" style="margin:0;font-size:12px;">Console Ctrl+Espaço com foco imediato, 5 bancos × 9 slots, Meus Presets unificados, macros e snapshot com auto-import.</p>
         <div style="display:flex;gap:8px;margin-top:4px;">
-          <button id="btn-install-aug" type="button" class="ttm-btn ttm-btn-primary"><span>Instalar / Atualizar</span></button>
-          <button id="btn-recover-aug" type="button" class="ttm-btn"><span>Recuperar</span></button>
+          <button type="button" class="ttm-btn ttm-btn-primary js-preview-action" data-plugin="com.totustuusmariae.augustinus" data-action="install"><span>Instalar / Atualizar</span></button>
+          <button type="button" class="ttm-btn js-preview-action" data-plugin="com.totustuusmariae.augustinus" data-action="recover"><span>Recuperar</span></button>
         </div>
       </div>
 
-      <div class="ttm-card" style="display:flex;flex-direction:column;gap:8px;opacity:0.82;">
+      <div class="ttm-card" style="display:flex;flex-direction:column;gap:8px;">
         <div style="display:flex;justify-content:space-between;align-items:center;">
-          <strong style="font-size:14px;">Próximo Plugin</strong>
-          <span class="ttm-badge">Em breve</span>
+          <strong style="font-size:14px;">Aquinas</strong>
+          <span class="ttm-badge">v1.0.0</span>
         </div>
-        <p class="ttm-muted" style="margin:0;font-size:12px;">Basta adicionar a pasta em <code>plugins/</code> com um <code>hub.manifest.json</code> para entrar no catálogo e registrar comandos no Augustinus.</p>
+        <p class="ttm-muted" style="margin:0;font-size:12px;">Editor de gráficos de keyframes (Bézier, Speed Graph, Multi-Ponto, Back, Bounce, Elastic) com Smart Baking, Re-edição/Unbake, Mini-Timeline multi-clipe e integração HUB Bus.</p>
+        <div style="display:flex;gap:8px;margin-top:4px;">
+          <button type="button" class="ttm-btn ttm-btn-primary js-preview-action" data-plugin="com.totustuusmariae.aquinas" data-action="install"><span>Instalar / Atualizar</span></button>
+          <button type="button" class="ttm-btn js-preview-action" data-plugin="com.totustuusmariae.aquinas" data-action="recover"><span>Recuperar</span></button>
+        </div>
       </div>
     </div>
 
@@ -187,6 +192,98 @@
         });
       }
 
+      function renderPlugins(plugins) {
+        var container = document.getElementById("hub-plugins");
+        if (!container) return;
+        container.textContent = "";
+        var list = Array.isArray(plugins) ? plugins : [];
+        if (!list.length) {
+          var empty = document.createElement("div");
+          empty.className = "ttm-card";
+          var emptyText = document.createElement("p");
+          emptyText.className = "ttm-muted";
+          emptyText.style.margin = "0";
+          emptyText.style.fontSize = "12px";
+          emptyText.textContent = "Nenhum plugin encontrado no catálogo.";
+          empty.appendChild(emptyText);
+          container.appendChild(empty);
+          return;
+        }
+        list.forEach(function (p) {
+          var card = document.createElement("div");
+          card.className = "ttm-card";
+          card.style.display = "flex";
+          card.style.flexDirection = "column";
+          card.style.gap = "8px";
+
+          var head = document.createElement("div");
+          head.style.display = "flex";
+          head.style.justifyContent = "space-between";
+          head.style.alignItems = "center";
+          head.style.gap = "8px";
+
+          var title = document.createElement("strong");
+          title.style.fontSize = "14px";
+          title.textContent = p.name || p.id;
+
+          var badge = document.createElement("span");
+          if (p.status === "installed") {
+            badge.textContent = "Instalado v" + p.installedVersion;
+            badge.className = "ttm-badge ttm-status-ok";
+          } else if (p.status === "update_available") {
+            badge.textContent = "Atualização v" + p.version;
+            badge.className = "ttm-badge ttm-status-warn";
+          } else {
+            badge.textContent = "Disponível v" + p.version;
+            badge.className = "ttm-badge";
+          }
+          head.appendChild(title);
+          head.appendChild(badge);
+
+          var desc = document.createElement("p");
+          desc.className = "ttm-muted";
+          desc.style.margin = "0";
+          desc.style.fontSize = "12px";
+          desc.style.flex = "1";
+          desc.textContent = p.description || "";
+
+          var actions = document.createElement("div");
+          actions.style.display = "flex";
+          actions.style.gap = "8px";
+          actions.style.marginTop = "4px";
+
+          var btnInstall = document.createElement("button");
+          btnInstall.type = "button";
+          btnInstall.className = "ttm-btn ttm-btn-primary";
+          var installSpan = document.createElement("span");
+          installSpan.textContent = p.status === "update_available"
+            ? ("Atualizar p/ v" + p.version)
+            : (p.status === "installed" ? "Reinstalar" : ("Instalar v" + p.version));
+          btnInstall.appendChild(installSpan);
+          btnInstall.addEventListener("click", function () {
+            runPluginAction(p.id, "install", "Instalando/Atualizando");
+          });
+
+          var btnRecover = document.createElement("button");
+          btnRecover.type = "button";
+          btnRecover.className = "ttm-btn";
+          var recoverSpan = document.createElement("span");
+          recoverSpan.textContent = "Recuperar";
+          btnRecover.appendChild(recoverSpan);
+          btnRecover.addEventListener("click", function () {
+            runPluginAction(p.id, "recover", "Recuperando");
+          });
+
+          actions.appendChild(btnInstall);
+          actions.appendChild(btnRecover);
+
+          card.appendChild(head);
+          card.appendChild(desc);
+          card.appendChild(actions);
+          container.appendChild(card);
+        });
+      }
+
       function refreshStatus() {
         if (!isLiveServer) return;
         hubApi("GET", "/api/hub/status").then(function (resp) {
@@ -210,33 +307,37 @@
           var parsedOp = ov["bg-overlay-opacity"] !== undefined ? parseFloat(ov["bg-overlay-opacity"]) : NaN;
           applyHubTheme(isNaN(parsedOp) ? undefined : parsedOp, ov);
 
-          var aug = (resp.body.plugins || []).filter(function (p) { return p.id === "com.totustuusmariae.augustinus"; })[0];
-          var badge = document.getElementById("aug-status-badge");
-          if (aug) {
-            if (aug.status === "installed") {
-              badge.textContent = "Instalado v" + aug.installedVersion;
-              badge.className = "ttm-badge ttm-status-ok";
-            } else if (aug.status === "update_available") {
-              badge.textContent = "Atualização v" + aug.version;
-              badge.className = "ttm-badge ttm-status-warn";
-            } else {
-              badge.textContent = "Disponível v" + aug.version;
-              badge.className = "ttm-badge";
-            }
-          }
-          log("HUB conectado em loopback local.");
+          renderPlugins(resp.body.plugins || []);
+          var srcTxt = resp.body.catalogSource === "remote_github" ? "GitHub online" : "catálogo local";
+          log("HUB conectado em loopback local (" + srcTxt + ").");
         }).catch(function (err) {
           log("Falha de conexão com servidor local do HUB: " + err.message);
         });
       }
 
-      function runPluginAction(action, label) {
+      function checkRemoteUpdates(silent) {
+        if (!isLiveServer) return;
+        if (!silent) log("Buscando atualizações no GitHub...");
+        hubApi("POST", "/api/hub/refresh-catalog", {}).then(function (resp) {
+          if (resp.body && resp.body.ok) {
+            renderPlugins(resp.body.plugins || []);
+            if (resp.body.source === "remote_github") {
+              var updCount = (resp.body.plugins || []).filter(function (x) { return x.status === "update_available"; }).length;
+              log(updCount > 0 ? ("Atualizações disponíveis: " + updCount + " plugin(s).") : "Catálogo atualizado via GitHub — tudo na versão mais recente.");
+            } else if (!silent && resp.body.warning) {
+              log("Sem conexão com o catálogo remoto (" + resp.body.warning + "). Usando catálogo local.");
+            }
+          }
+        }).catch(function () {});
+      }
+
+      function runPluginAction(pluginId, action, label) {
         if (!isLiveServer) {
           log("Modo preview: execute 'npm run hub' ou 'hub/abrir-hub.ps1' para usar '" + label + "'.");
           return;
         }
-        log(label + " com.totustuusmariae.augustinus...");
-        hubApi("POST", "/api/hub/" + action, { pluginId: "com.totustuusmariae.augustinus" }).then(function (resp) {
+        log(label + " " + pluginId + "...");
+        hubApi("POST", "/api/hub/" + action, { pluginId: pluginId }).then(function (resp) {
           if (resp.body && resp.body.ok) {
             var srcLabel = resp.body.source === "local_dist" ? "dist local" : "GitHub Release";
             log("✓ Concluído (" + srcLabel + ", SHA-256 verificado): " + resp.body.files + " arquivo(s). Reinicie o Premiere Pro.");
@@ -251,8 +352,17 @@
 
       document.getElementById("hub-theme-select").addEventListener("change", function () { applyHubTheme(); });
       document.getElementById("hub-op").addEventListener("input", function () { applyHubTheme(); });
-      document.getElementById("btn-install-aug").addEventListener("click", function () { runPluginAction("install", "Instalando/Atualizando"); });
-      document.getElementById("btn-recover-aug").addEventListener("click", function () { runPluginAction("recover", "Recuperando"); });
+      Array.prototype.forEach.call(document.querySelectorAll(".js-preview-action"), function (btn) {
+        btn.addEventListener("click", function () {
+          var pid = btn.getAttribute("data-plugin");
+          var act = btn.getAttribute("data-action");
+          runPluginAction(pid, act, act === "recover" ? "Recuperando" : "Instalando/Atualizando");
+        });
+      });
+
+      document.getElementById("hub-check-updates").addEventListener("click", function () {
+        checkRemoteUpdates(false);
+      });
 
       document.getElementById("hub-save-theme").addEventListener("click", function () {
         var id = document.getElementById("hub-theme-select").value;
@@ -276,9 +386,11 @@
       if (isLiveServer) {
         document.getElementById("hub-mode-badge").textContent = "Conectado (Local)";
         document.getElementById("hub-mode-badge").className = "ttm-badge ttm-status-ok";
+        document.getElementById("hub-check-updates").style.display = "";
         document.getElementById("hub-save-theme").style.display = "";
         document.getElementById("hub-shutdown").style.display = "";
         refreshStatus();
+        setTimeout(function () { checkRemoteUpdates(true); }, 180);
       } else {
         applyHubTheme();
       }

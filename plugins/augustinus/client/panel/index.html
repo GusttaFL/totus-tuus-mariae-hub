@@ -6,51 +6,191 @@
   <title>Augustinus — Christ is King</title>
   <link rel="stylesheet" href="../shared/theme-engine/base.css" />
   <style>
-    .p-wrap { padding: 14px; display: flex; flex-direction: column; gap: 11px; }
-    .p-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-    .p-title { margin: 0; font-size: 16px; font-weight: 700; letter-spacing: -0.01em; }
-    .p-sub { margin: 1px 0 0; font-size: 11px; color: var(--ttm-muted); }
-    .p-tabs { display: flex; flex-wrap: wrap; gap: 5px; }
-    .p-tab { padding: 5px 9px; font-size: 11.5px; }
-    .p-section { display: none; flex-direction: column; gap: 10px; }
-    .p-section.is-active { display: flex; animation: ttmFadeIn 0.22s cubic-bezier(0.22, 1, 0.36, 1); }
+    .p-wrap { padding: 12px 14px 56px; display: flex; flex-direction: column; gap: 10px; }
+    .p-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .p-title-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .p-brand-mark {
+      width: 26px; height: 26px; border-radius: 4px; flex-shrink: 0;
+      display: inline-flex; align-items: center; justify-content: center;
+      border: 1px solid var(--ttm-border-strong); background: var(--ttm-accent-soft); color: var(--ttm-accent);
+    }
+    .p-title { margin: 0; font-size: 15px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.15; }
+    .p-sub { margin: 1px 0 0; font-size: 10.5px; color: var(--ttm-muted); line-height: 1.15; }
+    .p-head-badges { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+    .p-pin-badge {
+      display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 3px;
+      border: 1px solid var(--ttm-border-strong); background: var(--ttm-accent-soft); color: var(--ttm-accent);
+      font-size: 10.5px; font-weight: 500;
+    }
+    .p-pin-badge.is-off {
+      border-color: var(--ttm-border-soft); background: rgba(255, 255, 255, 0.03); color: var(--ttm-muted);
+    }
+
+    /* Clean underline navigation */
+    .p-tabs {
+      display: flex; align-items: center; gap: 2px; overflow-x: auto;
+      border-bottom: 1px solid var(--ttm-border-soft); padding-bottom: 0;
+      scrollbar-width: none;
+    }
+    .p-tabs::-webkit-scrollbar { display: none; }
+    .p-tab {
+      position: relative; padding: 7px 9px 8px; font-size: 11.5px; font-weight: 500;
+      color: var(--ttm-muted); background: transparent; border: none; border-radius: 0;
+      box-shadow: none; transform: none; white-space: nowrap; cursor: pointer;
+      transition: color 0.14s ease;
+    }
+    .p-tab::before, .p-tab::after { display: none; }
+    .p-tab:hover { color: var(--ttm-text); background: transparent; box-shadow: none; transform: none; border: none; }
+    .p-tab.ttm-btn-active {
+      color: var(--ttm-text); font-weight: 600; background: transparent;
+      border: none; box-shadow: inset 0 -2px 0 var(--ttm-accent);
+    }
+    .p-tab.ttm-btn-active:hover { filter: none; box-shadow: inset 0 -2px 0 var(--ttm-accent); }
+
+    .p-section { display: none; flex-direction: column; gap: 9px; }
+    .p-section.is-active { display: flex; animation: ttmFadeIn 0.09s ease-out; }
     .p-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
     .p-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
     .p-label { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--ttm-muted); }
+
+    /* Unified SVG icon buttons (zero emojis) */
+    .p-ico { width: 13px; height: 13px; display: block; flex-shrink: 0; }
+    .p-ico-sm { width: 12px; height: 12px; display: block; flex-shrink: 0; }
+    .p-icon-btn {
+      width: 26px; height: 26px; padding: 0; border-radius: 3px; flex-shrink: 0;
+      display: inline-flex; align-items: center; justify-content: center;
+      border: 1px solid var(--ttm-border-soft); background: rgba(255, 255, 255, 0.025);
+      color: var(--ttm-muted); cursor: pointer;
+      transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+    }
+    .p-icon-btn:hover { border-color: var(--ttm-border-strong); background: var(--ttm-accent-soft); color: var(--ttm-accent); }
+    .p-icon-btn.is-danger:hover { border-color: rgba(248, 113, 113, 0.6); background: rgba(248, 113, 113, 0.14); color: #f87171; }
+
+    /* Slots strip stays strictly 1 row for 9 slots; wraps naturally if > 9 */
     .p-slots-grid {
       position: relative; display: grid; grid-template-columns: repeat(9, minmax(0, 1fr));
       border: var(--ttm-border-width) var(--ttm-border-style) var(--ttm-border);
-      border-radius: var(--ttm-slot-radius); overflow: hidden; background: var(--ttm-slot-bg);
+      border-radius: 4px; overflow: hidden; background: var(--ttm-slot-bg);
     }
     .p-slots-grid > *:not(.ttm-tracery-layer) { position: relative; z-index: 2; }
+    .p-slots-grid .ttm-slot { padding: 6px 1px; }
+    .p-slots-grid .ttm-slot-code { font-size: clamp(9px, 2vw, 11px); }
+    .p-slots-grid .ttm-slot-num { font-size: 9px; }
+
+    /* Collapsible drawers & accordions */
+    .p-drawer {
+      display: none; flex-direction: column; gap: 8px; padding: 9px;
+      border-radius: 4px; border: 1px solid var(--ttm-border-soft);
+      background: rgba(6, 8, 12, 0.82);
+    }
+    .p-drawer.is-open { display: flex; }
+    .p-toggle-link {
+      width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      padding: 5px 2px; background: transparent; border: none; color: var(--ttm-muted);
+      font-family: var(--ttm-font-sans); font-size: 11px; font-weight: 500; cursor: pointer;
+      text-align: left; transition: color 0.14s ease;
+    }
+    .p-toggle-link:hover { color: var(--ttm-text); }
+    .p-toggle-link .p-chev { transition: transform 0.15s ease; }
+    .p-toggle-link.is-open .p-chev { transform: rotate(180deg); }
+
+    .p-acc-card {
+      background: rgba(15, 18, 26, 0.90);
+      border: 1px solid var(--ttm-border-soft);
+      border-radius: 4px; overflow: hidden;
+    }
+    .p-acc-head {
+      width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 9px 11px; background: transparent; border: none; color: var(--ttm-text);
+      font-family: var(--ttm-font-sans); font-size: 12px; font-weight: 600; cursor: pointer; text-align: left;
+    }
+    .p-acc-head:hover { background: rgba(255, 255, 255, 0.03); }
+    .p-acc-body {
+      display: none; flex-direction: column; gap: 8px; padding: 10px 11px 11px;
+      border-top: 1px solid var(--ttm-border-soft);
+    }
+    .p-acc-card.is-open .p-acc-body { display: flex; }
+    .p-acc-card.is-open > .p-acc-head .p-chev { transform: rotate(180deg); }
+
+    /* Context menu for occupied slots (right-click Move / Remove link) */
+    .p-ctx-menu {
+      position: fixed; z-index: 80; min-width: 176px; padding: 4px;
+      display: none; flex-direction: column; gap: 2px;
+      border-radius: 4px; border: 1px solid var(--ttm-border-strong);
+      background: rgba(10, 13, 20, 0.98); box-shadow: 0 12px 30px rgba(0, 0, 0, 0.72);
+    }
+    .p-ctx-menu.is-open { display: flex; animation: ttmFadeIn 0.08s ease-out; }
+    .p-ctx-item {
+      width: 100%; display: flex; align-items: center; gap: 7px;
+      padding: 6px 9px; border-radius: 3px; border: none; background: transparent;
+      color: var(--ttm-text); font-family: var(--ttm-font-sans); font-size: 11.5px;
+      text-align: left; cursor: pointer;
+    }
+    .p-ctx-item:hover { background: var(--ttm-accent-soft); color: var(--ttm-accent); }
+    .p-ctx-item.is-danger:hover { background: rgba(248, 113, 113, 0.14); color: #f87171; }
+
     .p-picker-list {
-      max-height: 175px; overflow-y: auto; border: var(--ttm-border-width) var(--ttm-border-style) var(--ttm-border-soft);
-      border-radius: var(--ttm-slot-radius); background: rgba(8, 9, 13, 0.72);
+      max-height: 205px; overflow-y: auto; border: 1px solid var(--ttm-border-soft);
+      border-radius: 4px; background: rgba(8, 9, 13, 0.78);
+    }
+    .p-picker-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      padding: 4px 7px 4px 9px; border-bottom: 1px solid var(--ttm-border-soft);
+      transition: background 0.12s ease;
+    }
+    .p-picker-row:last-child { border-bottom: none; }
+    .p-picker-row:hover { background: var(--ttm-slot-hover); }
+    .p-picker-main {
+      flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 2px 0; background: transparent; border: none; color: var(--ttm-text);
+      font-size: 11.5px; font-family: var(--ttm-font-sans); text-align: left; cursor: pointer;
     }
     .p-picker-item {
       width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
       padding: 6px 9px; background: transparent; border: none; border-bottom: 1px solid var(--ttm-border-soft);
-      color: var(--ttm-text); font-size: 12px; font-family: var(--ttm-font-sans); text-align: left; cursor: pointer;
-      transition: background 0.14s ease, padding-left 0.16s ease;
+      color: var(--ttm-text); font-size: 11.5px; font-family: var(--ttm-font-sans); text-align: left; cursor: pointer;
+      transition: background 0.12s ease;
     }
     .p-picker-item:last-child { border-bottom: none; }
-    .p-picker-item:hover { background: var(--ttm-slot-hover); padding-left: 13px; }
+    .p-picker-item:hover { background: var(--ttm-slot-hover); }
+
     .p-chips { display: flex; flex-wrap: wrap; gap: 4px; }
     .p-chip { padding: 3px 8px; font-size: 11px; }
-    .p-log { max-height: 155px; overflow-y: auto; font-size: 11px; font-family: var(--ttm-font-mono); background: rgba(8, 9, 13, 0.78); border: var(--ttm-border-width) var(--ttm-border-style) var(--ttm-border-soft); border-radius: var(--ttm-slot-radius); padding: 8px; color: var(--ttm-muted); white-space: pre-wrap; }
-    .p-list-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 9px; background: rgba(9, 10, 14, 0.72); border: var(--ttm-border-width) var(--ttm-border-style) var(--ttm-border-soft); border-radius: var(--ttm-slot-radius); font-size: 12px; }
+    .p-log {
+      max-height: 155px; overflow-y: auto; font-size: 11px; font-family: var(--ttm-font-mono);
+      background: rgba(8, 9, 13, 0.80); border: 1px solid var(--ttm-border-soft);
+      border-radius: 4px; padding: 8px; color: var(--ttm-muted); white-space: pre-wrap;
+    }
+    .p-list-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 6px 9px; background: rgba(9, 10, 14, 0.78);
+      border: 1px solid var(--ttm-border-soft); border-radius: 4px; font-size: 11.5px;
+    }
     .p-slider-row { display: flex; align-items: center; gap: 10px; }
     .p-slider-row input[type="range"] { flex: 1; accent-color: var(--ttm-accent); cursor: pointer; }
     .p-swatch-row { display: flex; flex-wrap: wrap; gap: 6px; }
     .p-swatch-dot { width: 10px; height: 10px; border-radius: 99px; display: inline-block; }
 
-    /* Visual Macro Builder (squarer borders, zero emojis, thin SVG icons) */
+    /* Sticky Undo / Redo Toast */
+    .p-undo-toast {
+      position: fixed; left: 10px; right: 10px; bottom: 10px; z-index: 40;
+      display: none; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 7px 10px; border-radius: 4px;
+      background: rgba(11, 14, 22, 0.96); border: 1px solid var(--ttm-border-strong);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.6); font-size: 11.5px;
+    }
+    .p-undo-toast.is-open { display: flex; animation: ttmFadeIn 0.1s ease-out; }
+    .p-undo-msg { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ttm-text); }
+    .p-undo-actions { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
+
+    /* Visual Macro Builder (zero emojis, crisp corners) */
     .mc-ico { width: 13px; height: 13px; flex-shrink: 0; display: inline-block; vertical-align: middle; }
     .mc-intro {
-      display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px;
+      display: none; align-items: flex-start; gap: 8px; padding: 8px 10px;
       border: 1px solid var(--ttm-border-soft); border-radius: 3px;
-      background: rgba(8, 10, 14, 0.72); color: var(--ttm-muted); font-size: 11px; line-height: 1.45;
+      background: rgba(8, 10, 14, 0.78); color: var(--ttm-muted); font-size: 11px; line-height: 1.45;
     }
+    .mc-intro.is-open { display: flex; }
     .mc-intro strong { color: var(--ttm-text); }
     .mc-sec-title {
       font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em;
@@ -62,10 +202,10 @@
       padding: 6px 9px; border-radius: 3px; font-family: var(--ttm-font-sans); font-size: 11px; font-weight: 500;
       border: 1px solid var(--ttm-border); background: var(--ttm-btn-bg); background-color: var(--ttm-surface);
       color: var(--ttm-text); cursor: pointer;
-      transition: border-color 0.15s ease, background 0.15s ease, transform 0.1s ease;
+      transition: border-color 0.14s ease, background 0.14s ease;
     }
-    .mc-btn:hover { border-color: var(--ttm-border-strong); transform: translateY(-1px); }
-    .mc-btn:active { transform: translateY(0) scale(0.98); }
+    .mc-btn:hover { border-color: var(--ttm-border-strong); }
+    .mc-btn:active { transform: scale(0.98); }
     .mc-btn-primary {
       background: var(--ttm-btn-primary-bg); border-color: var(--ttm-border-strong);
       color: var(--ttm-accent-fg); font-weight: 600;
@@ -82,13 +222,13 @@
       background: var(--ttm-accent-soft); border-color: var(--ttm-accent);
       color: var(--ttm-text); font-weight: 600;
     }
-    .mc-builder-card { border-radius: 4px; display: flex; flex-direction: column; gap: 10px; }
+    .mc-builder-card { border-radius: 4px; display: flex; flex-direction: column; gap: 9px; }
     .mc-target-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
     .mc-target-opt {
-      display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 8px 9px;
+      display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 7px 9px;
       border-radius: 3px; border: 1px solid var(--ttm-border); background: rgba(8, 10, 14, 0.72);
       color: var(--ttm-text); text-align: left; font-family: var(--ttm-font-sans); cursor: pointer;
-      transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+      transition: border-color 0.14s ease, background 0.14s ease;
     }
     .mc-target-opt:hover { border-color: var(--ttm-border-strong); }
     .mc-target-opt.is-selected {
@@ -96,7 +236,7 @@
       box-shadow: inset 0 0 0 1px var(--ttm-accent);
     }
     .mc-target-head { display: flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; }
-    .mc-target-desc { font-size: 10px; line-height: 1.35; color: var(--ttm-muted); }
+    .mc-target-desc { font-size: 10px; line-height: 1.3; color: var(--ttm-muted); }
     .mc-adj-box {
       display: none; flex-direction: column; gap: 7px; padding: 9px;
       border-radius: 3px; border: 1px solid var(--ttm-border-strong);
@@ -111,13 +251,12 @@
     .mc-adj-note strong { color: var(--ttm-text); }
     .mc-palette { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
     .mc-palette-btn {
-      display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 7px 8px;
+      display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 6px 8px;
       border-radius: 3px; border: 1px solid var(--ttm-border); background: var(--ttm-btn-bg);
       background-color: var(--ttm-surface); color: var(--ttm-text); text-align: left;
       font-family: var(--ttm-font-sans); cursor: pointer;
-      transition: border-color 0.15s ease, transform 0.1s ease;
     }
-    .mc-palette-btn:hover { border-color: var(--ttm-border-strong); transform: translateY(-1px); }
+    .mc-palette-btn:hover { border-color: var(--ttm-border-strong); }
     .mc-palette-btn.is-open { border-color: var(--ttm-accent); box-shadow: 0 0 0 1px var(--ttm-accent); }
     .mc-palette-head { display: flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; }
     .mc-palette-desc { font-size: 9.8px; color: var(--ttm-muted); line-height: 1.25; }
@@ -148,13 +287,11 @@
     }
     .mc-step-ctrl { display: flex; align-items: center; gap: 3px; }
     .mc-step-body { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-    .mc-swatch-grid {
-      display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 5px; width: 100%;
-    }
+    .mc-swatch-grid { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 5px; width: 100%; }
     .mc-swatch {
       width: 100%; height: 22px; border-radius: 3px; border: 2px solid rgba(255, 255, 255, 0.14); cursor: pointer;
       padding: 0; background: transparent;
-      transition: transform 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+      transition: transform 0.12s ease, border-color 0.12s ease;
     }
     .mc-swatch:hover { transform: scale(1.06); border-color: rgba(255, 255, 255, 0.72); }
     .mc-swatch.is-active { border-color: #ffffff; box-shadow: 0 0 0 1px var(--ttm-accent); }
@@ -162,13 +299,8 @@
       display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%;
       flex-wrap: wrap; font-size: 10.5px; color: var(--ttm-muted);
     }
-    .mc-label-selected {
-      display: inline-flex; align-items: center; gap: 6px; color: var(--ttm-text); font-weight: 500;
-    }
-    .mc-label-dot {
-      width: 10px; height: 10px; border-radius: 2px; border: 1px solid rgba(255, 255, 255, 0.45);
-      display: inline-block; flex-shrink: 0;
-    }
+    .mc-label-selected { display: inline-flex; align-items: center; gap: 6px; color: var(--ttm-text); font-weight: 500; }
+    .mc-label-dot { width: 10px; height: 10px; border-radius: 2px; border: 1px solid rgba(255, 255, 255, 0.45); display: inline-block; flex-shrink: 0; }
     .mc-summary {
       padding: 8px 10px; border-radius: 3px;
       border: 1px solid var(--ttm-border-soft); border-left: 3px solid var(--ttm-accent);
@@ -193,32 +325,65 @@
       border-radius: 3px; border: 1px solid var(--ttm-border-strong);
       background: rgba(6, 8, 12, 0.94); margin-top: 2px;
     }
-    .mc-slot-mini-grid {
-      display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 3px;
-    }
+    .mc-slot-mini-grid { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 3px; }
     .mc-slot-mini-btn {
       display: flex; flex-direction: column; align-items: center; justify-content: center;
       padding: 5px 2px; border-radius: 3px; border: 1px solid var(--ttm-border-soft);
       background: rgba(255, 255, 255, 0.03); color: var(--ttm-muted);
       font-family: var(--ttm-font-mono); font-size: 9.5px; cursor: pointer; min-width: 0;
-      transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
     }
-    .mc-slot-mini-btn.is-occupied {
-      border-color: var(--ttm-border); background: rgba(91, 154, 255, 0.08); color: var(--ttm-text);
-    }
-    .mc-slot-mini-btn:hover {
-      border-color: var(--ttm-accent); background: var(--ttm-accent-soft); color: var(--ttm-text);
-    }
+    .mc-slot-mini-btn.is-occupied { border-color: var(--ttm-border); background: rgba(91, 154, 255, 0.08); color: var(--ttm-text); }
+    .mc-slot-mini-btn:hover { border-color: var(--ttm-accent); background: var(--ttm-accent-soft); color: var(--ttm-text); }
     .mc-slot-mini-num { font-size: 8.5px; color: var(--ttm-muted); }
     .mc-editing-bar { display: none; align-items: center; gap: 6px; }
     .mc-editing-bar.is-open { display: inline-flex; }
+
+    .kb-list { display: flex; flex-direction: column; gap: 5px; }
+    .kb-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+      padding: 7px 9px; border-radius: 3px; border: 1px solid var(--ttm-border-soft);
+      background: rgba(9, 10, 14, 0.78);
+    }
+    .kb-item.is-paused { opacity: 0.52; }
+    .kb-key-badge {
+      display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 3px;
+      border: 1px solid var(--ttm-border-strong); background: var(--ttm-accent-soft);
+      color: var(--ttm-accent); font-family: var(--ttm-font-mono); font-size: 11px; font-weight: 600;
+    }
+    .kb-capture-box { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .kb-display {
+      flex: 1; min-width: 130px; padding: 6px 9px; border-radius: 3px;
+      border: 1px solid var(--ttm-border); background: rgba(8, 9, 13, 0.85);
+      color: var(--ttm-text); font-family: var(--ttm-font-mono); font-size: 11.5px;
+    }
+    .kb-display.is-listening { border-color: var(--ttm-accent); background: var(--ttm-accent-soft); }
+
+    .pr-mod-box {
+      display: none; flex-direction: column; gap: 7px; padding: 9px;
+      border-radius: 3px; border: 1px solid var(--ttm-border-strong);
+      background: rgba(6, 8, 12, 0.84);
+    }
+    .pr-mod-box.is-open { display: flex; }
+    .pr-comp-card {
+      display: flex; flex-direction: column; gap: 4px; padding: 7px 8px;
+      border-radius: 3px; border: 1px solid var(--ttm-border-soft); background: rgba(14, 17, 25, 0.85);
+    }
+    .pr-comp-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 11.5px; font-weight: 600; }
+    .pr-params-list { display: flex; flex-direction: column; gap: 3px; padding-left: 18px; }
+    .pr-param-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 11px; color: var(--ttm-muted); }
+    .pr-param-row label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; color: var(--ttm-text); }
+    .pr-slot-box {
+      display: none; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px;
+      padding: 8px; border-radius: 3px; border: 1px solid var(--ttm-border-soft); background: rgba(8, 10, 14, 0.72);
+    }
+    .pr-slot-box.is-open { display: grid; }
+
     @media (max-width: 440px) {
       .p-grid-2 { grid-template-columns: 1fr; }
-      .p-slots-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
       .mc-tpl-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .mc-target-grid { grid-template-columns: 1fr; }
       .mc-palette { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .mc-slot-mini-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .pr-slot-box.is-open { grid-template-columns: 1fr; }
     }
   </style>
   <script defer src="../shared/theme-engine/theme-engine.js"></script>
@@ -228,59 +393,66 @@
 <body class="ttm-panel-shell">
   <div class="p-wrap">
     <header class="p-header">
-      <div>
-        <h1 class="p-title">Augustinus</h1>
-        <p class="p-sub">Totus Tuus Mariae HUB • Christ is King</p>
+      <div class="p-title-row">
+        <span class="p-brand-mark" aria-hidden="true">
+          <svg class="p-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M6 9h12"/><circle cx="12" cy="9" r="2.2"/></svg>
+        </span>
+        <div>
+          <h1 class="p-title">Augustinus</h1>
+          <p class="p-sub">Totus Tuus Mariae HUB • Christ is King</p>
+        </div>
       </div>
-      <span id="conn-badge" class="ttm-badge">Iniciando...</span>
+      <div class="p-head-badges">
+        <span id="mgr-pin-badge" class="p-pin-badge" title="Permanece visível sobre o Premiere ao clicar na timeline, apenas saindo de foco">
+          <svg class="p-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7h1V4H8v3h1Z"/></svg>
+          <span>Sempre visível</span>
+        </span>
+        <span id="conn-badge" class="ttm-badge">Iniciando...</span>
+      </div>
     </header>
 
-    <div class="ttm-orn-divider"><span>✠</span></div>
-
     <nav class="p-tabs" role="tablist">
-      <button type="button" data-tab="slots" class="ttm-btn p-tab ttm-btn-active"><span>Slots (5×9)</span></button>
-      <button type="button" data-tab="presets" class="ttm-btn p-tab"><span>Meus Presets</span></button>
-      <button type="button" data-tab="macros" class="ttm-btn p-tab"><span>Macros</span></button>
-      <button type="button" data-tab="settings" class="ttm-btn p-tab"><span>Config &amp; Temas</span></button>
-      <button type="button" data-tab="recovery" class="ttm-btn p-tab"><span>Status</span></button>
+      <button type="button" data-tab="slots" class="ttm-btn p-tab ttm-btn-active">Slots</button>
+      <button type="button" data-tab="keybinds" class="ttm-btn p-tab">Atalhos</button>
+      <button type="button" data-tab="presets" class="ttm-btn p-tab">Meus Presets</button>
+      <button type="button" data-tab="macros" class="ttm-btn p-tab">Macros</button>
+      <button type="button" data-tab="settings" class="ttm-btn p-tab">Config &amp; Temas</button>
+      <button type="button" data-tab="recovery" class="ttm-btn p-tab">Status</button>
     </nav>
 
-    <!-- TAB 5 (LAST): RECOVERY / STATUS (Archangel art) -->
-    <section id="tab-recovery" class="p-section">
-      <div class="ttm-card" style="display:flex;flex-direction:column;gap:8px;">
-        <svg class="ttm-corner ttm-tl" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M1 14V4L4 1H14"/></svg>
-        <svg class="ttm-corner ttm-tr" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M1 14V4L4 1H14"/></svg>
-        <div class="p-row"><span class="ttm-muted">Bridge Premiere:</span><span id="st-bridge" class="ttm-mono">Aguardando...</span></div>
-        <div class="p-row"><span class="ttm-muted">Overlay (Ctrl+Espaço):</span><span id="st-overlay" class="ttm-mono">—</span></div>
-        <div class="p-row"><span class="ttm-muted">Loopback HTTP:</span><span id="st-port" class="ttm-mono">—</span></div>
-        <div class="p-row"><span class="ttm-muted">Efeitos &amp; Presets:</span><span id="st-fx" class="ttm-mono">—</span></div>
-      </div>
-
-      <div class="p-grid-2">
-        <button id="rec-restart" type="button" class="ttm-btn ttm-btn-primary"><span>↻ Reiniciar Serviço</span></button>
-        <button id="rec-show" type="button" class="ttm-btn"><span>🪟 Abrir Barra Agora</span></button>
-        <button id="rec-reload-fx" type="button" class="ttm-btn"><span>🔄 Recarregar Catálogo</span></button>
-        <button id="rec-reconnect" type="button" class="ttm-btn"><span>⚡ Reconectar Bridge</span></button>
-      </div>
-
-      <div id="rec-log" class="p-log">Aguardando serviço background do Augustinus...</div>
-    </section>
-
-    <!-- TAB 1: SLOTS WITH UNIFIED 'MEUS PRESETS' PICKER (Calvary art) -->
+    <!-- TAB 1: SLOTS (1-row default, collapsible manage & custom fields, trash + Ctrl+Z) -->
     <section id="tab-slots" class="p-section is-active">
       <div class="ttm-card" style="display:flex;flex-direction:column;gap:9px;">
-        <svg class="ttm-corner ttm-tl" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M1 14V4L4 1H14"/></svg>
-        <svg class="ttm-corner ttm-tr" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M1 14V4L4 1H14"/></svg>
         <div class="p-row">
-          <button id="sl-prev" type="button" class="ttm-btn"><span>‹ Banco</span></button>
-          <span id="sl-bank-title" class="ttm-badge">Banco 1/5 • Edição</span>
-          <button id="sl-next" type="button" class="ttm-btn"><span>Banco ›</span></button>
+          <div style="display:flex;align-items:center;gap:5px;">
+            <button id="sl-prev" type="button" class="mc-btn mc-btn-sm" aria-label="Banco anterior">‹</button>
+            <span id="sl-bank-title" class="ttm-badge">Banco 1/5 • Edição</span>
+            <button id="sl-next" type="button" class="mc-btn mc-btn-sm" aria-label="Próximo banco">›</button>
+          </div>
+          <button id="sl-manage-toggle" type="button" class="mc-btn mc-btn-sm">
+            <svg class="p-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+            <span id="sl-total-badge">45/100 slots</span>
+          </button>
         </div>
-        <div id="sl-grid" class="p-slots-grid"></div>
 
-        <div style="display:flex;flex-direction:column;gap:6px;padding-top:4px;border-top:var(--ttm-border-width) var(--ttm-border-style) var(--ttm-border-soft);">
+        <div id="sl-manage-drawer" class="p-drawer">
           <div class="p-row">
-            <strong style="font-size:12px;">Escolher efeito ou preset para o Slot <span id="sl-active-num" class="ttm-mono" style="color:var(--ttm-accent);">#1</span></strong>
+            <span class="ttm-muted" style="font-size:11px;">Gerenciar bancos e slots</span>
+            <div style="display:flex;gap:4px;flex-wrap:wrap;">
+              <button id="sl-add-slot" type="button" class="mc-btn mc-btn-sm">+ Slot</button>
+              <button id="sl-rem-slot" type="button" class="mc-btn mc-btn-sm">- Slot</button>
+              <button id="sl-add-bank" type="button" class="mc-btn mc-btn-sm">+ Banco</button>
+              <button id="sl-rem-bank" type="button" class="mc-btn mc-btn-sm">- Banco</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="sl-grid" class="p-slots-grid"></div>
+        <div id="sl-move-popover" class="p-drawer"></div>
+
+        <div style="display:flex;flex-direction:column;gap:6px;padding-top:2px;">
+          <div class="p-row">
+            <strong style="font-size:11.5px;">Vincular ao Slot <span id="sl-active-num" class="ttm-mono" style="color:var(--ttm-accent);">#1</span></strong>
             <span id="sl-picker-count" class="ttm-mono ttm-muted" style="font-size:11px;">0 itens</span>
           </div>
           <input id="sl-picker-search" class="ttm-input" placeholder="Buscar no painel Effects + Meus Presets..." />
@@ -291,67 +463,183 @@
             <button type="button" data-pcat="FX_AUDIO" class="ttm-btn p-chip"><span>Áudio</span></button>
             <button type="button" data-pcat="TRANS" class="ttm-btn p-chip"><span>Transições</span></button>
             <button type="button" data-pcat="MACRO" class="ttm-btn p-chip"><span>Macros</span></button>
+            <button type="button" data-pcat="HUB" class="ttm-btn p-chip"><span>HUB</span></button>
           </div>
           <div id="sl-picker-list" class="p-picker-list"></div>
         </div>
 
-        <div class="p-grid-2" style="padding-top:4px;border-top:var(--ttm-border-width) var(--ttm-border-style) var(--ttm-border-soft);">
-          <label class="p-label">Sigla (3–4 letras)<input id="sl-code" class="ttm-input" maxlength="4" /></label>
-          <label class="p-label">Tipo<select id="sl-type" class="ttm-select">
-            <option value="EMPTY">Vazio</option>
-            <option value="PREMIERE_PRESET">Meu Preset (Premiere)</option>
-            <option value="PRESET">Meu Preset</option>
-            <option value="FX">Efeito (FX)</option>
-            <option value="MACRO">Macro</option>
-            <option value="TRANS">Transição</option>
-            <option value="HUB">Comando HUB</option>
-          </select></label>
+        <div style="border-top:1px solid var(--ttm-border-soft);padding-top:4px;">
+          <button id="sl-custom-toggle" type="button" class="p-toggle-link">
+            <span>Personalizar sigla, nome ou fundo do slot</span>
+            <svg class="p-ico-sm p-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <div id="sl-custom-drawer" class="p-drawer" style="margin-top:4px;">
+            <div class="p-grid-2">
+              <label class="p-label">Sigla (3–4 letras)<input id="sl-code" class="ttm-input" maxlength="4" /></label>
+              <label class="p-label">Tipo<select id="sl-type" class="ttm-select">
+                <option value="EMPTY">Vazio</option>
+                <option value="PREMIERE_PRESET">Meu Preset (Premiere)</option>
+                <option value="PRESET">Meu Preset</option>
+                <option value="FX">Efeito (FX)</option>
+                <option value="MACRO">Macro</option>
+                <option value="TRANS">Transição</option>
+                <option value="HUB">Comando HUB</option>
+              </select></label>
+            </div>
+            <label class="p-label">Nome exibido<input id="sl-label" class="ttm-input" /></label>
+            <input id="sl-target" type="hidden" />
+            <label class="p-label">Imagem de fundo do slot (relativa à pasta themes, opcional)<input id="sl-bg-img" class="ttm-input" placeholder="ex: assets/slot-zoom.png" /></label>
+            <button id="sl-save" type="button" class="ttm-btn ttm-btn-primary"><span>Salvar Slot</span></button>
+          </div>
         </div>
-        <label class="p-label">Nome exibido<input id="sl-label" class="ttm-input" /></label>
-        <input id="sl-target" type="hidden" />
-        <label class="p-label">Imagem de fundo do slot (relativa à pasta themes, opcional)<input id="sl-bg-img" class="ttm-input" placeholder="ex: assets/slot-zoom.png" /></label>
-        <button id="sl-save" type="button" class="ttm-btn ttm-btn-primary"><span>Salvar Slot</span></button>
       </div>
     </section>
 
-    <!-- TAB 3: PRESETS (Saint Augustine art) -->
-    <section id="tab-presets" class="p-section">
+    <!-- TAB 2: KEYBINDS (Clean header, on-demand help & drawer) -->
+    <section id="tab-keybinds" class="p-section">
       <div class="ttm-card" style="display:flex;flex-direction:column;gap:8px;">
-        <strong style="font-size:13px;">Capturar do Clipe Selecionado</strong>
-        <label class="p-label">Nome do novo preset<input id="pr-name" class="ttm-input" placeholder="Ex: Zoom Punch 118%" /></label>
-        <label class="p-label">Ancoragem de Keyframes<select id="pr-anchor" class="ttm-select">
-          <option value="anchor_in">Ancorar no In</option>
-          <option value="anchor_out">Ancorar no Out</option>
-          <option value="scale">Escalar duração</option>
-        </select></label>
+        <div class="p-row">
+          <div style="display:flex;align-items:center;gap:7px;">
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:var(--ttm-text);cursor:pointer;">
+              <input id="kb-master-enabled" type="checkbox" checked />
+              <span>Atalhos ativos</span>
+            </label>
+            <span id="kb-count" class="mc-tag">0/100</span>
+            <button id="kb-info-toggle" type="button" class="p-icon-btn" title="Quais botões são permitidos?" aria-label="Ajuda sobre atalhos">
+              <svg class="p-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 4.9.8c0 1.7-2.4 2-2.4 3.7"/><path d="M12 17h.01"/></svg>
+            </button>
+          </div>
+          <button id="kb-new-toggle" type="button" class="mc-btn mc-btn-primary">
+            <svg class="p-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+            <span>Novo Atalho</span>
+          </button>
+        </div>
+
+        <div id="kb-info-box" class="p-drawer" style="font-size:11px;color:var(--ttm-muted);">
+          <p style="margin:0;line-height:1.45;">Aceita <strong>Mouse4</strong>, <strong>Mouse5</strong>, <strong>Botão do Meio</strong>, <strong>F1–F12</strong>, <strong>Numpad</strong> e combos com <strong>Ctrl/Alt</strong> (incluindo scroll). Clique esquerdo/direito e letras soltas são bloqueados para não atrapalhar a edição.</p>
+        </div>
+
+        <div id="kb-new-drawer" class="p-drawer">
+          <div class="kb-capture-box">
+            <button id="kb-record" type="button" class="mc-btn mc-btn-primary">Gravar Tecla ou Botão</button>
+            <div id="kb-binding-display" class="kb-display">Nenhum gatilho gravado</div>
+            <button id="kb-clear-binding" type="button" class="mc-btn mc-btn-sm">Limpar</button>
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:5px;padding-top:4px;border-top:1px solid var(--ttm-border-soft);">
+            <div class="p-row">
+              <span class="mc-sec-title">Ação vinculada</span>
+              <span id="kb-selected-action" class="mc-tag">Nenhuma selecionada</span>
+            </div>
+            <input id="kb-picker-search" class="ttm-input" placeholder="Buscar efeito, preset, transição ou macro..." />
+            <div id="kb-picker-chips" class="p-chips">
+              <button type="button" data-kbcat="ALL" class="ttm-btn p-chip ttm-btn-active"><span>Todos</span></button>
+              <button type="button" data-kbcat="MY_PRESETS" class="ttm-btn p-chip"><span>Meus Presets</span></button>
+              <button type="button" data-kbcat="FX_VIDEO" class="ttm-btn p-chip"><span>Vídeo</span></button>
+              <button type="button" data-kbcat="FX_AUDIO" class="ttm-btn p-chip"><span>Áudio</span></button>
+              <button type="button" data-kbcat="TRANS" class="ttm-btn p-chip"><span>Transições</span></button>
+              <button type="button" data-kbcat="MACRO" class="ttm-btn p-chip"><span>Macros</span></button>
+              <button type="button" data-kbcat="HUB" class="ttm-btn p-chip"><span>HUB</span></button>
+            </div>
+            <div id="kb-picker-list" class="p-picker-list"></div>
+          </div>
+
+          <div id="kb-feedback" class="mc-feedback"></div>
+          <button id="kb-save" type="button" class="ttm-btn ttm-btn-primary"><span>Vincular Atalho</span></button>
+        </div>
+      </div>
+
+      <div id="kb-list" class="kb-list"></div>
+    </section>
+
+    <!-- TAB 3: PRESETS (On-demand capture & import drawers, search, trash + restore hidden) -->
+    <section id="tab-presets" class="p-section">
+      <div class="p-row">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button id="pr-capture-toggle" type="button" class="mc-btn mc-btn-primary">
+            <svg class="p-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+            <span>Capturar do Clipe</span>
+          </button>
+          <button id="pr-import-toggle" type="button" class="mc-btn">
+            <svg class="p-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/></svg>
+            <span>Importar .prfpset</span>
+          </button>
+        </div>
+        <button id="pr-restore-hidden" type="button" class="mc-btn mc-btn-sm" style="display:none;border-color:var(--ttm-border-strong);color:var(--ttm-accent);">Restaurar ocultos (0)</button>
+      </div>
+
+      <div id="pr-capture-drawer" class="p-drawer">
+        <strong style="font-size:12px;">Capturar do Clipe Selecionado</strong>
+        <div class="p-grid-2">
+          <label class="p-label">Nome do novo preset<input id="pr-name" class="ttm-input" placeholder="Ex: Zoom Punch 118%" /></label>
+          <label class="p-label">Ancoragem de Keyframes<select id="pr-anchor" class="ttm-select">
+            <option value="anchor_in">Ancorar no In</option>
+            <option value="anchor_out">Ancorar no Out</option>
+            <option value="scale">Escalar duração</option>
+          </select></label>
+        </div>
+
+        <button id="pr-inspect" type="button" class="mc-btn">Inspecionar Clipe Selecionado</button>
+
+        <div id="pr-modular-box" class="pr-mod-box">
+          <div class="p-row">
+            <span id="pr-mod-title" class="mc-sec-title">Itens encontrados na camada</span>
+            <div style="display:flex;gap:4px;flex-wrap:wrap;">
+              <button id="pr-sel-mod" type="button" class="mc-btn mc-btn-sm">Apenas modificados</button>
+              <button id="pr-sel-all" type="button" class="mc-btn mc-btn-sm">Marcar tudo</button>
+              <button id="pr-sel-none" type="button" class="mc-btn mc-btn-sm">Desmarcar tudo</button>
+            </div>
+          </div>
+          <div id="pr-modular-list" style="display:flex;flex-direction:column;gap:5px;max-height:220px;overflow-y:auto;"></div>
+        </div>
+
+        <label style="display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--ttm-text);cursor:pointer;">
+          <input id="pr-send-slot-toggle" type="checkbox" />
+          <span>Salvar e já enviar para um Slot</span>
+        </label>
+        <div id="pr-slot-box" class="pr-slot-box">
+          <label class="p-label">Banco<select id="pr-slot-bank" class="ttm-select"></select></label>
+          <label class="p-label">Slot<select id="pr-slot-idx" class="ttm-select"></select></label>
+          <label class="p-label">Sigla<input id="pr-slot-code" class="ttm-input ttm-mono" maxlength="4" placeholder="AUTO" /></label>
+        </div>
+
         <button id="pr-capture" type="button" class="ttm-btn ttm-btn-primary"><span>Capturar &amp; Salvar Preset</span></button>
       </div>
 
-      <div class="ttm-card" style="display:flex;flex-direction:column;gap:8px;">
-        <strong style="font-size:13px;">Importar arquivo .prfpset (XML)</strong>
+      <div id="pr-import-drawer" class="p-drawer">
+        <strong style="font-size:12px;">Importar arquivo .prfpset (XML)</strong>
         <div style="display:flex;gap:6px;">
           <input id="pr-file-path" class="ttm-input" placeholder="C:\caminho\meu-preset.prfpset" />
           <button id="pr-browse" type="button" class="ttm-btn" style="flex-shrink:0;"><span>Procurar</span></button>
         </div>
-        <button id="pr-import" type="button" class="ttm-btn"><span>Importar .prfpset</span></button>
+        <button id="pr-import" type="button" class="ttm-btn ttm-btn-primary"><span>Importar .prfpset</span></button>
       </div>
 
-      <div class="p-row"><strong style="font-size:12px;">Meus Presets</strong><span id="pr-count" class="ttm-mono ttm-muted" style="font-size:11px;">0</span></div>
-      <div id="pr-list" style="display:flex;flex-direction:column;gap:6px;"></div>
+      <div class="p-row" style="gap:6px;">
+        <input id="pr-search" class="ttm-input" style="flex:1;" placeholder="Filtrar Meus Presets..." />
+        <span id="pr-count" class="ttm-mono ttm-muted" style="font-size:11px;flex-shrink:0;">0</span>
+      </div>
+      <div id="pr-list" style="display:flex;flex-direction:column;gap:5px;"></div>
     </section>
 
-    <!-- TAB 4: VISUAL MACRO BUILDER (Zero emojis, squarer borders, smart Adjustment Layer) -->
+    <!-- TAB 4: VISUAL MACRO BUILDER (Zero emojis, clean progressive disclosure) -->
     <section id="tab-macros" class="p-section">
-      <div class="mc-intro">
+      <div class="p-row">
+        <div style="display:flex;align-items:center;gap:6px;">
+          <span class="mc-sec-title">Construtor de Macros</span>
+          <button id="mc-info-toggle" type="button" class="p-icon-btn" title="O que e uma Macro?" aria-label="Ajuda sobre macros">
+            <svg class="p-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 4.9.8c0 1.7-2.4 2-2.4 3.7"/><path d="M12 17h.01"/></svg>
+          </button>
+        </div>
+        <button id="mc-tpl-toggle" type="button" class="mc-btn mc-btn-sm">Modelos prontos</button>
+      </div>
+
+      <div id="mc-info-box" class="mc-intro">
         <svg class="mc-ico" style="color:var(--ttm-accent);margin-top:1px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M12 10v6"/><path d="M12 7.2h.01"/></svg>
         <span><strong>O que e uma Macro?</strong> Ela junta varias acoes em um unico clique na timeline (efeitos, presets, transicoes, tamanho/opacidade, cor ou marcador), sem precisar digitar nomes tecnicos.</span>
       </div>
 
-      <div style="display:flex;flex-direction:column;gap:5px;">
-        <div class="p-row">
-          <span class="mc-sec-title">Modelos prontos (opcional)</span>
-          <span class="ttm-muted" style="font-size:10px;">Preenche as etapas para voce</span>
-        </div>
+      <div id="mc-tpl-drawer" class="p-drawer">
         <div class="mc-tpl-grid">
           <button type="button" data-mctpl="zoom" class="mc-btn" style="justify-content:flex-start;">Zoom + Transicao</button>
           <button type="button" data-mctpl="adjBlur" class="mc-btn" style="justify-content:flex-start;">Camada de Ajuste + Blur</button>
@@ -364,7 +652,7 @@
       <div class="ttm-card mc-builder-card">
         <div class="p-row" style="align-items:flex-end;">
           <label class="p-label" style="flex:1;min-width:170px;">
-            Nome da macro (como vai aparecer na busca)
+            Nome da macro
             <input id="mc-name" class="ttm-input" style="border-radius:3px;" maxlength="80" placeholder="Ex: Zoom Punch + Cross 8f" />
           </label>
           <div id="mc-editing-bar" class="mc-editing-bar">
@@ -374,21 +662,21 @@
         </div>
 
         <div style="display:flex;flex-direction:column;gap:5px;">
-          <span class="mc-sec-title">1. Onde esta macro sera aplicada?</span>
+          <span class="mc-sec-title">1. Onde aplicar</span>
           <div class="mc-target-grid">
             <button type="button" data-mctarget="clip" class="mc-target-opt is-selected">
               <span class="mc-target-head">
                 <svg class="mc-ico" style="color:var(--ttm-accent);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="6" width="18" height="12" rx="1"/><path d="M8 6v12M16 6v12"/></svg>
-                <span>Direto no(s) clipe(s) selecionado(s)</span>
+                <span>Direto no clipe</span>
               </span>
-              <span class="mc-target-desc">Efeitos de video vao no video e de audio vao no audio selecionado.</span>
+              <span class="mc-target-desc">Video no video e audio no audio selecionado.</span>
             </button>
             <button type="button" data-mctarget="adjustment" class="mc-target-opt">
               <span class="mc-target-head">
                 <svg class="mc-ico" style="color:var(--ttm-accent);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3 3 8l9 5 9-5-9-5Z"/><path d="M3 13l9 5 9-5"/><path d="M3 18l9 5 9-5"/></svg>
-                <span>Sobre Camada de Ajuste (automatico)</span>
+                <span>Camada de Ajuste</span>
               </span>
-              <span class="mc-target-desc">Reaproveita a Adjustment Layer do projeto (ou importa seu .prproj modelo) acima do clipe.</span>
+              <span class="mc-target-desc">Reaproveita ou importa a Adjustment Layer acima do clipe.</span>
             </button>
           </div>
 
@@ -439,8 +727,12 @@
               <span>Se o projeto nao tiver Camada de Ajuste, aplicar direto no clipe</span>
             </label>
 
-            <div class="mc-adj-note">
-              <strong>Como funciona:</strong> o Augustinus procura uma Camada de Ajuste ja existente no projeto (EN/PT-BR/ES/FR/DE). Se nao achar, tenta importar o seu <em>.prproj modelo</em> na pasta <strong>_Augustinus</strong>. Ele nunca sobrescreve clipes em cima: usa a primeira trilha livre ou cria uma nova.
+            <button id="mc-tpl-prproj-toggle" type="button" class="p-toggle-link">
+              <span>Configurar .prproj modelo</span>
+              <svg class="p-ico-sm p-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div id="mc-tpl-prproj-drawer" class="mc-adj-note" style="display:none;">
+              <strong>Como funciona:</strong> o Augustinus procura uma Camada de Ajuste ja existente no projeto (EN/PT-BR/ES/FR/DE). Se nao achar, tenta importar o seu <em>.prproj modelo</em> na pasta <strong>_Augustinus</strong>.
               <div class="p-row" style="margin-top:6px;">
                 <span id="mc-tpl-status" class="ttm-mono" style="font-size:10px;color:var(--ttm-muted);">Modelo .prproj: nao definido</span>
                 <button id="mc-adj-browse-tpl" type="button" class="mc-btn mc-btn-sm">Procurar .prproj modelo</button>
@@ -450,24 +742,21 @@
         </div>
 
         <div style="display:flex;flex-direction:column;gap:5px;">
-          <div class="p-row">
-            <span class="mc-sec-title">2. Adicionar etapa (clique na acao)</span>
-            <span class="ttm-muted" style="font-size:10px;">Sem digitar codigos</span>
-          </div>
+          <span class="mc-sec-title">2. Adicionar etapa</span>
           <div class="mc-palette">
             <button type="button" data-mcadd="effect" class="mc-palette-btn">
               <span class="mc-palette-head">
                 <svg class="mc-ico" style="color:var(--ttm-accent);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z"/></svg>
-                <span>Efeito (Effects)</span>
+                <span>Efeito</span>
               </span>
-              <span class="mc-palette-desc">Video ou audio do Premiere</span>
+              <span class="mc-palette-desc">Video ou audio</span>
             </button>
             <button type="button" data-mcadd="preset" class="mc-palette-btn">
               <span class="mc-palette-head">
                 <svg class="mc-ico" style="color:var(--ttm-accent);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M6 4h12v16l-6-4-6 4V4Z"/></svg>
                 <span>Meu Preset</span>
               </span>
-              <span class="mc-palette-desc">Preset salvo por voce</span>
+              <span class="mc-palette-desc">Preset salvo</span>
             </button>
             <button type="button" data-mcadd="transition" class="mc-palette-btn">
               <span class="mc-palette-head">
@@ -479,23 +768,23 @@
             <button type="button" data-mcadd="motion" class="mc-palette-btn">
               <span class="mc-palette-head">
                 <svg class="mc-ico" style="color:var(--ttm-accent);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
-                <span>Tamanho / Opacidade</span>
+                <span>Escala / Opac.</span>
               </span>
-              <span class="mc-palette-desc">Escala, Opacidade ou Rotacao</span>
+              <span class="mc-palette-desc">Motion e Opacidade</span>
             </button>
             <button type="button" data-mcadd="color" class="mc-palette-btn">
               <span class="mc-palette-head">
                 <svg class="mc-ico" style="color:var(--ttm-accent);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 12h16M12 4v16"/></svg>
-                <span>Cor na Timeline</span>
+                <span>Cor Label</span>
               </span>
-              <span class="mc-palette-desc">Muda a cor para organizar</span>
+              <span class="mc-palette-desc">Cor da timeline</span>
             </button>
             <button type="button" data-mcadd="marker" class="mc-palette-btn">
               <span class="mc-palette-head">
                 <svg class="mc-ico" style="color:var(--ttm-accent);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 4v17"/><path d="M5 5h12l-2 4 2 4H5"/></svg>
                 <span>Marcador</span>
               </span>
-              <span class="mc-palette-desc">Anotacao no inicio do alvo</span>
+              <span class="mc-palette-desc">Anotacao no alvo</span>
             </button>
           </div>
         </div>
@@ -511,29 +800,22 @@
 
         <div style="display:flex;flex-direction:column;gap:5px;">
           <div class="p-row">
-            <span class="mc-sec-title">3. Ordem das etapas (<span id="mc-step-count">0</span>)</span>
-            <span class="ttm-muted" style="font-size:10px;">Executa de cima para baixo</span>
+            <span class="mc-sec-title">3. Etapas (<span id="mc-step-count">0</span>)</span>
           </div>
           <div id="mc-steps-list" class="mc-steps-list"></div>
         </div>
 
         <div class="mc-summary">
-          <strong>Resumo do que vai acontecer ao clicar</strong>
+          <strong>Resumo</strong>
           <p id="mc-live-summary">Nenhuma etapa ativa ainda.</p>
         </div>
 
         <div class="p-row" style="padding-top:4px;border-top:1px solid var(--ttm-border-soft);">
           <div style="display:flex;flex-wrap:wrap;gap:5px;">
-            <button id="mc-test-run" type="button" class="mc-btn">
-              <svg class="mc-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 5v14l11-7L7 5Z"/></svg>
-              <span>Testar no clipe selecionado</span>
-            </button>
-            <button id="mc-clear" type="button" class="mc-btn">Limpar etapas</button>
+            <button id="mc-test-run" type="button" class="mc-btn">Testar</button>
+            <button id="mc-clear" type="button" class="mc-btn">Limpar</button>
           </div>
-          <button id="mc-save" type="button" class="mc-btn mc-btn-primary">
-            <svg class="mc-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 4h11l3 3v13H5V4Z"/><path d="M8 4v5h7V4"/><path d="M8 15h8"/></svg>
-            <span>Salvar Macro</span>
-          </button>
+          <button id="mc-save" type="button" class="mc-btn mc-btn-primary">Salvar Macro</button>
         </div>
 
         <div id="mc-feedback" class="mc-feedback"></div>
@@ -545,142 +827,235 @@
       <div id="mc-list" style="display:flex;flex-direction:column;gap:6px;"></div>
     </section>
 
-    <!-- TAB 5: SETTINGS & QUICK THEME CONTROLS (Virgin Mary art) -->
+    <!-- TAB 5: SETTINGS & THEMES (Clean Accordion — 1 section open at a time) -->
     <section id="tab-settings" class="p-section">
-      <div class="ttm-card" style="display:flex;flex-direction:column;gap:9px;">
-        <strong style="font-size:13px;">✠ Tema &amp; Aparência (Christ is King)</strong>
-        <label class="p-label">Tema ativo<select id="th-select" class="ttm-select"></select></label>
+      <!-- Accordion 1: Tema & Cores (open by default) -->
+      <div class="p-acc-card is-open" data-acc-card="theme">
+        <button type="button" data-acc="theme" class="p-acc-head">
+          <span>Tema &amp; Cores</span>
+          <svg class="p-ico-sm p-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div class="p-acc-body">
+          <label class="p-label">Tema ativo<select id="th-select" class="ttm-select"></select></label>
 
-        <div class="p-label">
-          <span>Opacidade da arte de fundo: <strong id="th-op-label" style="color:var(--ttm-accent)">22%</strong></span>
-          <div class="p-slider-row"><input id="th-opacity-range" type="range" min="0" max="45" value="22" /></div>
-        </div>
-
-        <div class="p-label">
-          <span>Textura gótica atrás dos slots: <strong id="th-tr-label" style="color:var(--ttm-accent)">14%</strong></span>
-          <div class="p-slider-row"><input id="th-tracery-range" type="range" min="0" max="35" value="14" /></div>
-        </div>
-
-        <div class="p-label">
-          <span>Cor de destaque rápida</span>
-          <div class="p-swatch-row">
-            <button type="button" data-accent="#5b9aff" data-accent2="#6b38a3" class="ttm-btn p-chip"><span class="p-swatch-dot" style="background:#5b9aff"></span><span>Azul de Maria</span></button>
-            <button type="button" data-accent="#e2b857" data-accent2="#a87922" class="ttm-btn p-chip"><span class="p-swatch-dot" style="background:#e2b857"></span><span>Dourado Sacro</span></button>
-            <button type="button" data-accent="#9b6bff" data-accent2="#2563eb" class="ttm-btn p-chip"><span class="p-swatch-dot" style="background:#9b6bff"></span><span>Roxo Litúrgico</span></button>
-            <button type="button" data-accent="#d8d2c5" data-accent2="#5b9aff" class="ttm-btn p-chip"><span class="p-swatch-dot" style="background:#d8d2c5"></span><span>Prata Clássica</span></button>
-          </div>
-        </div>
-
-        <label class="p-label">Cor customizada (HEX)<input id="th-accent" class="ttm-input" placeholder="#5b9aff" /></label>
-
-        <div style="display:flex;flex-direction:column;gap:6px;padding-top:4px;border-top:var(--ttm-border-width) var(--ttm-border-style) var(--ttm-border-soft);">
-          <strong style="font-size:11.5px;">Artes de Fundo por Tela</strong>
           <div class="p-grid-2">
-            <label class="p-label">Barra (Ctrl+Espaço)<select id="th-bar-art" class="ttm-select">
-              <option value="assets/art-christ.jpg">Jesus (Padrão)</option>
-              <option value="assets/art-augustine.jpg">Santo Agostinho</option>
-              <option value="assets/art-mary.jpg">Nossa Senhora</option>
-              <option value="assets/art-archangel.jpg">Arcanjo</option>
-              <option value="assets/art-calvary.jpg">Calvário</option>
-              <option value="none">Nenhuma</option>
-            </select></label>
-            <label class="p-label">Aba Slots (5×9)<select id="th-art-slots" class="ttm-select">
-              <option value="assets/art-calvary.jpg">Calvário (Padrão)</option>
+            <label class="p-label">
+              <span>Opacidade da arte: <strong id="th-op-label" style="color:var(--ttm-accent)">22%</strong></span>
+              <div class="p-slider-row"><input id="th-opacity-range" type="range" min="0" max="45" value="22" /></div>
+            </label>
+            <label class="p-label">
+              <span>Textura nos slots: <strong id="th-tr-label" style="color:var(--ttm-accent)">14%</strong></span>
+              <div class="p-slider-row"><input id="th-tracery-range" type="range" min="0" max="35" value="14" /></div>
+            </label>
+          </div>
+
+          <div class="p-label">
+            <span>Cor de destaque rápida</span>
+            <div class="p-swatch-row">
+              <button type="button" data-accent="#5b9aff" data-accent2="#6b38a3" class="ttm-btn p-chip"><span class="p-swatch-dot" style="background:#5b9aff"></span><span>Azul de Maria</span></button>
+              <button type="button" data-accent="#e2b857" data-accent2="#a87922" class="ttm-btn p-chip"><span class="p-swatch-dot" style="background:#e2b857"></span><span>Dourado Sacro</span></button>
+              <button type="button" data-accent="#9b6bff" data-accent2="#2563eb" class="ttm-btn p-chip"><span class="p-swatch-dot" style="background:#9b6bff"></span><span>Roxo Litúrgico</span></button>
+              <button type="button" data-accent="#d8d2c5" data-accent2="#5b9aff" class="ttm-btn p-chip"><span class="p-swatch-dot" style="background:#d8d2c5"></span><span>Prata Clássica</span></button>
+            </div>
+          </div>
+
+          <label class="p-label">Cor customizada (HEX)<input id="th-accent" class="ttm-input" placeholder="#5b9aff" /></label>
+
+          <button id="th-arts-toggle" type="button" class="p-toggle-link">
+            <span>Personalizar artes por tela</span>
+            <svg class="p-ico-sm p-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <div id="th-arts-drawer" class="p-drawer">
+            <div class="p-grid-2">
+              <label class="p-label">Barra (Ctrl+Espaço)<select id="th-bar-art" class="ttm-select">
+                <option value="assets/art-christ.jpg">Jesus (Padrão)</option>
+                <option value="assets/art-augustine.jpg">Santo Agostinho</option>
+                <option value="assets/art-mary.jpg">Nossa Senhora</option>
+                <option value="assets/art-archangel.jpg">Arcanjo</option>
+                <option value="assets/art-calvary.jpg">Calvário</option>
+                <option value="none">Nenhuma</option>
+              </select></label>
+              <label class="p-label">Aba Slots<select id="th-art-slots" class="ttm-select">
+                <option value="assets/art-calvary.jpg">Calvário (Padrão)</option>
+                <option value="assets/art-christ.jpg">Jesus</option>
+                <option value="assets/art-augustine.jpg">Santo Agostinho</option>
+                <option value="assets/art-mary.jpg">Nossa Senhora</option>
+                <option value="assets/art-archangel.jpg">Arcanjo</option>
+                <option value="none">Nenhuma</option>
+              </select></label>
+              <label class="p-label">Aba Meus Presets<select id="th-art-presets" class="ttm-select">
+                <option value="assets/art-augustine.jpg">Santo Agostinho (Padrão)</option>
+                <option value="assets/art-christ.jpg">Jesus</option>
+                <option value="assets/art-mary.jpg">Nossa Senhora</option>
+                <option value="assets/art-archangel.jpg">Arcanjo</option>
+                <option value="assets/art-calvary.jpg">Calvário</option>
+                <option value="none">Nenhuma</option>
+              </select></label>
+              <label class="p-label">Aba Config &amp; Temas<select id="th-art-settings" class="ttm-select">
+                <option value="assets/art-mary.jpg">Nossa Senhora (Padrão)</option>
+                <option value="assets/art-christ.jpg">Jesus</option>
+                <option value="assets/art-augustine.jpg">Santo Agostinho</option>
+                <option value="assets/art-archangel.jpg">Arcanjo</option>
+                <option value="assets/art-calvary.jpg">Calvário</option>
+                <option value="none">Nenhuma</option>
+              </select></label>
+              <label class="p-label">Aba Status &amp; Macros<select id="th-art-status" class="ttm-select">
+                <option value="assets/art-archangel.jpg">Arcanjo (Padrão)</option>
+                <option value="assets/art-christ.jpg">Jesus</option>
+                <option value="assets/art-augustine.jpg">Santo Agostinho</option>
+                <option value="assets/art-mary.jpg">Nossa Senhora</option>
+                <option value="assets/art-calvary.jpg">Calvário</option>
+                <option value="none">Nenhuma</option>
+              </select></label>
+              <label class="p-label">HUB (Totus Tuus Mariae)<select id="th-art-hub" class="ttm-select">
+                <option value="assets/art-augustine.jpg">Santo Agostinho (Padrão)</option>
+                <option value="assets/art-christ.jpg">Jesus</option>
+                <option value="assets/art-mary.jpg">Nossa Senhora</option>
+                <option value="assets/art-archangel.jpg">Arcanjo</option>
+                <option value="assets/art-calvary.jpg">Calvário</option>
+                <option value="none">Nenhuma</option>
+              </select></label>
+            </div>
+            <label class="p-label">Textura atrás dos Slots<select id="th-art-tracery" class="ttm-select">
+              <option value="assets/art-tracery.jpg">Textura Gótica (Padrão)</option>
               <option value="assets/art-christ.jpg">Jesus</option>
               <option value="assets/art-augustine.jpg">Santo Agostinho</option>
-              <option value="assets/art-mary.jpg">Nossa Senhora</option>
-              <option value="assets/art-archangel.jpg">Arcanjo</option>
-              <option value="none">Nenhuma</option>
-            </select></label>
-            <label class="p-label">Aba Meus Presets<select id="th-art-presets" class="ttm-select">
-              <option value="assets/art-augustine.jpg">Santo Agostinho (Padrão)</option>
-              <option value="assets/art-christ.jpg">Jesus</option>
-              <option value="assets/art-mary.jpg">Nossa Senhora</option>
-              <option value="assets/art-archangel.jpg">Arcanjo</option>
-              <option value="assets/art-calvary.jpg">Calvário</option>
-              <option value="none">Nenhuma</option>
-            </select></label>
-            <label class="p-label">Aba Config &amp; Temas<select id="th-art-settings" class="ttm-select">
-              <option value="assets/art-mary.jpg">Nossa Senhora (Padrão)</option>
-              <option value="assets/art-christ.jpg">Jesus</option>
-              <option value="assets/art-augustine.jpg">Santo Agostinho</option>
-              <option value="assets/art-archangel.jpg">Arcanjo</option>
-              <option value="assets/art-calvary.jpg">Calvário</option>
-              <option value="none">Nenhuma</option>
-            </select></label>
-            <label class="p-label">Aba Status &amp; Macros<select id="th-art-status" class="ttm-select">
-              <option value="assets/art-archangel.jpg">Arcanjo (Padrão)</option>
-              <option value="assets/art-christ.jpg">Jesus</option>
-              <option value="assets/art-augustine.jpg">Santo Agostinho</option>
-              <option value="assets/art-mary.jpg">Nossa Senhora</option>
-              <option value="assets/art-calvary.jpg">Calvário</option>
-              <option value="none">Nenhuma</option>
-            </select></label>
-            <label class="p-label">HUB (Totus Tuus Mariae)<select id="th-art-hub" class="ttm-select">
-              <option value="assets/art-augustine.jpg">Santo Agostinho (Padrão)</option>
-              <option value="assets/art-christ.jpg">Jesus</option>
               <option value="assets/art-mary.jpg">Nossa Senhora</option>
               <option value="assets/art-archangel.jpg">Arcanjo</option>
               <option value="assets/art-calvary.jpg">Calvário</option>
               <option value="none">Nenhuma</option>
             </select></label>
           </div>
-          <label class="p-label">Textura atrás dos Slots<select id="th-art-tracery" class="ttm-select">
-            <option value="assets/art-tracery.jpg">Textura Gótica (Padrão)</option>
-            <option value="assets/art-christ.jpg">Jesus</option>
-            <option value="assets/art-augustine.jpg">Santo Agostinho</option>
-            <option value="assets/art-mary.jpg">Nossa Senhora</option>
-            <option value="assets/art-archangel.jpg">Arcanjo</option>
-            <option value="assets/art-calvary.jpg">Calvário</option>
-            <option value="none">Nenhuma</option>
-          </select></label>
-        </div>
 
-        <div class="p-grid-2">
-          <label style="display:flex;align-items:center;gap:7px;font-size:12px;cursor:pointer;">
-            <input id="th-ornaments" type="checkbox" checked />
-            <span>Ornamentos góticos</span>
-          </label>
-          <label style="display:flex;align-items:center;gap:7px;font-size:12px;cursor:pointer;">
-            <input id="th-animations" type="checkbox" checked />
-            <span>Animações suaves</span>
-          </label>
-        </div>
+          <div class="p-grid-2">
+            <label style="display:flex;align-items:center;gap:7px;font-size:11.5px;cursor:pointer;">
+              <input id="th-ornaments" type="checkbox" checked />
+              <span>Ornamentos góticos</span>
+            </label>
+            <label style="display:flex;align-items:center;gap:7px;font-size:11.5px;cursor:pointer;">
+              <input id="th-animations" type="checkbox" checked />
+              <span>Animações suaves</span>
+            </label>
+          </div>
 
-        <button id="th-apply" type="button" class="ttm-btn ttm-btn-primary"><span>Aplicar Tema em Todo o Ecossistema</span></button>
-      </div>
-
-      <div class="ttm-card" style="display:flex;flex-direction:column;gap:8px;">
-        <strong style="font-size:13px;">📷 Snapshot (Captura de Frame)</strong>
-        <label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer;">
-          <input id="cfg-auto-import" type="checkbox" />
-          <span>Importar snapshot automaticamente para o projeto</span>
-        </label>
-        <div class="p-grid-2">
-          <label class="p-label">Pasta (Bin) no projeto<input id="cfg-bin-name" class="ttm-input" value="_Snapshots" /></label>
-          <label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer;padding-top:16px;">
-            <input id="cfg-auto-create-bin" type="checkbox" checked />
-            <span>Criar Bin se não existir</span>
-          </label>
-        </div>
-        <label class="p-label">Caminho onde as prints ficarão salvas</label>
-        <div style="display:flex;gap:6px;">
-          <input id="cfg-snap-dir" class="ttm-input" placeholder="{PastaDoProjeto}\Snapshots" />
-          <button id="cfg-browse-snap" type="button" class="ttm-btn" style="flex-shrink:0;"><span>Procurar</span></button>
-        </div>
-        <div class="p-grid-2">
-          <label class="p-label">Formato<select id="cfg-snap-fmt" class="ttm-select"><option value="png">PNG</option><option value="jpg">JPEG</option></select></label>
-          <label class="p-label">Padrão do nome<input id="cfg-snap-pattern" class="ttm-input" value="{Sequencia}_{Timecode}" /></label>
+          <button id="th-apply" type="button" class="ttm-btn ttm-btn-primary"><span>Aplicar Tema em Todo o Ecossistema</span></button>
         </div>
       </div>
 
-      <div class="ttm-card" style="display:flex;flex-direction:column;gap:8px;">
-        <strong style="font-size:13px;">🗂 Nomes dos 5 Bancos</strong>
-        <div id="cfg-bank-names" class="p-grid-2"></div>
-        <label class="p-label">Cofre de Templates (.prproj)<input id="cfg-templates" class="ttm-input" placeholder="Opcional: caminho para .prproj" /></label>
-        <button id="cfg-save" type="button" class="ttm-btn ttm-btn-primary"><span>Salvar Configurações</span></button>
+      <!-- Accordion 2: Snapshot -->
+      <div class="p-acc-card" data-acc-card="snap">
+        <button type="button" data-acc="snap" class="p-acc-head">
+          <span>Snapshot (Captura de Frame)</span>
+          <svg class="p-ico-sm p-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div class="p-acc-body">
+          <label style="display:flex;align-items:center;gap:8px;font-size:11.5px;cursor:pointer;">
+            <input id="cfg-auto-import" type="checkbox" />
+            <span>Importar snapshot automaticamente para o projeto</span>
+          </label>
+          <div class="p-grid-2">
+            <label class="p-label">Pasta (Bin) no projeto<input id="cfg-bin-name" class="ttm-input" value="_Snapshots" /></label>
+            <label style="display:flex;align-items:center;gap:8px;font-size:11.5px;cursor:pointer;padding-top:16px;">
+              <input id="cfg-auto-create-bin" type="checkbox" checked />
+              <span>Criar Bin se não existir</span>
+            </label>
+          </div>
+          <label class="p-label">Caminho onde as prints ficarão salvas</label>
+          <div style="display:flex;gap:6px;">
+            <input id="cfg-snap-dir" class="ttm-input" placeholder="{PastaDoProjeto}\Snapshots" />
+            <button id="cfg-browse-snap" type="button" class="ttm-btn" style="flex-shrink:0;"><span>Procurar</span></button>
+          </div>
+          <div class="p-grid-2">
+            <label class="p-label">Formato<select id="cfg-snap-fmt" class="ttm-select"><option value="png">PNG</option><option value="jpg">JPEG</option></select></label>
+            <label class="p-label">Padrão do nome<input id="cfg-snap-pattern" class="ttm-input" value="{Sequencia}_{Timecode}" /></label>
+          </div>
+        </div>
       </div>
+
+      <!-- Accordion 3: Bancos & Modelo .prproj -->
+      <div class="p-acc-card" data-acc-card="banks">
+        <button type="button" data-acc="banks" class="p-acc-head">
+          <span>Bancos &amp; Modelo .prproj</span>
+          <svg class="p-ico-sm p-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div class="p-acc-body">
+          <div id="cfg-bank-names" class="p-grid-2"></div>
+          <label class="p-label">Cofre de Templates (.prproj)<input id="cfg-templates" class="ttm-input" placeholder="Opcional: caminho para .prproj" /></label>
+        </div>
+      </div>
+
+      <!-- Accordion 4: Comportamento & Ctrl+Z -->
+      <div class="p-acc-card" data-acc-card="behavior">
+        <button type="button" data-acc="behavior" class="p-acc-head">
+          <span>Comportamento &amp; Ctrl+Z</span>
+          <svg class="p-ico-sm p-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div class="p-acc-body">
+          <label style="display:flex;align-items:flex-start;gap:8px;font-size:11.5px;cursor:pointer;">
+            <input id="cfg-keep-on-top" type="checkbox" checked style="margin-top:2px;" />
+            <span><strong>Manter janela visível sobre o Premiere</strong><br/><span class="ttm-muted" style="font-size:10.5px;">Sai apenas de foco ao clicar na timeline, sem minimizar.</span></span>
+          </label>
+          <label style="display:flex;align-items:flex-start;gap:8px;font-size:11.5px;cursor:pointer;padding-top:6px;border-top:1px solid var(--ttm-border-soft);">
+            <input id="cfg-smart-undo" type="checkbox" checked style="margin-top:2px;" />
+            <span><strong>Ctrl+Z inteligente após aplicar preset/macro</strong><br/><span class="ttm-muted" style="font-size:10.5px;">Tira snapshot antes de aplicar e desarma sozinho se você editar no Premiere.</span></span>
+          </label>
+        </div>
+      </div>
+
+      <button id="cfg-save" type="button" class="ttm-btn ttm-btn-primary"><span>Salvar Configurações</span></button>
     </section>
+
+    <!-- TAB 6: RECOVERY / STATUS (Clean unified SVG icons, zero emojis) -->
+    <section id="tab-recovery" class="p-section">
+      <div class="ttm-card" style="display:flex;flex-direction:column;gap:8px;">
+        <div class="p-row"><span class="ttm-muted">Bridge Premiere:</span><span id="st-bridge" class="ttm-mono">Aguardando...</span></div>
+        <div class="p-row"><span class="ttm-muted">Overlay (Ctrl+Espaço):</span><span id="st-overlay" class="ttm-mono">—</span></div>
+        <div class="p-row"><span class="ttm-muted">Loopback HTTP:</span><span id="st-port" class="ttm-mono">—</span></div>
+        <div class="p-row"><span class="ttm-muted">Efeitos &amp; Presets:</span><span id="st-fx" class="ttm-mono">—</span></div>
+      </div>
+
+      <div class="p-grid-2">
+        <button id="rec-restart" type="button" class="ttm-btn ttm-btn-primary">
+          <svg class="p-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+          <span>Reiniciar Serviço</span>
+        </button>
+        <button id="rec-show" type="button" class="ttm-btn">
+          <svg class="p-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18"/></svg>
+          <span>Abrir Barra Agora</span>
+        </button>
+        <button id="rec-reload-fx" type="button" class="ttm-btn">
+          <svg class="p-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 1-15.4 6.4"/><path d="M3 12A9 9 0 0 1 18.4 5.6"/><path d="M21 4v5h-5"/><path d="M3 20v-5h5"/></svg>
+          <span>Recarregar Catálogo</span>
+        </button>
+        <button id="rec-reconnect" type="button" class="ttm-btn">
+          <svg class="p-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h8l-1 8 10-12h-8l1-8Z"/></svg>
+          <span>Reconectar Bridge</span>
+        </button>
+      </div>
+
+      <div id="rec-log" class="p-log">Aguardando serviço background do Augustinus...</div>
+    </section>
+  </div>
+
+  <!-- Context menu for occupied slots -->
+  <div id="sl-ctx-menu" class="p-ctx-menu" role="menu">
+    <button id="sl-ctx-move" type="button" class="p-ctx-item" role="menuitem">
+      <svg class="p-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
+      <span>Mover para outro slot...</span>
+    </button>
+    <button id="sl-ctx-clear" type="button" class="p-ctx-item is-danger" role="menuitem">
+      <svg class="p-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14h10l1-14"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+      <span>Remover vínculo</span>
+    </button>
+  </div>
+
+  <!-- Sticky Undo / Redo Toast Bar -->
+  <div id="p-undo-toast" class="p-undo-toast" role="status" aria-live="polite">
+    <span id="p-undo-msg" class="p-undo-msg">Ação realizada</span>
+    <div class="p-undo-actions">
+      <button id="p-btn-undo" type="button" class="mc-btn mc-btn-sm" style="border-color:var(--ttm-border-strong);color:var(--ttm-accent);">Desfazer (Ctrl+Z)</button>
+      <button id="p-btn-redo" type="button" class="mc-btn mc-btn-sm" style="display:none;">Refazer (Ctrl+Y)</button>
+    </div>
   </div>
 </body>
 </html>

@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Aquinas — Totus Tuus Mariae</title>
+  <link rel="stylesheet" href="../shared/theme-engine/base.css" />
+  <link rel="stylesheet" href="panel.css" />
+</head>
+<body>
+  <div class="ttm-panel-shell">
+    <div class="aq-shell">
+      <header class="aq-header">
+        <div class="aq-brand">
+          <svg class="aq-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <path d="M4 19L19 4" opacity="0.28"/>
+            <path d="M4 19C9 19 8 5 20 5"/>
+            <circle cx="9" cy="19" r="1.7" fill="currentColor"/>
+            <circle cx="13" cy="5" r="1.7" fill="currentColor"/>
+          </svg>
+          <div>
+            <div style="display:flex;align-items:center;gap:6px">
+              <h1 class="aq-title">Aquinas</h1>
+              <span class="aq-live-pill" id="aq-live-pill" title="Sincronização automática com a timeline">
+                <span class="aq-live-dot" id="aq-live-dot"></span>
+                <span id="aq-live-text">Ao vivo</span>
+              </span>
+            </div>
+            <p class="aq-sub" id="aq-seq-info">Totus Tuus Mariae · Curvas de Keyframe</p>
+          </div>
+        </div>
+        <nav class="aq-tabs" aria-label="Abas do Aquinas">
+          <button type="button" class="ttm-btn aq-tab ttm-btn-active" data-tab="graph">Gráfico</button>
+          <button type="button" class="ttm-btn aq-tab" id="btn-tab-presets-shortcut" title="Ir para Presets &amp; Slots logo abaixo do gráfico">Presets</button>
+          <button type="button" class="ttm-btn aq-tab" data-tab="settings">Config</button>
+        </nav>
+      </header>
+
+      <!-- TAB 1: GRAPH EDITOR + MODULAR PRESETS DOCK + MINI-TIMELINE -->
+      <section id="tab-graph" class="aq-section is-active">
+        <div class="ttm-card aq-card aq-graph-card" id="aq-graph-card">
+          <span class="aq-corner-orn aq-tl" data-corner="tl" aria-hidden="true"></span>
+          <span class="aq-corner-orn aq-tr" data-corner="tr" aria-hidden="true"></span>
+          <span class="aq-corner-orn aq-bl" data-corner="bl" aria-hidden="true"></span>
+          <span class="aq-corner-orn aq-br" data-corner="br" aria-hidden="true"></span>
+
+          <div class="aq-row" style="gap:4px">
+            <div class="aq-active-span-pill" id="aq-active-span-pill">Trecho: Nenhum selecionado</div>
+            <span class="ttm-muted" id="aq-curve-desc" style="font-size:10px">Bézier (0.42, 0, 0.58, 1)</span>
+          </div>
+
+          <div class="aq-mode-bar" role="tablist" aria-label="Modo de curva">
+            <button type="button" class="aq-mode-btn is-active" data-mode="bezier">Bézier</button>
+            <button type="button" class="aq-mode-btn" data-mode="speed">Velocidade</button>
+            <button type="button" class="aq-mode-btn" data-mode="multipoint">Multi-Ponto</button>
+            <button type="button" class="aq-mode-btn" data-mode="back">Back</button>
+            <button type="button" class="aq-mode-btn" data-mode="bounce">Bounce</button>
+            <button type="button" class="aq-mode-btn" data-mode="elastic">Elastic</button>
+          </div>
+
+          <div class="aq-graph-toolbar" aria-label="Ferramentas do gráfico">
+            <div class="aq-row-tight" style="gap:4px">
+              <button type="button" class="aq-tool-btn" id="btn-link-handles" title="Selecionar e mover as 2 alças juntas (ou arraste uma caixa no gráfico / Shift+clique)">
+                <svg class="aq-ico aq-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="6" cy="12" r="2.6"/><circle cx="18" cy="12" r="2.6"/><line x1="8.6" y1="12" x2="15.4" y2="12"/></svg>
+                <span>2 Alças</span>
+              </button>
+              <button type="button" class="aq-tool-btn is-active" id="btn-clamp-bounds" title="Travar e dar snap nas linhas limite padrão (0.0 e 1.0)">
+                <svg class="aq-ico aq-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M4 6h16M4 18h16"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/></svg>
+                <span>Snap Limites</span>
+              </button>
+            </div>
+            <div class="aq-row-tight" style="gap:4px">
+              <button type="button" class="aq-tool-btn aq-tool-icon" id="btn-undo" title="Desfazer (Ctrl+Z)" disabled>
+                <svg class="aq-ico aq-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+              </button>
+              <button type="button" class="aq-tool-btn aq-tool-icon" id="btn-redo" title="Refazer (Ctrl+Shift+Z)" disabled>
+                <svg class="aq-ico aq-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 14 20 9 15 4"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="aq-graph-wrap">
+            <canvas id="aq-canvas" class="aq-graph-canvas"></canvas>
+            <div class="aq-graph-hint" id="aq-graph-hint">Arraste as alças (Shift = 5%)</div>
+          </div>
+
+          <div class="aq-preview-bar" id="aq-preview-bar">
+            <button type="button" class="ttm-btn aq-btn-sm" id="btn-preview-toggle" title="Tocar/Pausar pré-visualização da curva (não reproduz a timeline do Premiere)">
+              <svg class="aq-ico aq-ico-sm" id="ico-preview-state" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+            </button>
+            <span class="aq-preview-label" title="Pré-visualiza o ritmo desta curva (não altera nem reproduz a timeline do Premiere)">Preview</span>
+            <div class="aq-preview-track" aria-hidden="true">
+              <div class="aq-preview-rail"></div>
+              <div class="aq-preview-fill" id="aq-preview-fill"></div>
+              <div class="aq-preview-dot" id="aq-preview-dot"></div>
+            </div>
+            <select id="sel-preview-dur" class="ttm-select aq-btn-sm" style="width:62px" title="Duração da simulação da curva">
+              <option value="500">0.5s</option>
+              <option value="1000" selected>1.0s</option>
+              <option value="1500">1.5s</option>
+            </select>
+          </div>
+
+          <!-- Dynamic curve parameter controls -->
+          <div id="aq-param-controls"></div>
+
+          <div class="aq-actions">
+            <button type="button" class="ttm-btn ttm-btn-primary aq-btn-grow" id="btn-apply-curve">
+              <svg class="aq-ico aq-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+              <span>Aplicar Curva</span>
+            </button>
+            <button type="button" class="ttm-btn" id="btn-unbake" title="Restaurar para 2 keyframes lineares limpos">Limpar (Linear)</button>
+            <button type="button" class="ttm-btn aq-btn-sm" id="btn-copy-curve" title="Copiar curva atual">Copiar</button>
+            <button type="button" class="ttm-btn aq-btn-sm" id="btn-paste-curve" title="Colar curva copiada">Colar</button>
+            <select id="sel-apply-mode" class="ttm-select aq-select-inline" title="Como o Aquinas aplica a curva nos keyframes (clique em ? para entender)">
+              <option value="smart_bake:1frame">Curva 1f (Máx. precisão)</option>
+              <option value="smart_bake:2frames">Curva 2f (Mais leve)</option>
+              <option value="smart_bake:adaptive">Adaptativo (Mín. kf)</option>
+              <option value="native_bezier:1frame">Nativo 2kf (Auto-Bézier)</option>
+            </select>
+            <button type="button" class="aq-tool-btn aq-tool-icon" id="btn-mode-help" title="Entender os modos de aplicação de curva">?</button>
+          </div>
+
+          <div id="aq-mode-help-box" class="aq-mode-help-box" style="display:none">
+            <strong>Por que o Aquinas cria keyframes?</strong>
+            <p>O Premiere Pro não permite curvas Bézier, Bounce ou Elastic customizadas em apenas 2 keyframes.</p>
+            <p><strong>Curva 1f:</strong> um keyframe por frame (máxima suavidade).</p>
+            <p><strong>Curva 2f:</strong> um keyframe a cada 2 frames (mais leve para o projeto).</p>
+            <p><strong>Adaptativo:</strong> coloca mais keyframes só onde a curva acelera ou quica.</p>
+            <p><strong>Nativo 2kf:</strong> mantém apenas 2 keyframes com Auto-Bézier padrão do Premiere (ignora curvas customizadas).</p>
+          </div>
+        </div>
+
+        <div class="aq-status" id="aq-status">Aguardando seleção no Premiere Pro...</div>
+
+        <!-- Modular Stack: Presets Dock + Mini-Timeline (reorderable & saved) -->
+        <div id="aq-graph-dock-stack" class="aq-dock-stack">
+          <!-- MODULAR PRESETS & AUGUSTINUS-STYLE SLOTS DOCK -->
+          <div class="ttm-card aq-card aq-presets-dock" id="aq-presets-dock">
+            <div class="aq-row" style="gap:6px">
+              <div class="aq-row-tight" style="gap:6px;min-width:0">
+                <strong style="font-size:12px">Presets &amp; Slots</strong>
+                <span class="aq-bank-badge" id="aq-slot-bank-badge">Banco 1/3 · Essenciais</span>
+              </div>
+              <div class="aq-row-tight" style="gap:4px">
+                <div class="aq-pview-tabs" role="tablist" aria-label="Modo de visualização dos presets">
+                  <button type="button" class="aq-pview-btn is-active" data-pview="compact" title="Slots compactos estilo Augustinus">Slots</button>
+                  <button type="button" class="aq-pview-btn" data-pview="expanded" title="Biblioteca completa em grade">Grande</button>
+                  <button type="button" class="aq-pview-btn" data-pview="both" title="Mostrar Slots e Biblioteca juntos">Ambos</button>
+                  <button type="button" class="aq-pview-btn" data-pview="collapsed" title="Recolher presets">Ocultar</button>
+                </div>
+                <button type="button" class="aq-tool-btn" id="btn-slot-click-mode" title="Alternar ação de 1 clique nos slots (Carregar no gráfico vs Aplicar direto na timeline)">1x: Carregar</button>
+                <button type="button" class="aq-tool-btn aq-tool-icon" id="btn-slot-edit-toggle" title="Editar bancos e slots">
+                  <svg class="aq-ico aq-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+                </button>
+              </div>
+            </div>
+
+            <!-- Compact Augustinus-style Bank & Slot Bar -->
+            <div id="aq-presets-compact-body" class="aq-presets-compact-body">
+              <div class="aq-slot-bar" id="aq-slot-bar">
+                <button type="button" class="aq-slot-arrow aq-slot-arrow-left" id="btn-bank-prev" title="Página / Banco anterior">‹</button>
+                <div class="aq-slots-grid" id="aq-slots-grid"></div>
+                <button type="button" class="aq-slot-arrow aq-slot-arrow-right" id="btn-bank-next" title="Próxima página / Banco">›</button>
+              </div>
+              <div class="aq-slot-footer">
+                <div class="aq-row-tight" style="gap:5px">
+                  <span class="aq-footer-lbl">Bancos:</span>
+                  <div class="aq-bank-dots" id="aq-bank-dots"></div>
+                </div>
+                <div class="aq-row-tight" style="gap:6px">
+                  <span class="aq-page-pill" id="aq-slot-page-info" style="display:none"></span>
+                  <span class="ttm-muted" style="font-size:9.5px">Scroll: banco · 2x: aplicar · Dir.: editar</span>
+                </div>
+              </div>
+
+              <!-- Collapsible Inline Slot & Bank Editor -->
+              <div id="aq-slot-editor" class="aq-slot-editor" style="display:none">
+                <div class="aq-row" style="gap:5px">
+                  <span class="aq-tag" id="aq-slot-total-badge">27/100 slots</span>
+                  <div class="aq-row-tight" style="gap:4px">
+                    <button type="button" class="ttm-btn aq-btn-sm" id="btn-aq-add-slot">+ Slot</button>
+                    <button type="button" class="ttm-btn aq-btn-sm" id="btn-aq-rem-slot">- Slot</button>
+                    <button type="button" class="ttm-btn aq-btn-sm" id="btn-aq-add-bank">+ Banco</button>
+                    <button type="button" class="ttm-btn aq-btn-sm" id="btn-aq-rem-bank">- Banco</button>
+                  </div>
+                </div>
+                <div class="aq-grid-2">
+                  <label class="aq-field">Nome do banco ativo
+                    <input type="text" id="inp-slot-bank-name" class="ttm-input" maxlength="32" placeholder="Ex: Zooms" />
+                  </label>
+                  <label class="aq-field">Atribuir preset ao Slot #<span id="aq-edit-slot-num">1</span>
+                    <select id="sel-slot-preset" class="ttm-select"></select>
+                  </label>
+                </div>
+                <div class="aq-grid-2">
+                  <label class="aq-field">Sigla (até 6 letras)
+                    <input type="text" id="inp-slot-code" class="ttm-input" maxlength="6" placeholder="SNAP" />
+                  </label>
+                  <label class="aq-field">Nome exibido
+                    <input type="text" id="inp-slot-label" class="ttm-input" maxlength="48" placeholder="Snap Out" />
+                  </label>
+                </div>
+                <div class="aq-row-tight" style="justify-content:space-between">
+                  <div class="aq-row-tight" style="gap:4px">
+                    <button type="button" class="ttm-btn aq-btn-sm" id="btn-slot-bind-current">Salvar Curva Atual aqui</button>
+                    <button type="button" class="ttm-btn aq-btn-sm" id="btn-slot-clear">Limpar Slot</button>
+                  </div>
+                  <button type="button" class="ttm-btn ttm-btn-primary aq-btn-sm" id="btn-slot-save">Salvar Slot</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Expanded Full Presets Library Body -->
+            <div id="aq-presets-expanded-body" class="aq-presets-expanded-body" style="display:none">
+              <div class="aq-row">
+                <strong style="font-size:11.5px">Biblioteca Completa de Curvas</strong>
+                <div class="aq-row-tight">
+                  <button type="button" class="ttm-btn aq-btn-sm" id="btn-export-presets">Exportar JSON</button>
+                  <button type="button" class="ttm-btn aq-btn-sm" id="btn-import-presets">Importar JSON</button>
+                  <input type="file" id="inp-import-file" accept=".json" style="display:none" />
+                </div>
+              </div>
+              <input type="text" id="inp-preset-search" class="ttm-input" placeholder="Buscar curva (ex: snap, bounce, expo)..." />
+              <div class="aq-chips" id="aq-preset-cats">
+                <button type="button" class="aq-chip is-active" data-cat="ALL">Todos</button>
+                <button type="button" class="aq-chip" data-cat="Essenciais">Essenciais</button>
+                <button type="button" class="aq-chip" data-cat="Físicas">Físicas</button>
+                <button type="button" class="aq-chip" data-cat="Multi-Ponto">Multi-Ponto</button>
+                <button type="button" class="aq-chip" data-cat="CUSTOM">Meus Presets</button>
+                <button type="button" class="aq-chip" data-cat="FAV" title="Curvas favoritadas aqui e disponíveis na busca Ctrl+Espaço e slots do Augustinus">Favoritos / Augustinus</button>
+              </div>
+
+              <!-- Cross-Plugin Slot Picker Popover (Aquinas & Augustinus) -->
+              <div id="aq-send-slot-popover" class="aq-send-popover" style="display:none">
+                <div class="aq-row" style="gap:6px">
+                  <strong style="font-size:11px" id="aq-send-popover-title">Enviar curva para Slot</strong>
+                  <button type="button" class="aq-tool-btn aq-tool-icon" id="btn-close-send-popover" title="Fechar seletor">×</button>
+                </div>
+                <div class="aq-row" style="gap:6px">
+                  <div class="aq-pview-tabs" role="tablist" aria-label="Destino do slot">
+                    <button type="button" class="aq-pview-btn is-active" data-slot-target="aquinas">Slots do Aquinas</button>
+                    <button type="button" class="aq-pview-btn" data-slot-target="augustinus">Slots do Augustinus</button>
+                  </div>
+                  <select id="sel-send-bank" class="ttm-select aq-btn-sm" style="width:auto;min-width:130px"></select>
+                </div>
+                <div id="aq-send-slot-grid" class="aq-send-slot-grid"></div>
+                <div class="ttm-muted" id="aq-send-popover-hint" style="font-size:9.5px">Clique em qualquer slot para gravar esta curva.</div>
+              </div>
+
+              <div class="aq-presets-grid" id="aq-presets-grid"></div>
+
+              <div class="aq-save-preset-box">
+                <strong style="font-size:11.5px">Salvar Curva Atual na Biblioteca</strong>
+                <div class="aq-grid-2">
+                  <label class="aq-field">Nome
+                    <input type="text" id="inp-save-name" class="ttm-input" maxlength="64" placeholder="Ex: Zoom Sacro Suave" />
+                  </label>
+                  <label class="aq-field">Categoria
+                    <input type="text" id="inp-save-cat" class="ttm-input" maxlength="32" value="Meus Presets" />
+                  </label>
+                </div>
+                <div class="aq-row">
+                  <label style="display:flex;align-items:center;gap:6px;font-size:10.5px;color:var(--ttm-muted);cursor:pointer">
+                    <input type="checkbox" id="chk-save-fav" />
+                    <span>Favoritar (fica em Favoritos e no Augustinus Ctrl+Espaço)</span>
+                  </label>
+                  <button type="button" class="ttm-btn ttm-btn-primary aq-btn-sm" id="btn-save-preset">Salvar Preset</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Mini-Timeline -->
+          <div class="ttm-card aq-card aq-timeline-card" id="aq-timeline-card">
+            <div class="aq-row">
+              <div>
+                <strong style="font-size:12px">Mini-Timeline Multi-Clipe</strong>
+                <span class="ttm-muted" id="aq-sel-summary" style="font-size:10.5px;margin-left:6px">0 clipes · 0 trechos</span>
+              </div>
+              <div class="aq-row-tight">
+                <button type="button" class="ttm-btn aq-btn-sm" id="btn-sel-all">Todos</button>
+                <button type="button" class="ttm-btn aq-btn-sm" id="btn-sel-playhead">Playhead</button>
+                <button type="button" class="ttm-btn aq-btn-sm" id="btn-sel-none">Nenhum</button>
+                <button type="button" class="ttm-btn aq-btn-sm" id="btn-refresh">Atualizar</button>
+              </div>
+            </div>
+            <div id="aq-timeline-list" class="aq-timeline-list">
+              <div class="aq-timeline-empty">Selecione um clipe com 2+ keyframes na timeline do Premiere Pro.</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: SETTINGS, THEMES, MODULAR LAYOUT & AQUINAS VISUALS -->
+      <section id="tab-settings" class="aq-section">
+        <!-- Theme & Appearance (Based on Augustinus / shared HUB) -->
+        <div class="ttm-card aq-card">
+          <strong style="font-size:12.5px">Tema &amp; Aparência (HUB Compartilhado)</strong>
+          <div class="aq-grid-2">
+            <label class="aq-field">Tema Ativo
+              <select id="cfg-theme-select" class="ttm-select">
+                <option value="christ-is-king">Christ is King (Padrão)</option>
+                <option value="christ-is-king-aurum">Christ is King — Aurum</option>
+                <option value="caecilia-rubric">Caecilia Rubric (Carmesim &amp; Prata)</option>
+                <option value="cathedral-vitral">Cathedral Vitral (Esmeralda &amp; Aço)</option>
+                <option value="gothic-relic">Gothic Relic</option>
+                <option value="wireframe-lowfi">Wireframe Low-Fi</option>
+              </select>
+            </label>
+            <label class="aq-field">Opacidade da gravura (<span id="lbl-art-opacity">22%</span>)
+              <div class="aq-slider-row">
+                <input type="range" id="cfg-art-opacity" min="0" max="45" step="1" value="22" />
+              </div>
+            </label>
+          </div>
+
+          <div class="aq-field">
+            <span>Cor de destaque rápida</span>
+            <div class="aq-swatch-row">
+              <button type="button" class="aq-chip js-accent-swatch" data-accent="#5b9aff" data-accent2="#6b38a3"><span class="aq-swatch-dot" style="background:#5b9aff"></span>Azul de Maria</button>
+              <button type="button" class="aq-chip js-accent-swatch" data-accent="#e2b857" data-accent2="#a87922"><span class="aq-swatch-dot" style="background:#e2b857"></span>Dourado Sacro</button>
+              <button type="button" class="aq-chip js-accent-swatch" data-accent="#9b6bff" data-accent2="#2563eb"><span class="aq-swatch-dot" style="background:#9b6bff"></span>Roxo Litúrgico</button>
+              <button type="button" class="aq-chip js-accent-swatch" data-accent="#d8d2c5" data-accent2="#5b9aff"><span class="aq-swatch-dot" style="background:#d8d2c5"></span>Prata Clássica</button>
+            </div>
+          </div>
+
+          <label class="aq-field">Cor customizada (HEX)
+            <input type="text" id="cfg-accent-hex" class="ttm-input" maxlength="7" placeholder="#5b9aff" />
+          </label>
+
+          <div class="aq-grid-3">
+            <label class="aq-field">Arte — Gráfico
+              <select id="cfg-art-graph" class="ttm-select">
+                <option value="assets/art-aquinas.jpg">São Tomás (Padrão)</option>
+                <option value="assets/art-caecilia.jpg">Santa Cecília</option>
+                <option value="assets/art-augustine.jpg">Santo Agostinho</option>
+                <option value="assets/art-christ.jpg">Jesus</option>
+                <option value="assets/art-mary.jpg">Nossa Senhora</option>
+                <option value="assets/art-archangel.jpg">Arcanjo</option>
+                <option value="assets/art-calvary.jpg">Calvário</option>
+                <option value="none">Nenhuma</option>
+              </select>
+            </label>
+            <label class="aq-field">Arte — Presets
+              <select id="cfg-art-presets" class="ttm-select">
+                <option value="assets/art-augustine.jpg">Santo Agostinho (Padrão)</option>
+                <option value="assets/art-caecilia.jpg">Santa Cecília</option>
+                <option value="assets/art-aquinas.jpg">São Tomás</option>
+                <option value="assets/art-christ.jpg">Jesus</option>
+                <option value="assets/art-mary.jpg">Nossa Senhora</option>
+                <option value="assets/art-archangel.jpg">Arcanjo</option>
+                <option value="assets/art-calvary.jpg">Calvário</option>
+                <option value="none">Nenhuma</option>
+              </select>
+            </label>
+            <label class="aq-field">Arte — Config
+              <select id="cfg-art-settings" class="ttm-select">
+                <option value="assets/art-mary.jpg">Nossa Senhora (Padrão)</option>
+                <option value="assets/art-caecilia.jpg">Santa Cecília</option>
+                <option value="assets/art-aquinas.jpg">São Tomás</option>
+                <option value="assets/art-augustine.jpg">Santo Agostinho</option>
+                <option value="assets/art-christ.jpg">Jesus</option>
+                <option value="assets/art-archangel.jpg">Arcanjo</option>
+                <option value="assets/art-calvary.jpg">Calvário</option>
+                <option value="none">Nenhuma</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="aq-row-tight" style="justify-content:space-between">
+            <label style="display:flex;align-items:center;gap:6px;font-size:11px;cursor:pointer">
+              <input type="checkbox" id="cfg-animations" checked />
+              <span>Animações táteis</span>
+            </label>
+            <button type="button" class="ttm-btn ttm-btn-primary aq-btn-sm" id="btn-apply-hub-theme">Aplicar Tema no HUB</button>
+          </div>
+        </div>
+
+        <!-- Aquinas-Exclusive Ornaments & Curve Visuals -->
+        <div class="ttm-card aq-card">
+          <strong style="font-size:12px">Ornamentos &amp; Estilo das Curvas (Aquinas)</strong>
+          <div class="aq-grid-2">
+            <label class="aq-field">Ornamentos dos cantos
+              <select id="cfg-ornament-style" class="ttm-select">
+                <option value="aquinas">Esquadro Geométrico (Aquinas)</option>
+                <option value="gothic">Filigrana Gótica</option>
+                <option value="minimal">Minimalista</option>
+                <option value="off">Desligado</option>
+              </select>
+            </label>
+            <label class="aq-field">Grade do gráfico
+              <select id="cfg-grid-style" class="ttm-select">
+                <option value="golden">Proporção Áurea (0.382 / 0.618)</option>
+                <option value="quarters">Quartos Clássicos (25%)</option>
+                <option value="minimal">Minimalista</option>
+              </select>
+            </label>
+            <label class="aq-field">Espessura da curva
+              <select id="cfg-curve-thickness" class="ttm-select">
+                <option value="1.8">Fina (1.8px)</option>
+                <option value="2.6" selected>Média (2.6px)</option>
+                <option value="3.4">Forte (3.4px)</option>
+              </select>
+            </label>
+            <label class="aq-field">Estilo da linha
+              <select id="cfg-curve-style" class="ttm-select">
+                <option value="gradient">Gradiente Sacro</option>
+                <option value="solid">Cor Sólida</option>
+                <option value="glow">Com Brilho Sutil</option>
+              </select>
+            </label>
+          </div>
+          <label style="display:flex;align-items:center;gap:6px;font-size:11px;cursor:pointer;color:var(--ttm-text)">
+            <input type="checkbox" id="cfg-speed-overlay" checked />
+            <span>Sobrepor curva de velocidade no modo Bézier</span>
+          </label>
+        </div>
+
+        <!-- Modular Layout Preferences -->
+        <div class="ttm-card aq-card">
+          <strong style="font-size:12px">Layout Modular (Salvo Automaticamente)</strong>
+          <div class="aq-grid-2">
+            <label class="aq-field">Visualização dos Presets
+              <select id="cfg-presets-view" class="ttm-select">
+                <option value="compact">Slots Compacto (Augustinus)</option>
+                <option value="expanded">Biblioteca Grande</option>
+                <option value="both">Ambos (Slots + Grande)</option>
+                <option value="collapsed">Recolhido</option>
+              </select>
+            </label>
+            <label class="aq-field">Colunas de Slots
+              <select id="cfg-slots-cols" class="ttm-select">
+                <option value="3">3 colunas</option>
+                <option value="4">4 colunas</option>
+                <option value="5">5 colunas</option>
+                <option value="6" selected>6 colunas</option>
+                <option value="9">9 colunas (Augustinus)</option>
+              </select>
+            </label>
+            <label class="aq-field">Ação ao clicar no Slot
+              <select id="cfg-slot-click" class="ttm-select">
+                <option value="load">Carregar no Gráfico</option>
+                <option value="apply">Carregar e Aplicar na Timeline</option>
+              </select>
+            </label>
+            <label class="aq-field">Ordem abaixo do Gráfico
+              <select id="cfg-dock-order" class="ttm-select">
+                <option value="presets_first">Presets → Mini-Timeline</option>
+                <option value="timeline_first">Mini-Timeline → Presets</option>
+              </select>
+            </label>
+          </div>
+          <div class="aq-grid-2">
+            <label style="display:flex;align-items:center;gap:6px;font-size:11px;cursor:pointer;color:var(--ttm-text)">
+              <input type="checkbox" id="cfg-slot-previews" checked />
+              <span>Mostrar mini-curva SVG nos slots</span>
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;font-size:11px;cursor:pointer;color:var(--ttm-text)">
+              <input type="checkbox" id="cfg-show-preview-bar" checked />
+              <span>Mostrar barra de Preview da curva</span>
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;font-size:11px;cursor:pointer;color:var(--ttm-text)">
+              <input type="checkbox" id="cfg-show-mini-timeline" checked />
+              <span>Mostrar Mini-Timeline Multi-Clipe</span>
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;font-size:11px;cursor:pointer;color:var(--ttm-text)">
+              <input type="checkbox" id="cfg-clamp-bounds" checked />
+              <span>Snap Limites ligado por padrão</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Live Sync & Engine -->
+        <div class="ttm-card aq-card">
+          <strong style="font-size:12px">Sincronização ao Vivo &amp; Motor</strong>
+          <div class="aq-grid-2">
+            <label class="aq-field">Sincronização com a timeline
+              <select id="cfg-live-sync" class="ttm-select">
+                <option value="fast">Ao vivo (500ms — recomendado)</option>
+                <option value="eco">Econômico (1000ms)</option>
+                <option value="manual">Manual (botão Atualizar)</option>
+              </select>
+            </label>
+            <label class="aq-field">Limite de keyframes por trecho
+              <input type="number" id="cfg-max-keys" class="ttm-input" min="10" max="600" step="10" value="600" />
+            </label>
+          </div>
+          <div class="aq-row">
+            <span class="ttm-muted" style="font-size:11px" id="aq-span-cache-info">Spans salvos para re-edição: 0</span>
+            <button type="button" class="ttm-btn aq-btn-sm" id="btn-clear-spans">Limpar histórico</button>
+          </div>
+        </div>
+
+        <!-- HUB Bus -->
+        <div class="ttm-card aq-card">
+          <div class="aq-row">
+            <strong style="font-size:12px">Integração HUB Bus (Augustinus)</strong>
+            <button type="button" class="ttm-btn aq-btn-sm" id="btn-reregister-hub">Re-registrar</button>
+          </div>
+          <p class="ttm-muted" style="margin:0;font-size:10.5px">Curvas favoritadas aparecem automaticamente na busca Ctrl+Espaço e nos slots 1–9 do Augustinus.</p>
+          <div id="aq-hub-cmd-list" style="display:flex;flex-direction:column;gap:4px;max-height:130px;overflow-y:auto"></div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <script src="../shared/theme-engine/theme-engine.js"></script>
+  <script src="../shared/search.js"></script>
+  <script src="../shared/curve-engine.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,22 +1,60 @@
 {
   "hub": "Totus Tuus Mariae",
   "schemaVersion": 1,
-  "updatedAt": "2026-12-25T21:40:00Z",
+  "updatedAt": "2026-12-26T05:30:00Z",
   "plugins": [
     {
       "id": "com.totustuusmariae.augustinus",
       "name": "Augustinus",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "kind": "cep-overlay",
       "minPremiere": "24.0",
-      "fileName": "com.totustuusmariae.augustinus-1.0.0.zip",
-      "description": "Console rápido (Ctrl+Espaço) com 5 bancos × 9 slots, Meus Presets unificados, importador .prfpset, macros e snapshot com auto-import.",
-      "downloadUrl": "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/augustinus-v1.0.0/com.totustuusmariae.augustinus-1.0.0.zip",
-      "sha256": "61f14ad881cce16e0636deac496e9b22ced9c6972f631acd43dd6745de2ca1c6",
+      "fileName": "com.totustuusmariae.augustinus-1.1.0.zip",
+      "description": "Console flutuante (Ctrl+Espaço) com até 100 slots dinâmicos, Atalhos globais de teclado/mouse, Meus Presets modulares, lixeira reversível, Ctrl+Z no Premiere, UI Clean com barra de título temática e snapshot com auto-import.",
+      "downloadUrl": "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/augustinus-v1.1.0/com.totustuusmariae.augustinus-1.1.0.zip",
+      "sizeBytes": 5797894,
+      "sha256": "3ce47a0ce28ca1a683d146a8b1a142bd55656a4a8aba04246de46460f492b1ff",
       "changelog": [
-        "Cores de Label na etapa de Macros agora sincronizam ao vivo os 16 Labels do Premiere Pro (com fallback para Preferências em disco e botão Atualizar cores).",
-        "Aba padrão ao abrir as configurações (ícone de engrenagem) alterada para Slots (5×9).",
-        "Duração fixa de macros no formato 00:00:00:00 (HH:MM:SS:FF, ex: 00:00:01:05) e otimizações de desempenho."
+        "UI Clean com abas por sublinhado, seções retráteis, accordions em Config & Temas e barra de slots em 1 linha (expande para 2 linhas ao redimensionar).",
+        "Janela gerenciador sempre visível sobre o Premiere (SWP_NOACTIVATE) + barra de título DWM temática e ícone próprio de cruz gótica.",
+        "Ícones SVG unificados na barra flutuante (sem emojis), lixeira em todos os Meus Presets (reversível com Ctrl+Z), menu de botão direito nos slots (Mover/Trocar/Remover vínculo) e toast de 10s.",
+        "Ctrl+Z inteligente após aplicar presets/efeitos/macros no Premiere (snapshot pré-aplicação + undoLastApply + ignora playback Espaço/J/K/L).",
+        "Slots dinâmicos (até 100), scroll do mouse nos bancos, Atalhos globais Win32 (Mouse4/Mouse5/Meio/F1–F12/Numpad), captura modular de presets e fix de Blend Mode duplicado."
+      ]
+    },
+    {
+      "id": "com.totustuusmariae.aquinas",
+      "name": "Aquinas",
+      "version": "1.0.0",
+      "kind": "cep-panel",
+      "minPremiere": "24.0",
+      "fileName": "com.totustuusmariae.aquinas-1.0.0.zip",
+      "description": "Editor de gráficos de keyframes (Bézier, Speed Graph, Multi-Ponto, Back, Bounce, Elastic) com Smart Baking, Re-edição/Unbake, Mini-Timeline multi-clipe e integração HUB Bus.",
+      "downloadUrl": "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/aquinas-v1.0.0/com.totustuusmariae.aquinas-1.0.0.zip",
+      "sizeBytes": 5532154,
+      "sha256": "1253dc546423f0783163f93b107b1c06a50933a1a84970d22b02f6b3782a4709",
+      "changelog": [
+        "Lançamento inicial v1.0.0 com Editor Bézier, Speed Graph, Multi-Ponto e curvas Back/Bounce/Elastic.",
+        "Smart Baking alinhado a frames/ticks com re-edição não destrutiva, Limpar (Linear/Unbake) inclusive para keyframes externos (Augustinus/Easify) e modo Nativo 2kf.",
+        "Seletores Saída/Entrada (%) estilo After Effects, seleção das 2 alças (botão, Shift+clique ou caixa) e toggle Snap Limites.",
+        "Preview corrigido com parada imediata em Pause/blur, Undo/Redo (Ctrl+Z / Ctrl+Shift+Z), rótulos claros + ajuda (?) e dock modular de Presets com seletor de slots Aquinas e Augustinus."
+      ]
+    },
+    {
+      "id": "com.totustuusmariae.caecilia",
+      "name": "Caecilia",
+      "version": "1.0.0",
+      "kind": "cep-panel",
+      "minPremiere": "24.0",
+      "fileName": "com.totustuusmariae.caecilia-1.0.0.zip",
+      "description": "Biblioteca segura e atualizada de músicas, SFX, vídeos, fotos, acervo histórico, ícones e logos livres de copyright (com separação clara CC0/PD vs CC BY), Watchdog anti-comprometimento e sugestão por IA híbrida (Local, MCP e Gemini).",
+      "downloadUrl": "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/caecilia-v1.0.0/com.totustuusmariae.caecilia-1.0.0.zip",
+      "sizeBytes": 5555573,
+      "sha256": "0e93c777d6f7d936b61744dd07edad761432fa60cd99a93601c18ff01d47f5b9",
+      "changelog": [
+        "Lançamento inicial v1.0.0 com 17 fontes oficiais (incluindo Incompetech com 1.443 faixas CC BY 4.0), acervo histórico CC0/PD e busca bilíngue por sentimento com Bússola Emocional 2D.",
+        "UI Clean estilo Augustinus com busca em tempo real, cache em memória, drawers recolhíveis e separação clara entre 100% Gratuitas (Sem Crédito) e CC BY (Requer Crédito).",
+        "Watchdog contínuo anti-comprometimento com quarentena automática, validação de magic bytes, sanitizador SVG linear O(N), preview rápido via Range e IA Híbrida (Local, Ponte MCP e Gemini opt-in)."
       ]
     }
   ]

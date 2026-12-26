@@ -15,6 +15,7 @@
   var TAB_ART_VAR = {
     recovery: "--ttm-screen-art-status",
     slots: "--ttm-screen-art-slots",
+    keybinds: "--ttm-screen-art-slots",
     presets: "--ttm-screen-art-presets",
     macros: "--ttm-screen-art-status",
     settings: "--ttm-screen-art-settings"
@@ -34,11 +35,28 @@
     rawCatalog: null,
     externalCommands: [],
     premierePresets: [],
+    hiddenPremierePresets: [],
+    hiddenPremiereCount: 0,
     presets: [],
     macros: [],
+    undoStack: [],
+    redoStack: [],
+    undoToastTimer: null,
+    slotCtxTarget: null,
+    slotMoveSource: null,
+    slotMoveBank: 0,
+    keybinds: { enabled: true, items: [] },
+    kbCategory: "ALL",
+    kbPendingBinding: "",
+    kbPendingAction: null,
+    kbCapturing: false,
+    inspectedPreset: null,
     config: null,
     themesPayload: null,
     accent2Override: "#6b38a3",
+    bootstrapped: false,
+    lastBootstrapMs: 0,
+    preloadedArtBase: "",
     labelColors: [
       { idx: 0, name: "Violet", hex: "#9b70c7" },
       { idx: 1, name: "Iris", hex: "#7285d6" },
@@ -121,6 +139,8 @@
       syncCatalogAndPickers();
     } else if (name === "macros") {
       refreshPremiereLabels(false);
+    } else if (name === "recovery") {
+      refreshHealthLive();
     }
   }
 
@@ -240,8 +260,35 @@
       overrides: payload.themeOverrides || {},
       cssHref: chosen.hasCss ? (baseUrl + "/theme.css") : null
     });
+    if (isWebView2) {
+      var effTokens = Object.assign({}, chosen.tokens || {}, payload.themeOverrides || {});
+      nativeAction("setWindowTheme", {
+        bg: effTokens.bg || "#090a0e",
+        text: effTokens.text || "#f2f4f8",
+        accent: effTokens.accent || "#5b9aff"
+      });
+    }
+    preloadThemeArtwork(baseUrl);
     var activeTabBtn = document.querySelector(".p-tab.ttm-btn-active");
     if (activeTabBtn) updateTabArtwork(activeTabBtn.getAttribute("data-tab"));
+  }
+
+  function preloadThemeArtwork(baseUrl) {
+    if (typeof Image !== "function" || !baseUrl || state.preloadedArtBase === baseUrl) return;
+    state.preloadedArtBase = baseUrl;
+    var arts = [
+      "assets/art-christ.jpg",
+      "assets/art-calvary.jpg",
+      "assets/art-augustine.jpg",
+      "assets/art-mary.jpg",
+      "assets/art-archangel.jpg",
+      "assets/art-tracery.jpg"
+    ];
+    for (var i = 0; i < arts.length; i++) {
+      var img = new Image();
+      img.decoding = "async";
+      img.src = baseUrl + "/" + arts[i];
+    }
   }
 
   function rebuildPickerCatalog(catalogData, premierePresets, presets, macros, extCmds) {
@@ -282,115 +329,505 @@
     state.premierePresets = premierePresets || [];
   }
 
-  function refreshAll() {
-    Promise.all([
-      apiCall("GET", "/api/health"),
-      apiCall("GET", "/api/slots"),
-      apiCall("GET", "/api/catalog"),
-      apiCall("GET", "/api/presets"),
-      apiCall("GET", "/api/macros"),
-      apiCall("GET", "/api/config"),
-      apiCall("GET", "/api/themes"),
-      apiCall("GET", "/api/labels")
-    ]).then(function (rs) {
-      var h = rs[0];
-      var badge = document.getElementById("conn-badge");
-      if (h && h.ok) {
-        badge.textContent = "Conectado";
-        badge.className = "ttm-badge ttm-status-ok";
-        document.getElementById("st-bridge").textContent = "● Ativo";
-        document.getElementById("st-bridge").className = "ttm-mono ttm-status-ok";
-        document.getElementById("st-overlay").textContent = h.overlayStatus;
-        document.getElementById("st-port").textContent = "127.0.0.1:" + h.port;
-        document.getElementById("st-fx").textContent = h.catalogCount + " itens";
-      } else {
-        badge.textContent = "Desconectado";
-        badge.className = "ttm-badge ttm-status-err";
-        document.getElementById("st-bridge").textContent = "● Offline";
-      }
+  function updateHealthUI(h) {
+    var badge = document.getElementById("conn-badge");
+    if (h && h.ok) {
+      badge.textContent = "Conectado";
+      badge.className = "ttm-badge ttm-status-ok";
+      document.getElementById("st-bridge").textContent = "● Ativo";
+      document.getElementById("st-bridge").className = "ttm-mono ttm-status-ok";
+      document.getElementById("st-overlay").textContent = h.overlayStatus;
+      document.getElementById("st-port").textContent = "127.0.0.1:" + h.port;
+      document.getElementById("st-fx").textContent = h.catalogCount + " itens";
+    } else {
+      badge.textContent = "Desconectado";
+      badge.className = "ttm-badge ttm-status-err";
+      document.getElementById("st-bridge").textContent = "● Offline";
+    }
+  }
 
-      if (rs[1] && rs[1].ok && rs[1].slots) {
-        state.banks = rs[1].slots.banks || [];
-        renderSlotsTab();
-        renderBankNameInputs();
-      }
-      if (rs[3] && rs[3].ok && rs[3].presets) {
-        state.presets = rs[3].presets.items || [];
-      }
-      if (rs[7] && rs[7].ok && Array.isArray(rs[7].labels) && rs[7].labels.length === 16) {
-        state.labelColors = rs[7].labels;
-        state.labelSource = rs[7].source || "default";
-        state.lastLabelFetchMs = Date.now();
-        renderMacroSteps();
-      }
-      if (rs[4] && rs[4].ok && rs[4].macros) {
-        state.macros = rs[4].macros.items || [];
-        renderMacros();
-      }
-      var catalog = rs[2] && rs[2].ok ? rs[2].catalog : null;
-      var pproPresets = rs[2] && rs[2].ok ? (rs[2].premierePresets || []) : [];
-      var extCmds = rs[2] && rs[2].ok ? (rs[2].externalCommands || []) : [];
-      state.rawCatalog = catalog;
-      state.premierePresets = pproPresets;
-      state.externalCommands = extCmds;
-      syncCatalogAndPickers();
-      renderPresets();
+  function refreshHealthLive() {
+    return apiCall("GET", "/api/health").then(function (h) {
+      updateHealthUI(h);
+      return h;
+    });
+  }
 
-      if (rs[5] && rs[5].ok && rs[5].config) {
-        state.config = rs[5].config;
-        var snap = rs[5].config.snapshot || {};
-        document.getElementById("cfg-auto-import").checked = Boolean(snap.autoImport);
-        document.getElementById("cfg-bin-name").value = snap.binName || "_Snapshots";
-        document.getElementById("cfg-auto-create-bin").checked = snap.autoCreateBin !== false;
-        document.getElementById("cfg-snap-dir").value = snap.outputDir || "";
-        document.getElementById("cfg-snap-fmt").value = snap.format || "png";
-        document.getElementById("cfg-snap-pattern").value = snap.pattern || "{Sequencia}_{Timecode}";
-        document.getElementById("cfg-templates").value = rs[5].config.templatesPrproj || "";
-        updateMacroTemplateStatus();
-      }
+  var TRASH_SVG = "<svg class=\"p-ico-sm\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 6h18\"/><path d=\"M8 6V4h8v2\"/><path d=\"M6 6l1 14h10l1-14\"/><path d=\"M10 11v6\"/><path d=\"M14 11v6\"/></svg>";
 
-      if (rs[6] && rs[6].ok) {
-        state.themesPayload = rs[6];
-        applyTheme(rs[6]);
-        var sel = document.getElementById("th-select");
-        sel.innerHTML = "";
-        (rs[6].themes || []).forEach(function (t) {
-          var opt = document.createElement("option");
-          opt.value = t.id;
-          opt.textContent = t.name + (t.source === "user" ? " (Custom)" : "");
-          sel.appendChild(opt);
+  function cloneJson(v) {
+    return JSON.parse(JSON.stringify(v));
+  }
+
+  function scheduleUndoToastHide() {
+    if (state.undoToastTimer) {
+      clearTimeout(state.undoToastTimer);
+      state.undoToastTimer = null;
+    }
+    state.undoToastTimer = setTimeout(function () {
+      state.undoToastTimer = null;
+      var toast = document.getElementById("p-undo-toast");
+      if (toast) toast.classList.remove("is-open");
+    }, 10000);
+  }
+
+  function clearUndoToastTimer() {
+    if (state.undoToastTimer) {
+      clearTimeout(state.undoToastTimer);
+      state.undoToastTimer = null;
+    }
+  }
+
+  function updateUndoToastUI(msg) {
+    var toast = document.getElementById("p-undo-toast");
+    var msgEl = document.getElementById("p-undo-msg");
+    var undoBtn = document.getElementById("p-btn-undo");
+    var redoBtn = document.getElementById("p-btn-redo");
+    if (msgEl && msg !== undefined) msgEl.textContent = msg;
+    if (undoBtn) undoBtn.style.display = state.undoStack.length > 0 ? "inline-flex" : "none";
+    if (redoBtn) redoBtn.style.display = state.redoStack.length > 0 ? "inline-flex" : "none";
+    if (toast && msg !== undefined) {
+      toast.classList.add("is-open");
+      scheduleUndoToastHide();
+    } else if (toast && state.undoStack.length === 0 && state.redoStack.length === 0) {
+      clearUndoToastTimer();
+      toast.classList.remove("is-open");
+    }
+  }
+
+  function closeSlotCtxMenu() {
+    var menu = document.getElementById("sl-ctx-menu");
+    if (menu) menu.classList.remove("is-open");
+    state.slotCtxTarget = null;
+  }
+
+  function openSlotCtxMenu(ev, bankIdx, slotIdx) {
+    var menu = document.getElementById("sl-ctx-menu");
+    if (!menu) return;
+    state.slotCtxTarget = { bankIdx: bankIdx, slotIdx: slotIdx };
+    var x = (ev && typeof ev.clientX === "number") ? ev.clientX : 20;
+    var y = (ev && typeof ev.clientY === "number") ? ev.clientY : 20;
+    var maxW = (typeof window !== "undefined" && window.innerWidth) ? window.innerWidth - 190 : x;
+    var maxH = (typeof window !== "undefined" && window.innerHeight) ? window.innerHeight - 90 : y;
+    menu.style.left = Math.max(8, Math.min(x, maxW)) + "px";
+    menu.style.top = Math.max(8, Math.min(y, maxH)) + "px";
+    menu.classList.add("is-open");
+  }
+
+  function renderSlotMovePopover() {
+    var pop = document.getElementById("sl-move-popover");
+    if (!pop) return;
+    if (!state.slotMoveSource) {
+      pop.classList.remove("is-open");
+      pop.innerHTML = "";
+      return;
+    }
+    var src = state.slotMoveSource;
+    var srcBank = state.banks[src.bankIdx];
+    var srcSlot = (srcBank && srcBank.slots[src.slotIdx]) || null;
+    if (!srcSlot) {
+      state.slotMoveSource = null;
+      pop.classList.remove("is-open");
+      pop.innerHTML = "";
+      return;
+    }
+    pop.classList.add("is-open");
+    pop.innerHTML = "";
+
+    var head = document.createElement("div");
+    head.className = "p-row";
+    var title = document.createElement("strong");
+    title.style.fontSize = "11px";
+    title.style.color = "var(--ttm-accent)";
+    title.textContent = "Mover \"" + (srcSlot.label || srcSlot.code) + "\" para:";
+    var cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "mc-chip";
+    cancelBtn.textContent = "Cancelar";
+    cancelBtn.addEventListener("click", function () {
+      state.slotMoveSource = null;
+      renderSlotMovePopover();
+    });
+    head.appendChild(title);
+    head.appendChild(cancelBtn);
+    pop.appendChild(head);
+
+    var bankRow = document.createElement("div");
+    bankRow.className = "p-chips";
+    for (var bi = 0; bi < state.banks.length; bi++) {
+      (function (bIdx) {
+        var bk = state.banks[bIdx];
+        var bBtn = document.createElement("button");
+        bBtn.type = "button";
+        bBtn.className = "mc-chip" + (state.slotMoveBank === bIdx ? " is-active" : "");
+        bBtn.textContent = (bIdx + 1) + " • " + ((bk && bk.name) ? bk.name : ("Banco " + (bIdx + 1)));
+        bBtn.addEventListener("click", function () {
+          state.slotMoveBank = bIdx;
+          renderSlotMovePopover();
         });
-        sel.value = rs[6].activeTheme;
-        var ov = rs[6].themeOverrides || {};
-        var opPct = Math.round(parseNumericToken(ov["bg-overlay-opacity"], 0.22) * 100);
-        var trPct = Math.round(parseNumericToken(ov["tracery-opacity"], 0.14) * 100);
-        document.getElementById("th-opacity-range").value = String(opPct);
-        document.getElementById("th-op-label").textContent = opPct + "%";
-        document.getElementById("th-tracery-range").value = String(trPct);
-        document.getElementById("th-tr-label").textContent = trPct + "%";
-        document.getElementById("th-accent").value = ov.accent || "";
-        if (ov["accent-2"]) state.accent2Override = ov["accent-2"];
-        document.getElementById("th-bar-art").value = ov["bar-bg-image"] || "assets/art-christ.jpg";
-        if (document.getElementById("th-art-slots")) document.getElementById("th-art-slots").value = ov["screen-art-slots"] || "assets/art-calvary.jpg";
-        if (document.getElementById("th-art-presets")) document.getElementById("th-art-presets").value = ov["screen-art-presets"] || "assets/art-augustine.jpg";
-        if (document.getElementById("th-art-settings")) document.getElementById("th-art-settings").value = ov["screen-art-settings"] || "assets/art-mary.jpg";
-        if (document.getElementById("th-art-status")) document.getElementById("th-art-status").value = ov["screen-art-status"] || "assets/art-archangel.jpg";
-        if (document.getElementById("th-art-hub")) document.getElementById("th-art-hub").value = ov["screen-art-hub"] || "assets/art-augustine.jpg";
-        if (document.getElementById("th-art-tracery")) document.getElementById("th-art-tracery").value = ov["slot-bg-image"] || "assets/art-tracery.jpg";
-        document.getElementById("th-ornaments").checked = ov.ornaments !== "off";
-        document.getElementById("th-animations").checked = ov.animations !== "off";
+        bankRow.appendChild(bBtn);
+      })(bi);
+    }
+    pop.appendChild(bankRow);
+
+    var destBank = state.banks[state.slotMoveBank] || { slots: [] };
+    var grid = document.createElement("div");
+    grid.className = "mc-slot-mini-grid";
+    for (var si = 0; si < destBank.slots.length; si++) {
+      (function (sIdx) {
+        var cur = destBank.slots[sIdx] || { code: "SL" + (sIdx + 1), type: "EMPTY", label: "Livre" };
+        var isSame = (state.slotMoveBank === src.bankIdx && sIdx === src.slotIdx);
+        var isOcc = cur.type && cur.type !== "EMPTY";
+        var sBtn = document.createElement("button");
+        sBtn.type = "button";
+        sBtn.className = "mc-slot-mini-btn" + (isOcc ? " is-occupied" : "");
+        sBtn.disabled = isSame;
+        sBtn.title = isSame ? "Origem atual" : (isOcc ? ("Trocar com: " + (cur.label || cur.code)) : ("Mover para Slot #" + (sIdx + 1)));
+        var sc = document.createElement("span");
+        sc.textContent = cur.code || ("S" + (sIdx + 1));
+        var sn = document.createElement("span");
+        sn.className = "mc-slot-mini-num";
+        sn.textContent = "#" + (sIdx + 1);
+        sBtn.appendChild(sc);
+        sBtn.appendChild(sn);
+        sBtn.addEventListener("click", function () {
+          moveOrSwapSlot(src.bankIdx, src.slotIdx, state.slotMoveBank, sIdx);
+        });
+        grid.appendChild(sBtn);
+      })(si);
+    }
+    pop.appendChild(grid);
+  }
+
+  function clearSlotLink(bankIdx, slotIdx) {
+    var bank = state.banks[bankIdx];
+    if (!bank || !bank.slots || !bank.slots[slotIdx]) return;
+    var oldSlot = bank.slots[slotIdx];
+    if (!oldSlot.type || oldSlot.type === "EMPTY") return;
+    pushPanelUndo("Remover vínculo do Slot #" + (slotIdx + 1));
+    bank.slots[slotIdx] = {
+      code: "SL" + (slotIdx + 1),
+      type: "EMPTY",
+      mediaType: "video",
+      targetId: "",
+      label: "Slot livre " + (slotIdx + 1),
+      bgImage: ""
+    };
+    state.slotMoveSource = null;
+    closeSlotCtxMenu();
+    renderSlotsTab();
+    renderSlotMovePopover();
+    apiCall("POST", "/api/slots", { banks: state.banks }).then(function (r) {
+      if (r && r.ok) {
+        updateUndoToastUI("Vínculo removido do Slot #" + (slotIdx + 1) + ".");
+        logLine("Vínculo removido do Banco " + (bankIdx + 1) + " • Slot #" + (slotIdx + 1) + ".");
+      } else {
+        logLine("Erro ao limpar slot: " + ((r && r.error) || "falha"));
       }
     });
   }
 
+  function moveOrSwapSlot(fromBankIdx, fromSlotIdx, toBankIdx, toSlotIdx) {
+    var fromBank = state.banks[fromBankIdx];
+    var toBank = state.banks[toBankIdx];
+    if (!fromBank || !toBank || !fromBank.slots[fromSlotIdx] || !toBank.slots[toSlotIdx]) return;
+    if (fromBankIdx === toBankIdx && fromSlotIdx === toSlotIdx) return;
+    var src = cloneJson(fromBank.slots[fromSlotIdx]);
+    var dst = cloneJson(toBank.slots[toSlotIdx]);
+    var wasOccupied = dst.type && dst.type !== "EMPTY";
+    pushPanelUndo((wasOccupied ? "Trocar" : "Mover") + " Slot #" + (fromSlotIdx + 1) + " → #" + (toSlotIdx + 1));
+    toBank.slots[toSlotIdx] = src;
+    fromBank.slots[fromSlotIdx] = wasOccupied
+      ? dst
+      : { code: "SL" + (fromSlotIdx + 1), type: "EMPTY", mediaType: "video", targetId: "", label: "Slot livre " + (fromSlotIdx + 1), bgImage: "" };
+    state.activeBank = toBankIdx;
+    state.selectedSlot = toSlotIdx;
+    state.slotMoveSource = null;
+    closeSlotCtxMenu();
+    renderSlotsTab();
+    renderSlotMovePopover();
+    apiCall("POST", "/api/slots", { banks: state.banks }).then(function (r) {
+      if (r && r.ok) {
+        var msg = wasOccupied
+          ? ("Slots trocados: #" + (fromSlotIdx + 1) + " ↔ #" + (toSlotIdx + 1) + ".")
+          : ("Movido para Banco " + (toBankIdx + 1) + " • Slot #" + (toSlotIdx + 1) + ".");
+        updateUndoToastUI(msg);
+        logLine(msg);
+      } else {
+        logLine("Erro ao mover slot: " + ((r && r.error) || "falha"));
+      }
+    });
+  }
+
+  function pushPanelUndo(label) {
+    state.undoStack.push({
+      label: String(label || "Ação"),
+      banks: cloneJson(state.banks || []),
+      presets: cloneJson(state.presets || []),
+      hiddenPremierePresets: cloneJson(state.hiddenPremierePresets || []),
+      premierePresets: cloneJson(state.premierePresets || [])
+    });
+    if (state.undoStack.length > 30) state.undoStack.shift();
+    state.redoStack.length = 0;
+    updateUndoToastUI();
+  }
+
+  function applyHistorySnapshot(snap) {
+    state.banks = snap.banks;
+    state.presets = snap.presets;
+    state.hiddenPremierePresets = snap.hiddenPremierePresets;
+    state.premierePresets = snap.premierePresets;
+    renderSlotsTab();
+    renderBankNameInputs();
+    renderPresetSlotSelectors();
+    syncCatalogAndPickers();
+    renderPresets();
+    return Promise.all([
+      apiCall("POST", "/api/slots", { banks: state.banks }),
+      apiCall("POST", "/api/presets", { items: state.presets }),
+      apiCall("POST", "/api/presets/hidden", { hiddenPremierePresets: state.hiddenPremierePresets })
+    ]).then(function (rs) {
+      var hidResp = rs[2];
+      if (hidResp && hidResp.ok && Array.isArray(hidResp.premierePresets)) {
+        state.premierePresets = hidResp.premierePresets;
+        state.hiddenPremiereCount = typeof hidResp.hiddenPremiereCount === "number" ? hidResp.hiddenPremiereCount : state.hiddenPremierePresets.length;
+        syncCatalogAndPickers();
+        renderPresets();
+      }
+    });
+  }
+
+  function performPanelUndo() {
+    if (!state.undoStack.length) return;
+    var snap = state.undoStack.pop();
+    state.redoStack.push({
+      label: snap.label,
+      banks: cloneJson(state.banks || []),
+      presets: cloneJson(state.presets || []),
+      hiddenPremierePresets: cloneJson(state.hiddenPremierePresets || []),
+      premierePresets: cloneJson(state.premierePresets || [])
+    });
+    applyHistorySnapshot(snap);
+    updateUndoToastUI("Desfeito: " + snap.label);
+    logLine("Desfeito (Ctrl+Z): " + snap.label);
+  }
+
+  function performPanelRedo() {
+    if (!state.redoStack.length) return;
+    var snap = state.redoStack.pop();
+    state.undoStack.push({
+      label: snap.label,
+      banks: cloneJson(state.banks || []),
+      presets: cloneJson(state.presets || []),
+      hiddenPremierePresets: cloneJson(state.hiddenPremierePresets || []),
+      premierePresets: cloneJson(state.premierePresets || [])
+    });
+    applyHistorySnapshot(snap);
+    updateUndoToastUI("Refeito: " + snap.label);
+    logLine("Refeito (Ctrl+Y): " + snap.label);
+  }
+
+  function removeOrHidePreset(target) {
+    if (!target) return;
+    var isPremiere = target.type === "PREMIERE_PRESET" || target.source === "premiere_user";
+    var pName = target.name || target.targetId || target.id || "preset";
+    var pId = target.targetId || target.id || pName;
+    if (isPremiere) {
+      pushPanelUndo('Ocultar "' + pName + '"');
+      if (state.hiddenPremierePresets.indexOf(pId) === -1) {
+        state.hiddenPremierePresets.push(pId);
+      }
+      state.premierePresets = state.premierePresets.filter(function (p) {
+        return p && p.id !== pId && p.name !== pName;
+      });
+      state.hiddenPremiereCount = state.hiddenPremierePresets.length;
+      syncCatalogAndPickers();
+      renderPresets();
+      updateUndoToastUI('Preset "' + pName + '" ocultado no Augustinus.');
+      logLine('Preset do Premiere ocultado: "' + pName + '" (Ctrl+Z para desfazer).');
+      apiCall("POST", "/api/presets/hidden", { hiddenPremierePresets: state.hiddenPremierePresets }).then(function (r) {
+        if (r && r.ok && Array.isArray(r.premierePresets)) {
+          state.premierePresets = r.premierePresets;
+          state.hiddenPremiereCount = typeof r.hiddenPremiereCount === "number" ? r.hiddenPremiereCount : state.hiddenPremierePresets.length;
+          syncCatalogAndPickers();
+          renderPresets();
+        }
+      });
+    } else {
+      pushPanelUndo('Remover "' + pName + '"');
+      state.presets = state.presets.filter(function (p) {
+        return p && (pId ? p.id !== pId : p.name !== pName);
+      });
+      syncCatalogAndPickers();
+      renderPresets();
+      updateUndoToastUI('Preset "' + pName + '" removido.');
+      logLine('Preset removido: "' + pName + '" (Ctrl+Z para desfazer).');
+      apiCall("POST", "/api/presets", { items: state.presets });
+    }
+  }
+
+  function updatePinBadge(enabled) {
+    var el = document.getElementById("mgr-pin-badge");
+    if (!el) return;
+    el.classList.toggle("is-off", !enabled);
+    var span = el.querySelector ? el.querySelector("span") : null;
+    if (span) span.textContent = enabled ? "Sempre visível" : "Janela normal";
+  }
+
+  function applyPanelState(data) {
+    updateHealthUI(data.health);
+
+    if (data.slots && data.slots.banks) {
+      state.banks = data.slots.banks || [];
+      renderSlotsTab();
+      renderBankNameInputs();
+      renderPresetSlotSelectors();
+    }
+    if (data.keybinds && Array.isArray(data.keybinds.items)) {
+      state.keybinds = {
+        enabled: data.keybinds.enabled !== false,
+        items: data.keybinds.items
+      };
+      renderKeybindsTab();
+    }
+    if (data.presets && data.presets.items) {
+      state.presets = data.presets.items || [];
+    }
+    if (data.labels && data.labels.ok && Array.isArray(data.labels.labels) && data.labels.labels.length === 16) {
+      state.labelColors = data.labels.labels;
+      state.labelSource = data.labels.source || "default";
+      state.lastLabelFetchMs = Date.now();
+      renderMacroSteps();
+    }
+    if (data.macros && data.macros.items) {
+      state.macros = data.macros.items || [];
+      renderMacros();
+    }
+    state.rawCatalog = data.catalog || null;
+    state.premierePresets = data.premierePresets || [];
+    if (typeof data.hiddenPremiereCount === "number") {
+      state.hiddenPremiereCount = data.hiddenPremiereCount;
+    }
+    state.externalCommands = data.externalCommands || [];
+    if (data.config && Array.isArray(data.config.hiddenPremierePresets)) {
+      state.hiddenPremierePresets = data.config.hiddenPremierePresets.slice();
+    }
+    syncCatalogAndPickers();
+    renderPresets();
+
+    if (data.config) {
+      state.config = data.config;
+      var snap = data.config.snapshot || {};
+      document.getElementById("cfg-auto-import").checked = Boolean(snap.autoImport);
+      document.getElementById("cfg-bin-name").value = snap.binName || "_Snapshots";
+      document.getElementById("cfg-auto-create-bin").checked = snap.autoCreateBin !== false;
+      document.getElementById("cfg-snap-dir").value = snap.outputDir || "";
+      document.getElementById("cfg-snap-fmt").value = snap.format || "png";
+      document.getElementById("cfg-snap-pattern").value = snap.pattern || "{Sequencia}_{Timecode}";
+      document.getElementById("cfg-templates").value = data.config.templatesPrproj || "";
+      var keepTopEl = document.getElementById("cfg-keep-on-top");
+      if (keepTopEl) keepTopEl.checked = data.config.keepManagerOnTop !== false;
+      var smartUndoEl = document.getElementById("cfg-smart-undo");
+      if (smartUndoEl) smartUndoEl.checked = data.config.smartPremiereUndo !== false;
+      updatePinBadge(data.config.keepManagerOnTop !== false);
+      updateMacroTemplateStatus();
+    }
+
+    if (data.themes && data.themes.ok) {
+      state.themesPayload = data.themes;
+      applyTheme(data.themes);
+      var sel = document.getElementById("th-select");
+      sel.innerHTML = "";
+      (data.themes.themes || []).forEach(function (t) {
+        var opt = document.createElement("option");
+        opt.value = t.id;
+        opt.textContent = t.name + (t.source === "user" ? " (Custom)" : "");
+        sel.appendChild(opt);
+      });
+      sel.value = data.themes.activeTheme;
+      var ov = data.themes.themeOverrides || {};
+      var opPct = Math.round(parseNumericToken(ov["bg-overlay-opacity"], 0.22) * 100);
+      var trPct = Math.round(parseNumericToken(ov["tracery-opacity"], 0.14) * 100);
+      document.getElementById("th-opacity-range").value = String(opPct);
+      document.getElementById("th-op-label").textContent = opPct + "%";
+      document.getElementById("th-tracery-range").value = String(trPct);
+      document.getElementById("th-tr-label").textContent = trPct + "%";
+      document.getElementById("th-accent").value = ov.accent || "";
+      if (ov["accent-2"]) state.accent2Override = ov["accent-2"];
+      document.getElementById("th-bar-art").value = ov["bar-bg-image"] || "assets/art-christ.jpg";
+      if (document.getElementById("th-art-slots")) document.getElementById("th-art-slots").value = ov["screen-art-slots"] || "assets/art-calvary.jpg";
+      if (document.getElementById("th-art-presets")) document.getElementById("th-art-presets").value = ov["screen-art-presets"] || "assets/art-augustine.jpg";
+      if (document.getElementById("th-art-settings")) document.getElementById("th-art-settings").value = ov["screen-art-settings"] || "assets/art-mary.jpg";
+      if (document.getElementById("th-art-status")) document.getElementById("th-art-status").value = ov["screen-art-status"] || "assets/art-archangel.jpg";
+      if (document.getElementById("th-art-hub")) document.getElementById("th-art-hub").value = ov["screen-art-hub"] || "assets/art-augustine.jpg";
+      if (document.getElementById("th-art-tracery")) document.getElementById("th-art-tracery").value = ov["slot-bg-image"] || "assets/art-tracery.jpg";
+      document.getElementById("th-ornaments").checked = ov.ornaments !== "off";
+      document.getElementById("th-animations").checked = ov.animations !== "off";
+    }
+    state.bootstrapped = true;
+    state.lastBootstrapMs = Date.now();
+  }
+
+  function refreshAll() {
+    return apiCall("GET", "/api/bootstrap").then(function (b) {
+      if (b && b.ok && b.slots && b.themes) {
+        applyPanelState(b);
+        return b;
+      }
+      return Promise.all([
+        apiCall("GET", "/api/health"),
+        apiCall("GET", "/api/slots"),
+        apiCall("GET", "/api/catalog"),
+        apiCall("GET", "/api/presets"),
+        apiCall("GET", "/api/macros"),
+        apiCall("GET", "/api/config"),
+        apiCall("GET", "/api/themes"),
+        apiCall("GET", "/api/labels")
+      ]).then(function (rs) {
+        applyPanelState({
+          health: rs[0],
+          slots: rs[1] && rs[1].ok ? rs[1].slots : null,
+          catalog: rs[2] && rs[2].ok ? rs[2].catalog : null,
+          premierePresets: rs[2] && rs[2].ok ? (rs[2].premierePresets || []) : [],
+          externalCommands: rs[2] && rs[2].ok ? (rs[2].externalCommands || []) : [],
+          presets: rs[3] && rs[3].ok ? rs[3].presets : null,
+          macros: rs[4] && rs[4].ok ? rs[4].macros : null,
+          config: rs[5] && rs[5].ok ? rs[5].config : null,
+          themes: rs[6] && rs[6].ok ? rs[6] : null,
+          labels: rs[7]
+        });
+      });
+    });
+  }
+
+  function getTotalSlotsCount() {
+    var total = 0;
+    for (var i = 0; i < state.banks.length; i++) {
+      var b = state.banks[i];
+      if (b && Array.isArray(b.slots)) total += b.slots.length;
+    }
+    return total;
+  }
+
   function renderSlotsTab() {
+    var totalBanks = state.banks.length || 0;
+    if (!totalBanks) return;
+    if (state.activeBank >= totalBanks) state.activeBank = totalBanks - 1;
+    if (state.activeBank < 0) state.activeBank = 0;
     var bank = state.banks[state.activeBank];
-    if (!bank) return;
-    document.getElementById("sl-bank-title").textContent = "Banco " + (state.activeBank + 1) + "/5 • " + bank.name;
+    if (!bank || !Array.isArray(bank.slots)) return;
+    if (state.selectedSlot >= bank.slots.length) state.selectedSlot = Math.max(0, bank.slots.length - 1);
+    if (state.selectedSlot < 0) state.selectedSlot = 0;
+
+    document.getElementById("sl-bank-title").textContent = "Banco " + (state.activeBank + 1) + "/" + totalBanks + " • " + bank.name;
     document.getElementById("sl-active-num").textContent = "#" + (state.selectedSlot + 1);
+    var totalBadge = document.getElementById("sl-total-badge");
+    if (totalBadge) totalBadge.textContent = getTotalSlotsCount() + "/100 slots";
+
     var grid = document.getElementById("sl-grid");
     grid.innerHTML = "<div class=\"ttm-tracery-layer\"></div>";
-    for (var i = 0; i < 9; i++) {
+    var frag = document.createDocumentFragment();
+    for (var i = 0; i < bank.slots.length; i++) {
       (function (idx) {
         var s = bank.slots[idx] || { code: "SL" + (idx + 1), type: "EMPTY" };
         var btn = document.createElement("button");
@@ -405,12 +842,21 @@
         btn.appendChild(c);
         btn.appendChild(n);
         btn.addEventListener("click", function () {
+          closeSlotCtxMenu();
           state.selectedSlot = idx;
           renderSlotsTab();
         });
-        grid.appendChild(btn);
+        btn.addEventListener("contextmenu", function (ev) {
+          if (!s.type || s.type === "EMPTY") return;
+          if (ev && ev.preventDefault) ev.preventDefault();
+          state.selectedSlot = idx;
+          renderSlotsTab();
+          openSlotCtxMenu(ev, state.activeBank, idx);
+        });
+        frag.appendChild(btn);
       })(i);
     }
+    grid.appendChild(frag);
     var cur = bank.slots[state.selectedSlot] || {};
     document.getElementById("sl-code").value = cur.code || "";
     document.getElementById("sl-type").value = cur.type || "EMPTY";
@@ -423,6 +869,7 @@
     rebuildPickerCatalog(state.rawCatalog, state.premierePresets, state.presets, state.macros, state.externalCommands);
     state.catalogDirty = false;
     renderSlotPicker();
+    renderKeybindPicker();
     if (state.macroDraft && state.macroDraft.pickerKind) {
       renderMacroPickerItems();
     }
@@ -477,9 +924,13 @@
 
     var frag = document.createDocumentFragment();
     res.flat.forEach(function (item) {
+      var isPreset = item.type === "PRESET" || item.type === "PREMIERE_PRESET";
+      var row = document.createElement("div");
+      row.className = "p-picker-row";
+
       var btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "p-picker-item";
+      btn.className = "p-picker-main";
 
       var nameSpan = document.createElement("span");
       nameSpan.textContent = item.name;
@@ -502,6 +953,8 @@
         document.getElementById("sl-target").value = item.targetId || item.name;
         var bank = state.banks[state.activeBank];
         if (bank) {
+          var prevCode = (bank.slots[state.selectedSlot] && bank.slots[state.selectedSlot].code) || ("#" + (state.selectedSlot + 1));
+          pushPanelUndo("Slot #" + (state.selectedSlot + 1) + " (" + prevCode + " → " + code + ")");
           bank.slots[state.selectedSlot] = {
             code: code,
             type: item.type,
@@ -512,11 +965,30 @@
           };
           apiCall("POST", "/api/slots", { banks: state.banks }).then(function (r) {
             logLine(r.ok ? ("Slot #" + (state.selectedSlot + 1) + " → " + item.name) : ("Erro: " + r.error));
+            if (r.ok) updateUndoToastUI("Slot #" + (state.selectedSlot + 1) + ' alterado para "' + item.name + '".');
             renderSlotsTab();
           });
         }
       });
-      frag.appendChild(btn);
+      row.appendChild(btn);
+
+      if (isPreset) {
+        var delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "p-icon-btn is-danger";
+        delBtn.setAttribute("data-trash-preset", String(item.targetId || item.name));
+        delBtn.title = item.type === "PREMIERE_PRESET"
+          ? "Ocultar no Augustinus (reversível com Ctrl+Z)"
+          : "Remover preset (reversível com Ctrl+Z)";
+        delBtn.innerHTML = TRASH_SVG;
+        delBtn.addEventListener("click", function (ev) {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          removeOrHidePreset(item);
+        });
+        row.appendChild(delBtn);
+      }
+
+      frag.appendChild(row);
     });
     listEl.appendChild(frag);
   }
@@ -524,10 +996,11 @@
   function renderBankNameInputs() {
     var box = document.getElementById("cfg-bank-names");
     box.innerHTML = "";
+    var totalBanks = state.banks.length;
     state.banks.forEach(function (b, idx) {
       var lbl = document.createElement("label");
       lbl.className = "p-label";
-      lbl.textContent = "Banco " + (idx + 1) + "/5";
+      lbl.textContent = "Banco " + (idx + 1) + "/" + totalBanks;
       var inp = document.createElement("input");
       inp.className = "ttm-input";
       inp.value = b.name;
@@ -537,50 +1010,447 @@
     });
   }
 
+  function renderPresetSlotSelectors() {
+    var bSel = document.getElementById("pr-slot-bank");
+    var sSel = document.getElementById("pr-slot-idx");
+    if (!bSel || !sSel) return;
+    var prevB = Number(bSel.value) || 0;
+    if (prevB >= state.banks.length) prevB = 0;
+    bSel.innerHTML = "";
+    state.banks.forEach(function (bk, bi) {
+      var opt = document.createElement("option");
+      opt.value = String(bi);
+      opt.textContent = (bi + 1) + " • " + (bk.name || ("Banco " + (bi + 1)));
+      bSel.appendChild(opt);
+    });
+    bSel.value = String(prevB);
+    var curBank = state.banks[prevB];
+    var prevS = Number(sSel.value) || 0;
+    sSel.innerHTML = "";
+    var sCount = (curBank && Array.isArray(curBank.slots)) ? curBank.slots.length : 0;
+    for (var si = 0; si < sCount; si++) {
+      var curSlot = curBank.slots[si];
+      var sOpt = document.createElement("option");
+      sOpt.value = String(si);
+      sOpt.textContent = "#" + (si + 1) + (curSlot && curSlot.type !== "EMPTY" ? (" (" + (curSlot.code || curSlot.label) + ")") : " (Livre)");
+      sSel.appendChild(sOpt);
+    }
+    if (prevS < sCount) sSel.value = String(prevS);
+  }
+
+  function applyModularSelectionPreset(mode) {
+    if (!state.inspectedPreset || !Array.isArray(state.inspectedPreset.components)) return;
+    state.inspectedPreset.components.forEach(function (comp) {
+      var params = Array.isArray(comp.params) ? comp.params : [];
+      if (mode === "all") {
+        comp._selected = true;
+        params.forEach(function (p) { p._selected = true; });
+      } else if (mode === "none") {
+        comp._selected = false;
+        params.forEach(function (p) { p._selected = false; });
+      } else {
+        // smart "modified only": non-intrinsic effects keep all params; intrinsic keeps only modified/keyframed params
+        var isIntr = Boolean(comp.isIntrinsic);
+        var anyMod = false;
+        params.forEach(function (p) {
+          var isMod = (Array.isArray(p.keyframes) && p.keyframes.length > 0) || !p.isDefault;
+          p._selected = isIntr ? isMod : true;
+          if (p._selected) anyMod = true;
+        });
+        comp._selected = isIntr ? anyMod : true;
+      }
+    });
+    renderModularPresetBox();
+  }
+
+  function renderModularPresetBox() {
+    var box = document.getElementById("pr-modular-box");
+    var list = document.getElementById("pr-modular-list");
+    var title = document.getElementById("pr-mod-title");
+    if (!box || !list) return;
+    if (!state.inspectedPreset || !Array.isArray(state.inspectedPreset.components)) {
+      box.classList.remove("is-open");
+      list.innerHTML = "";
+      return;
+    }
+    box.classList.add("is-open");
+    if (title) title.textContent = "Camada: " + (state.inspectedPreset.clipName || "Clipe") + " (" + state.inspectedPreset.components.length + " componente(s))";
+    list.innerHTML = "";
+
+    state.inspectedPreset.components.forEach(function (comp, ci) {
+      var card = document.createElement("div");
+      card.className = "pr-comp-card";
+      var head = document.createElement("div");
+      head.className = "pr-comp-head";
+      var lbl = document.createElement("label");
+      lbl.style.display = "inline-flex";
+      lbl.style.alignItems = "center";
+      lbl.style.gap = "6px";
+      lbl.style.cursor = "pointer";
+      var cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = Boolean(comp._selected);
+      cb.setAttribute("data-pr-comp", String(ci));
+      cb.addEventListener("change", function () {
+        comp._selected = cb.checked;
+        if (!cb.checked && Array.isArray(comp.params)) {
+          comp.params.forEach(function (p) { p._selected = false; });
+        } else if (cb.checked && Array.isArray(comp.params)) {
+          var hasAny = comp.params.some(function (p) { return p._selected; });
+          if (!hasAny) comp.params.forEach(function (p) { p._selected = true; });
+        }
+        renderModularPresetBox();
+      });
+      var nameSpan = document.createElement("span");
+      nameSpan.textContent = comp.displayName || comp.matchName;
+      lbl.appendChild(cb);
+      lbl.appendChild(nameSpan);
+      var tag = document.createElement("span");
+      tag.className = "mc-tag";
+      tag.textContent = comp.isIntrinsic ? "Nativo" : "Efeito";
+      head.appendChild(lbl);
+      head.appendChild(tag);
+      card.appendChild(head);
+
+      var pList = document.createElement("div");
+      pList.className = "pr-params-list";
+      (comp.params || []).forEach(function (p, pi) {
+        var row = document.createElement("div");
+        row.className = "pr-param-row";
+        var pl = document.createElement("label");
+        var pcb = document.createElement("input");
+        pcb.type = "checkbox";
+        pcb.checked = Boolean(p._selected);
+        pcb.setAttribute("data-pr-param", ci + ":" + pi);
+        pcb.addEventListener("change", function () {
+          p._selected = pcb.checked;
+          if (pcb.checked) comp._selected = true;
+          else if (!comp.params.some(function (x) { return x._selected; })) comp._selected = false;
+          renderModularPresetBox();
+        });
+        var pName = document.createElement("span");
+        pName.textContent = p.name;
+        pl.appendChild(pcb);
+        pl.appendChild(pName);
+
+        var pVal = document.createElement("span");
+        pVal.className = "ttm-mono";
+        if (Array.isArray(p.keyframes) && p.keyframes.length > 0) {
+          pVal.textContent = p.keyframes.length + " kf";
+        } else if (Array.isArray(p.value)) {
+          pVal.textContent = "[" + p.value.map(function (v) { return Number(v).toFixed(2); }).join(", ") + "]";
+        } else {
+          pVal.textContent = String(p.value);
+        }
+        row.appendChild(pl);
+        row.appendChild(pVal);
+        pList.appendChild(row);
+      });
+      card.appendChild(pList);
+      list.appendChild(card);
+    });
+  }
+
+  function collectModularComponents() {
+    if (!state.inspectedPreset || !Array.isArray(state.inspectedPreset.components)) return null;
+    var out = [];
+    state.inspectedPreset.components.forEach(function (comp) {
+      if (!comp._selected) return;
+      var selParams = [];
+      (comp.params || []).forEach(function (p) {
+        if (!p._selected) return;
+        var clean = {
+          name: p.name,
+          value: p.value,
+          keyframes: Array.isArray(p.keyframes) ? p.keyframes : []
+        };
+        if (typeof p.propIndex === "number") clean.propIndex = p.propIndex;
+        selParams.push(clean);
+      });
+      if (selParams.length === 0 && comp.isIntrinsic) return;
+      out.push({
+        mediaType: comp.mediaType || "video",
+        matchName: comp.matchName,
+        displayName: comp.displayName,
+        params: selParams
+      });
+    });
+    return out;
+  }
+
+  function showKeybindFeedback(msg, kind) {
+    var el = document.getElementById("kb-feedback");
+    if (!el) return;
+    el.textContent = msg;
+    el.className = "mc-feedback is-open" + (kind === "err" ? " is-err" : (kind === "warn" ? " is-warn" : ""));
+  }
+
+  function setKeybindCaptureMode(active) {
+    state.kbCapturing = Boolean(active);
+    var disp = document.getElementById("kb-binding-display");
+    var recBtn = document.getElementById("kb-record");
+    if (disp) {
+      disp.classList.toggle("is-listening", state.kbCapturing);
+      if (state.kbCapturing) {
+        disp.textContent = "Aguardando tecla ou botao do mouse (Esc cancela)...";
+      } else {
+        disp.textContent = state.kbPendingBinding || "Nenhum gatilho gravado";
+      }
+    }
+    if (recBtn) {
+      recBtn.textContent = state.kbCapturing ? "Cancelar Gravacao" : "Gravar Tecla ou Botao";
+    }
+    if (isWebView2) {
+      nativeAction(state.kbCapturing ? "startKeybindCapture" : "stopKeybindCapture");
+    }
+  }
+
+  function renderKeybindPicker() {
+    var listEl = document.getElementById("kb-picker-list");
+    if (!listEl || !window.TTMSearch) return;
+    var searchInp = document.getElementById("kb-picker-search");
+    var q = searchInp ? searchInp.value.trim() : "";
+    var res = window.TTMSearch.searchCatalog(q, state.catalogItems, {
+      category: state.kbCategory || "ALL",
+      maxResults: 50
+    });
+    listEl.innerHTML = "";
+    if (!res.flat.length) {
+      var empty = document.createElement("div");
+      empty.className = "ttm-muted";
+      empty.style.padding = "10px";
+      empty.style.fontSize = "11px";
+      empty.textContent = "Nenhuma acao encontrada.";
+      listEl.appendChild(empty);
+      return;
+    }
+    var frag = document.createDocumentFragment();
+    res.flat.forEach(function (item) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "p-picker-item";
+      var nm = document.createElement("span");
+      nm.textContent = item.name;
+      nm.style.overflow = "hidden";
+      nm.style.textOverflow = "ellipsis";
+      nm.style.whiteSpace = "nowrap";
+      var bd = document.createElement("span");
+      bd.className = "ttm-badge";
+      bd.style.flexShrink = "0";
+      bd.textContent = item.detail || item.type;
+      btn.appendChild(nm);
+      btn.appendChild(bd);
+      btn.addEventListener("click", function () {
+        state.kbPendingAction = item;
+        var selEl = document.getElementById("kb-selected-action");
+        if (selEl) selEl.textContent = item.name + " [" + (item.detail || item.type) + "]";
+      });
+      frag.appendChild(btn);
+    });
+    listEl.appendChild(frag);
+  }
+
+  function renderKeybindsTab() {
+    var countEl = document.getElementById("kb-count");
+    var masterEl = document.getElementById("kb-master-enabled");
+    var listEl = document.getElementById("kb-list");
+    var items = (state.keybinds && Array.isArray(state.keybinds.items)) ? state.keybinds.items : [];
+    if (countEl) countEl.textContent = items.length + "/100";
+    if (masterEl) masterEl.checked = !state.keybinds || state.keybinds.enabled !== false;
+    if (!listEl) return;
+    listEl.innerHTML = "";
+    if (!items.length) {
+      var empty = document.createElement("div");
+      empty.className = "ttm-muted";
+      empty.style.textAlign = "center";
+      empty.style.padding = "12px";
+      empty.style.fontSize = "11px";
+      empty.style.border = "1px dashed var(--ttm-border)";
+      empty.style.borderRadius = "3px";
+      empty.textContent = "Nenhum atalho vinculado ainda. Grave uma tecla ou botao do mouse acima e escolha uma acao.";
+      listEl.appendChild(empty);
+      return;
+    }
+
+    var frag = document.createDocumentFragment();
+    items.forEach(function (kb) {
+      var row = document.createElement("div");
+      row.className = "kb-item" + (kb.enabled === false ? " is-paused" : "");
+      var left = document.createElement("div");
+      left.style.display = "flex";
+      left.style.alignItems = "center";
+      left.style.gap = "8px";
+      left.style.minWidth = "0";
+      var keyBadge = document.createElement("span");
+      keyBadge.className = "kb-key-badge";
+      keyBadge.textContent = kb.binding;
+      var txt = document.createElement("span");
+      txt.style.fontSize = "11.5px";
+      txt.style.fontWeight = "500";
+      txt.textContent = kb.label || kb.name || kb.targetId;
+      var tTag = document.createElement("span");
+      tTag.className = "mc-tag";
+      tTag.textContent = kb.type;
+      left.appendChild(keyBadge);
+      left.appendChild(txt);
+      left.appendChild(tTag);
+
+      var actions = document.createElement("div");
+      actions.style.display = "flex";
+      actions.style.gap = "4px";
+      var togBtn = document.createElement("button");
+      togBtn.type = "button";
+      togBtn.className = "mc-btn mc-btn-sm";
+      togBtn.textContent = kb.enabled === false ? "Ativar" : "Pausar";
+      togBtn.addEventListener("click", function () {
+        var nextItems = items.map(function (it) {
+          return it.id === kb.id ? Object.assign({}, it, { enabled: it.enabled === false }) : it;
+        });
+        saveKeybindsState({ enabled: state.keybinds.enabled !== false, items: nextItems }, "Atalho atualizado.");
+      });
+      var testBtn = document.createElement("button");
+      testBtn.type = "button";
+      testBtn.className = "mc-btn mc-btn-sm";
+      testBtn.textContent = "Testar";
+      testBtn.addEventListener("click", function () {
+        apiCall("POST", "/api/apply", {
+          type: kb.type,
+          mediaType: kb.mediaType || "video",
+          targetId: kb.targetId,
+          label: kb.label || kb.targetId,
+          name: kb.name || kb.targetId
+        }).then(function (r) {
+          showKeybindFeedback(r && r.ok ? ("Executado: " + (kb.label || kb.targetId)) : ("Erro: " + ((r && r.error) || "falha")), r && r.ok ? "" : "err");
+        });
+      });
+      var remBtn = document.createElement("button");
+      remBtn.type = "button";
+      remBtn.className = "mc-btn mc-btn-sm";
+      remBtn.textContent = "Remover";
+      remBtn.addEventListener("click", function () {
+        var nextItems = items.filter(function (it) { return it.id !== kb.id; });
+        saveKeybindsState({ enabled: state.keybinds.enabled !== false, items: nextItems }, "Atalho removido.");
+      });
+      actions.appendChild(togBtn);
+      actions.appendChild(testBtn);
+      actions.appendChild(remBtn);
+
+      row.appendChild(left);
+      row.appendChild(actions);
+      frag.appendChild(row);
+    });
+    listEl.appendChild(frag);
+  }
+
+  function saveKeybindsState(payload, okMsg) {
+    return apiCall("POST", "/api/keybinds", payload).then(function (r) {
+      if (r && r.ok && r.keybinds) {
+        state.keybinds = r.keybinds;
+        renderKeybindsTab();
+        if (okMsg) showKeybindFeedback(okMsg);
+      } else {
+        showKeybindFeedback((r && r.error) || "Falha ao salvar atalho.", "err");
+      }
+      return r;
+    });
+  }
+
   function renderPresets() {
     var list = document.getElementById("pr-list");
     var countEl = document.getElementById("pr-count");
+    var restoreBtn = document.getElementById("pr-restore-hidden");
+    var searchEl = document.getElementById("pr-search");
+    if (!list) return;
     list.innerHTML = "";
-    var total = state.presets.length + state.premierePresets.length;
-    if (countEl) countEl.textContent = total + " presets";
+    var q = searchEl ? String(searchEl.value || "").trim().toLowerCase() : "";
 
-    state.presets.forEach(function (p, i) {
+    var customItems = state.presets.filter(function (p) {
+      return p && (!q || String(p.name || "").toLowerCase().indexOf(q) !== -1);
+    });
+    var pproItems = state.premierePresets.filter(function (p) {
+      return p && (!q || String(p.name || "").toLowerCase().indexOf(q) !== -1);
+    });
+
+    var total = customItems.length + pproItems.length;
+    if (countEl) countEl.textContent = total + " presets";
+    if (restoreBtn) {
+      var hCount = state.hiddenPremierePresets.length || state.hiddenPremiereCount || 0;
+      restoreBtn.style.display = hCount > 0 ? "inline-flex" : "none";
+      restoreBtn.textContent = "Restaurar ocultos (" + hCount + ")";
+    }
+
+    customItems.forEach(function (p) {
       var row = document.createElement("div");
       row.className = "p-list-item";
+      var left = document.createElement("div");
+      left.style.display = "flex";
+      left.style.alignItems = "center";
+      left.style.gap = "7px";
+      left.style.minWidth = "0";
       var info = document.createElement("span");
+      info.style.overflow = "hidden";
+      info.style.textOverflow = "ellipsis";
+      info.style.whiteSpace = "nowrap";
       info.textContent = p.name;
+      var tag = document.createElement("span");
+      tag.className = "ttm-badge";
+      tag.style.flexShrink = "0";
+      tag.textContent = "Augustinus";
+      left.appendChild(info);
+      left.appendChild(tag);
+
       var del = document.createElement("button");
       del.type = "button";
-      del.className = "ttm-btn";
-      del.textContent = "Remover";
+      del.className = "p-icon-btn is-danger";
+      del.title = "Remover preset (reversível com Ctrl+Z)";
+      del.innerHTML = TRASH_SVG;
       del.addEventListener("click", function () {
-        state.presets.splice(i, 1);
-        apiCall("POST", "/api/presets", { items: state.presets }).then(refreshAll);
+        removeOrHidePreset({ type: "PRESET", id: p.id, targetId: p.id, name: p.name });
       });
-      row.appendChild(info);
+      row.appendChild(left);
       row.appendChild(del);
       list.appendChild(row);
     });
 
     var limit = 80;
-    state.premierePresets.slice(0, limit).forEach(function (p) {
+    pproItems.slice(0, limit).forEach(function (p) {
       var row = document.createElement("div");
       row.className = "p-list-item";
+      var left = document.createElement("div");
+      left.style.display = "flex";
+      left.style.alignItems = "center";
+      left.style.gap = "7px";
+      left.style.minWidth = "0";
       var info = document.createElement("span");
+      info.style.overflow = "hidden";
+      info.style.textOverflow = "ellipsis";
+      info.style.whiteSpace = "nowrap";
       info.textContent = p.name;
       var tag = document.createElement("span");
       tag.className = "ttm-badge";
-      tag.textContent = "Meu Preset";
-      row.appendChild(info);
-      row.appendChild(tag);
+      tag.style.flexShrink = "0";
+      tag.textContent = "Premiere";
+      left.appendChild(info);
+      left.appendChild(tag);
+
+      var del = document.createElement("button");
+      del.type = "button";
+      del.className = "p-icon-btn is-danger";
+      del.title = "Ocultar no Augustinus (reversível com Ctrl+Z)";
+      del.innerHTML = TRASH_SVG;
+      del.addEventListener("click", function () {
+        removeOrHidePreset({ type: "PREMIERE_PRESET", source: "premiere_user", id: p.id, targetId: p.id, name: p.name });
+      });
+      row.appendChild(left);
+      row.appendChild(del);
       list.appendChild(row);
     });
-    if (state.premierePresets.length > limit) {
+    if (pproItems.length > limit) {
       var more = document.createElement("div");
       more.className = "ttm-muted";
       more.style.fontSize = "11px";
       more.style.padding = "4px 2px";
-      more.textContent = "Mostrando " + limit + " de " + state.premierePresets.length + " presets do Premiere. Use a busca (Ctrl+Espaço) ou o seletor de Slots para encontrar todos.";
+      more.textContent = "Mostrando " + limit + " de " + pproItems.length + " presets do Premiere. Use a busca acima para encontrar todos.";
       list.appendChild(more);
     }
   }
@@ -1680,7 +2550,7 @@
 
         var bankRow = document.createElement("div");
         bankRow.className = "p-chips";
-        for (var bi = 0; bi < 5; bi++) {
+        for (var bi = 0; bi < state.banks.length; bi++) {
           (function (bankIdx) {
             var bk = state.banks[bankIdx];
             var bBtn = document.createElement("button");
@@ -1699,7 +2569,8 @@
         var miniGrid = document.createElement("div");
         miniGrid.className = "mc-slot-mini-grid";
         var targetBankObj = state.banks[state.slotPickerBank] || { name: ("Banco " + (state.slotPickerBank + 1)), slots: [] };
-        for (var si = 0; si < 9; si++) {
+        var miniSlotsCount = (targetBankObj.slots && targetBankObj.slots.length) || 0;
+        for (var si = 0; si < miniSlotsCount; si++) {
           (function (slotIdx) {
             var cur = (targetBankObj.slots && targetBankObj.slots[slotIdx]) || { code: "SL" + (slotIdx + 1), type: "EMPTY", label: "Livre" };
             var isOccupied = cur.type && cur.type !== "EMPTY";
@@ -1718,6 +2589,7 @@
               var chosenBank = state.banks[state.slotPickerBank];
               if (!chosenBank) return showMacroFeedback("Banco de slots indisponivel.", "err");
               var finalCode = (codeInp.value || state.slotPickerCode || "MAC").trim().toUpperCase().slice(0, 4) || "MAC";
+              pushPanelUndo("Macro no Banco " + (state.slotPickerBank + 1) + " • Slot #" + (slotIdx + 1));
               chosenBank.slots[slotIdx] = {
                 code: finalCode,
                 type: "MACRO",
@@ -1733,6 +2605,7 @@
                   state.slotPickerMacroId = null;
                   renderSlotsTab();
                   renderMacros();
+                  updateUndoToastUI("Macro '" + m.name + "' enviada ao Slot #" + (slotIdx + 1) + ".");
                   showMacroFeedback("Macro '" + m.name + "' salva em Banco " + (state.activeBank + 1) + " • Slot #" + (slotIdx + 1) + " (" + finalCode + ").");
                 } else {
                   showMacroFeedback("Erro ao salvar slot: " + ((r && r.error) || "falha"), "err");
@@ -2094,7 +2967,20 @@
       }
       if (msg.event === "switchTab" && msg.tab) {
         switchTab(msg.tab);
+        if (!state.bootstrapped || (Date.now() - state.lastBootstrapMs) > 15000) {
+          refreshAll();
+        }
+      } else if (msg.event === "reload") {
         refreshAll();
+      } else if (msg.event === "capturedBinding") {
+        if (msg.cancelled) {
+          setKeybindCaptureMode(false);
+          showKeybindFeedback("Gravacao cancelada.");
+        } else if (msg.binding) {
+          state.kbPendingBinding = String(msg.binding);
+          setKeybindCaptureMode(false);
+          showKeybindFeedback("Gatilho gravado: " + state.kbPendingBinding);
+        }
       }
     });
   }
@@ -2171,16 +3057,79 @@
   });
 
   document.getElementById("sl-prev").addEventListener("click", function () {
-    state.activeBank = (state.activeBank + 4) % 5;
+    var len = state.banks.length || 1;
+    state.activeBank = (state.activeBank - 1 + len) % len;
     renderSlotsTab();
   });
   document.getElementById("sl-next").addEventListener("click", function () {
-    state.activeBank = (state.activeBank + 1) % 5;
+    var len = state.banks.length || 1;
+    state.activeBank = (state.activeBank + 1) % len;
     renderSlotsTab();
+  });
+  function persistBanksChange(msg) {
+    return apiCall("POST", "/api/slots", { banks: state.banks }).then(function (r) {
+      if (r && r.ok && r.slots && r.slots.banks) {
+        state.banks = r.slots.banks;
+        renderSlotsTab();
+        renderBankNameInputs();
+        renderPresetSlotSelectors();
+        updateUndoToastUI(msg);
+        logLine(msg);
+      } else {
+        logLine("Erro nos slots: " + ((r && r.error) || "falha"));
+      }
+      return r;
+    });
+  }
+  var slAddSlot = document.getElementById("sl-add-slot");
+  if (slAddSlot) slAddSlot.addEventListener("click", function () {
+    var bank = state.banks[state.activeBank];
+    if (!bank) return;
+    if (getTotalSlotsCount() >= 100) return logLine("Limite maximo de 100 slots atingido.");
+    pushPanelUndo("Adicionar slot");
+    var nextN = bank.slots.length + 1;
+    bank.slots.push({ code: "SL" + nextN, type: "EMPTY", mediaType: "video", targetId: "", label: "Slot livre " + nextN, bgImage: "" });
+    state.selectedSlot = bank.slots.length - 1;
+    persistBanksChange("Slot #" + nextN + " adicionado ao banco " + (state.activeBank + 1) + ".");
+  });
+  var slRemSlot = document.getElementById("sl-rem-slot");
+  if (slRemSlot) slRemSlot.addEventListener("click", function () {
+    var bank = state.banks[state.activeBank];
+    if (!bank) return;
+    if (bank.slots.length <= 1) return logLine("Cada banco precisa ter pelo menos 1 slot.");
+    pushPanelUndo("Remover slot #" + (state.selectedSlot + 1));
+    bank.slots.splice(state.selectedSlot, 1);
+    if (state.selectedSlot >= bank.slots.length) state.selectedSlot = bank.slots.length - 1;
+    persistBanksChange("Slot removido do banco " + (state.activeBank + 1) + ".");
+  });
+  var slAddBank = document.getElementById("sl-add-bank");
+  if (slAddBank) slAddBank.addEventListener("click", function () {
+    if (state.banks.length >= 20) return logLine("Limite maximo de 20 bancos atingido.");
+    if (getTotalSlotsCount() >= 100) return logLine("Limite maximo de 100 slots atingido.");
+    pushPanelUndo("Adicionar banco");
+    var addCount = Math.min(9, 100 - getTotalSlotsCount());
+    var newSlots = [];
+    for (var i = 0; i < addCount; i++) {
+      newSlots.push({ code: "SL" + (i + 1), type: "EMPTY", mediaType: "video", targetId: "", label: "Slot livre " + (i + 1), bgImage: "" });
+    }
+    state.banks.push({ name: "Banco " + (state.banks.length + 1), slots: newSlots });
+    state.activeBank = state.banks.length - 1;
+    state.selectedSlot = 0;
+    persistBanksChange("Novo banco criado (" + addCount + " slots).");
+  });
+  var slRemBank = document.getElementById("sl-rem-bank");
+  if (slRemBank) slRemBank.addEventListener("click", function () {
+    if (state.banks.length <= 1) return logLine("Mantenha pelo menos 1 banco.");
+    pushPanelUndo("Remover banco " + (state.activeBank + 1));
+    state.banks.splice(state.activeBank, 1);
+    if (state.activeBank >= state.banks.length) state.activeBank = state.banks.length - 1;
+    state.selectedSlot = 0;
+    persistBanksChange("Banco removido.");
   });
   document.getElementById("sl-save").addEventListener("click", function () {
     var bank = state.banks[state.activeBank];
     if (!bank) return;
+    pushPanelUndo("Salvar Slot #" + (state.selectedSlot + 1));
     var existingSlot = bank.slots[state.selectedSlot] || {};
     bank.slots[state.selectedSlot] = {
       code: (document.getElementById("sl-code").value || "FX").toUpperCase().slice(0, 4),
@@ -2192,6 +3141,7 @@
     };
     apiCall("POST", "/api/slots", { banks: state.banks }).then(function (r) {
       logLine(r.ok ? "Slot salvo." : ("Erro ao salvar: " + r.error));
+      if (r.ok) updateUndoToastUI("Slot #" + (state.selectedSlot + 1) + " atualizado.");
       renderSlotsTab();
     });
   });
@@ -2224,13 +3174,142 @@
       logLine("Seletor de pasta indisponível neste painel CEP; digite o caminho manualmente ou abra pela barra (Ctrl+Espaço).");
     }
   });
+  var prInspectBtn = document.getElementById("pr-inspect");
+  if (prInspectBtn) prInspectBtn.addEventListener("click", function () {
+    apiCall("POST", "/api/preset/capture", { anchorMode: document.getElementById("pr-anchor").value }).then(function (r) {
+      if (r && r.ok && r.data && Array.isArray(r.data.components)) {
+        state.inspectedPreset = {
+          clipName: r.data.clipName || "Clipe",
+          compatibility: r.data.compatibility || "full",
+          unsupportedProps: r.data.unsupportedProps || [],
+          components: r.data.components
+        };
+        applyModularSelectionPreset("modified");
+        renderPresetSlotSelectors();
+        logLine("Clipe inspecionado: " + state.inspectedPreset.components.length + " componente(s). Escolha o que deseja salvar.");
+      } else {
+        logLine("Erro ao inspecionar clipe: " + ((r && r.error) || "falha"));
+      }
+    });
+  });
+  var prSelMod = document.getElementById("pr-sel-mod");
+  if (prSelMod) prSelMod.addEventListener("click", function () { applyModularSelectionPreset("modified"); });
+  var prSelAll = document.getElementById("pr-sel-all");
+  if (prSelAll) prSelAll.addEventListener("click", function () { applyModularSelectionPreset("all"); });
+  var prSelNone = document.getElementById("pr-sel-none");
+  if (prSelNone) prSelNone.addEventListener("click", function () { applyModularSelectionPreset("none"); });
+  var prSlotToggle = document.getElementById("pr-send-slot-toggle");
+  if (prSlotToggle) prSlotToggle.addEventListener("change", function () {
+    var box = document.getElementById("pr-slot-box");
+    if (box) box.classList.toggle("is-open", prSlotToggle.checked);
+    if (prSlotToggle.checked) renderPresetSlotSelectors();
+  });
+  var prSlotBank = document.getElementById("pr-slot-bank");
+  if (prSlotBank) prSlotBank.addEventListener("change", renderPresetSlotSelectors);
+
   document.getElementById("pr-capture").addEventListener("click", function () {
     var name = document.getElementById("pr-name").value.trim() || "Preset Capturado";
     var anchor = document.getElementById("pr-anchor").value;
-    apiCall("POST", "/api/preset/capture", { saveAsName: name, anchorMode: anchor }).then(function (r) {
-      logLine(r.ok ? ("Preset '" + name + "' capturado do clipe.") : ("Erro: " + r.error));
+    var payload = { saveAsName: name, anchorMode: anchor };
+    if (state.inspectedPreset) {
+      var picked = collectModularComponents();
+      if (!picked || !picked.length) {
+        logLine("Selecione pelo menos 1 efeito ou parametro para salvar no preset.");
+        return;
+      }
+      payload.components = picked;
+      payload.compatibility = state.inspectedPreset.compatibility;
+      payload.unsupportedProps = state.inspectedPreset.unsupportedProps;
+    }
+    var sendToggle = document.getElementById("pr-send-slot-toggle");
+    if (sendToggle && sendToggle.checked) {
+      var bEl = document.getElementById("pr-slot-bank");
+      var sEl = document.getElementById("pr-slot-idx");
+      var cEl = document.getElementById("pr-slot-code");
+      payload.assignSlot = {
+        bankIndex: bEl ? Number(bEl.value) : 0,
+        slotIndex: sEl ? Number(sEl.value) : 0,
+        code: cEl ? cEl.value.trim().toUpperCase().slice(0, 4) : ""
+      };
+    }
+    apiCall("POST", "/api/preset/capture", payload).then(function (r) {
+      if (r && r.ok) {
+        var extra = (r.slotResult && r.slotResult.slotAssigned) ? (" e enviado ao Banco " + (r.slotResult.bankIndex + 1) + " • Slot #" + (r.slotResult.slotIndex + 1)) : "";
+        logLine("Preset '" + name + "' salvo" + extra + ".");
+        state.inspectedPreset = null;
+        renderModularPresetBox();
+      } else {
+        logLine("Erro: " + ((r && r.error) || "falha"));
+      }
       refreshAll();
     });
+  });
+
+  // Keybinds tab events
+  var kbSearch = document.getElementById("kb-picker-search");
+  if (kbSearch) kbSearch.addEventListener("input", renderKeybindPicker);
+  Array.prototype.forEach.call(document.querySelectorAll("[data-kbcat]"), function (chip) {
+    chip.addEventListener("click", function () {
+      state.kbCategory = chip.getAttribute("data-kbcat");
+      Array.prototype.forEach.call(document.querySelectorAll("[data-kbcat]"), function (c) {
+        c.classList.toggle("ttm-btn-active", c === chip);
+      });
+      renderKeybindPicker();
+    });
+  });
+  var kbMaster = document.getElementById("kb-master-enabled");
+  if (kbMaster) kbMaster.addEventListener("change", function () {
+    saveKeybindsState({ enabled: kbMaster.checked, items: state.keybinds.items || [] }, kbMaster.checked ? "Atalhos globais ativados." : "Atalhos globais pausados.");
+  });
+  var kbRecord = document.getElementById("kb-record");
+  if (kbRecord) kbRecord.addEventListener("click", function () {
+    setKeybindCaptureMode(!state.kbCapturing);
+  });
+  var kbClear = document.getElementById("kb-clear-binding");
+  if (kbClear) kbClear.addEventListener("click", function () {
+    state.kbPendingBinding = "";
+    setKeybindCaptureMode(false);
+  });
+  var kbSave = document.getElementById("kb-save");
+  if (kbSave) kbSave.addEventListener("click", function () {
+    if (!state.kbPendingBinding) return showKeybindFeedback("Grave uma tecla ou botao do mouse primeiro.", "err");
+    if (!state.kbPendingAction) return showKeybindFeedback("Selecione uma acao na lista acima.", "err");
+    var nextItems = (state.keybinds.items || []).slice();
+    nextItems.unshift({
+      id: "kb-" + Date.now(),
+      binding: state.kbPendingBinding,
+      enabled: true,
+      type: state.kbPendingAction.type,
+      mediaType: state.kbPendingAction.mediaType || "video",
+      targetId: state.kbPendingAction.targetId || state.kbPendingAction.name,
+      label: state.kbPendingAction.name,
+      name: state.kbPendingAction.name
+    });
+    saveKeybindsState({ enabled: state.keybinds.enabled !== false, items: nextItems }, "Atalho vinculado com sucesso!").then(function (r) {
+      if (r && r.ok) {
+        state.kbPendingBinding = "";
+        setKeybindCaptureMode(false);
+      }
+    });
+  });
+  // Fallback keyboard capture inside CEP panel when WebView2 native hook isn't active
+  window.addEventListener("keydown", function (ev) {
+    if (!state.kbCapturing || isWebView2) return;
+    if (ev.key === "Escape") { ev.preventDefault(); setKeybindCaptureMode(false); return; }
+    var mods = [];
+    if (ev.ctrlKey) mods.push("Ctrl");
+    if (ev.altKey) mods.push("Alt");
+    if (ev.shiftKey) mods.push("Shift");
+    var k = "";
+    if (/^F([1-9]|1[0-2])$/i.test(ev.key)) k = ev.key.toUpperCase();
+    else if (ev.code && /^Numpad[0-9]$/.test(ev.code)) k = ev.code;
+    else if ((ev.ctrlKey || ev.altKey) && ev.key === " ") k = "Space";
+    else if ((ev.ctrlKey || ev.altKey) && /^[a-z0-9]$/i.test(ev.key)) k = ev.key.toUpperCase();
+    if (!k) return;
+    ev.preventDefault();
+    state.kbPendingBinding = (mods.length ? mods.join("+") + "+" : "") + k;
+    setKeybindCaptureMode(false);
+    showKeybindFeedback("Gatilho gravado: " + state.kbPendingBinding);
   });
   document.getElementById("pr-import").addEventListener("click", function () {
     var filePath = document.getElementById("pr-file-path").value.trim();
@@ -2243,6 +3322,10 @@
   bindMacroBuilderEvents();
 
   document.getElementById("cfg-save").addEventListener("click", function () {
+    var keepTopEl = document.getElementById("cfg-keep-on-top");
+    var smartUndoEl = document.getElementById("cfg-smart-undo");
+    var keepTopVal = keepTopEl ? Boolean(keepTopEl.checked) : true;
+    var smartUndoVal = smartUndoEl ? Boolean(smartUndoEl.checked) : true;
     var cfg = {
       snapshot: {
         autoImport: document.getElementById("cfg-auto-import").checked,
@@ -2252,14 +3335,161 @@
         format: document.getElementById("cfg-snap-fmt").value,
         pattern: document.getElementById("cfg-snap-pattern").value.trim() || "{Sequencia}_{Timecode}"
       },
-      templatesPrproj: document.getElementById("cfg-templates").value.trim()
+      templatesPrproj: document.getElementById("cfg-templates").value.trim(),
+      keepManagerOnTop: keepTopVal,
+      smartPremiereUndo: smartUndoVal
     };
     Promise.all([
       apiCall("POST", "/api/config", cfg),
       apiCall("POST", "/api/slots", { banks: state.banks })
     ]).then(function () {
-      logLine("Configurações de Snapshot e nomes dos bancos salvas.");
+      updatePinBadge(keepTopVal);
+      logLine("Configurações salvas.");
+      updateUndoToastUI("Configurações salvas.");
     });
+  });
+
+  // Clean UI collapsible drawers, info toggles & accordions
+  function bindToggle(btnId, boxId, displayMode) {
+    var btn = document.getElementById(btnId);
+    var box = document.getElementById(boxId);
+    if (!btn || !box) return;
+    btn.addEventListener("click", function () {
+      if (displayMode) {
+        var isHidden = box.style.display === "none" || !box.style.display;
+        box.style.display = isHidden ? displayMode : "none";
+        btn.classList.toggle("is-open", isHidden);
+      } else {
+        var opened = box.classList.toggle("is-open");
+        btn.classList.toggle("is-open", opened);
+      }
+    });
+  }
+  bindToggle("sl-manage-toggle", "sl-manage-drawer");
+  bindToggle("sl-custom-toggle", "sl-custom-drawer");
+  bindToggle("kb-info-toggle", "kb-info-box");
+  bindToggle("kb-new-toggle", "kb-new-drawer");
+  bindToggle("mc-info-toggle", "mc-info-box");
+  bindToggle("mc-tpl-toggle", "mc-tpl-drawer");
+  bindToggle("mc-tpl-prproj-toggle", "mc-tpl-prproj-drawer", "block");
+  bindToggle("th-arts-toggle", "th-arts-drawer");
+
+  var prCapToggle = document.getElementById("pr-capture-toggle");
+  var prCapDrawer = document.getElementById("pr-capture-drawer");
+  var prImpToggle = document.getElementById("pr-import-toggle");
+  var prImpDrawer = document.getElementById("pr-import-drawer");
+  if (prCapToggle && prCapDrawer) {
+    prCapToggle.addEventListener("click", function () {
+      prCapDrawer.classList.toggle("is-open");
+      if (prImpDrawer) prImpDrawer.classList.remove("is-open");
+    });
+  }
+  if (prImpToggle && prImpDrawer) {
+    prImpToggle.addEventListener("click", function () {
+      prImpDrawer.classList.toggle("is-open");
+      if (prCapDrawer) prCapDrawer.classList.remove("is-open");
+    });
+  }
+
+  var prSearchEl = document.getElementById("pr-search");
+  if (prSearchEl) prSearchEl.addEventListener("input", renderPresets);
+
+  var prRestoreBtn = document.getElementById("pr-restore-hidden");
+  if (prRestoreBtn) prRestoreBtn.addEventListener("click", function () {
+    pushPanelUndo("Restaurar presets ocultos");
+    state.hiddenPremierePresets = [];
+    state.hiddenPremiereCount = 0;
+    apiCall("POST", "/api/presets/hidden", { hiddenPremierePresets: [] }).then(function (r) {
+      if (r && r.ok && Array.isArray(r.premierePresets)) {
+        state.premierePresets = r.premierePresets;
+        state.hiddenPremiereCount = 0;
+        syncCatalogAndPickers();
+        renderPresets();
+      }
+      updateUndoToastUI("Presets ocultos do Premiere restaurados.");
+      logLine("Presets ocultos do Premiere restaurados.");
+    });
+  });
+
+  Array.prototype.forEach.call(document.querySelectorAll("[data-acc]"), function (hdr) {
+    hdr.addEventListener("click", function () {
+      var key = hdr.getAttribute("data-acc");
+      Array.prototype.forEach.call(document.querySelectorAll("[data-acc-card]"), function (card) {
+        var cKey = card.getAttribute("data-acc-card");
+        var shouldOpen = (cKey === key) && !card.classList.contains("is-open");
+        card.classList.toggle("is-open", shouldOpen);
+      });
+    });
+  });
+
+  var cfgKeepEl = document.getElementById("cfg-keep-on-top");
+  if (cfgKeepEl) cfgKeepEl.addEventListener("change", function () {
+    updatePinBadge(cfgKeepEl.checked);
+    apiCall("POST", "/api/config", { keepManagerOnTop: Boolean(cfgKeepEl.checked) });
+  });
+  var cfgSmartUndoEl = document.getElementById("cfg-smart-undo");
+  if (cfgSmartUndoEl) cfgSmartUndoEl.addEventListener("change", function () {
+    apiCall("POST", "/api/config", { smartPremiereUndo: Boolean(cfgSmartUndoEl.checked) });
+  });
+
+  var toastUndoBtn = document.getElementById("p-btn-undo");
+  if (toastUndoBtn) toastUndoBtn.addEventListener("click", performPanelUndo);
+  var toastRedoBtn = document.getElementById("p-btn-redo");
+  if (toastRedoBtn) toastRedoBtn.addEventListener("click", performPanelRedo);
+  var toastBarEl = document.getElementById("p-undo-toast");
+  if (toastBarEl) {
+    toastBarEl.addEventListener("mouseenter", clearUndoToastTimer);
+    toastBarEl.addEventListener("mouseleave", function () {
+      if (toastBarEl.classList.contains("is-open")) scheduleUndoToastHide();
+    });
+  }
+
+  var slCtxMoveBtn = document.getElementById("sl-ctx-move");
+  if (slCtxMoveBtn) slCtxMoveBtn.addEventListener("click", function () {
+    if (!state.slotCtxTarget) return;
+    state.slotMoveSource = { bankIdx: state.slotCtxTarget.bankIdx, slotIdx: state.slotCtxTarget.slotIdx };
+    state.slotMoveBank = state.slotCtxTarget.bankIdx;
+    closeSlotCtxMenu();
+    renderSlotMovePopover();
+  });
+  var slCtxClearBtn = document.getElementById("sl-ctx-clear");
+  if (slCtxClearBtn) slCtxClearBtn.addEventListener("click", function () {
+    if (!state.slotCtxTarget) return;
+    clearSlotLink(state.slotCtxTarget.bankIdx, state.slotCtxTarget.slotIdx);
+  });
+  document.addEventListener("click", function (ev) {
+    var menu = document.getElementById("sl-ctx-menu");
+    if (!menu || !menu.classList.contains("is-open")) return;
+    if (ev && ev.target && typeof ev.target.closest === "function" && ev.target.closest("#sl-ctx-menu")) return;
+    closeSlotCtxMenu();
+  });
+
+  // Global Ctrl+Z / Ctrl+Y inside Manager Window (never breaks typing inside non-empty text fields)
+  window.addEventListener("keydown", function (ev) {
+    if (ev && ev.key === "Escape") {
+      closeSlotCtxMenu();
+      if (state.slotMoveSource) {
+        state.slotMoveSource = null;
+        renderSlotMovePopover();
+      }
+    }
+    if (state.kbCapturing) return;
+    var target = ev.target || {};
+    var tag = target.tagName ? String(target.tagName).toLowerCase() : "";
+    var isEditingText = (tag === "input" || tag === "textarea") && target.type !== "checkbox" && target.type !== "range" && target.value && String(target.value).length > 0;
+    if (isEditingText) return;
+    var key = String(ev.key || "").toLowerCase();
+    if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && key === "z") {
+      if (state.undoStack.length > 0) {
+        ev.preventDefault();
+        performPanelUndo();
+      }
+    } else if ((ev.ctrlKey || ev.metaKey) && (key === "y" || (ev.shiftKey && key === "z"))) {
+      if (state.redoStack.length > 0) {
+        ev.preventDefault();
+        performPanelRedo();
+      }
+    }
   });
 
   document.getElementById("th-apply").addEventListener("click", function () {
@@ -2288,6 +3518,9 @@
       }
     });
     if (!isWebView2 && window.__adobe_cep__) {
+      window.__adobe_cep__.addEventListener("com.totustuusmariae.hub.themeChanged", function () {
+        if (conn.port && conn.token) refreshAll();
+      });
       window.__adobe_cep__.addEventListener(PLUGIN_ID + ".bg.ready", function (e) {
         try {
           var data = typeof e.data === "string" ? JSON.parse(e.data) : e.data;

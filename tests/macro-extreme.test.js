@@ -1467,7 +1467,10 @@ test("extreme-macro 6: zero emojis in Macros UI, full headless builder flow & ov
     dom.bySelector[".p-tab"][0].dispatch("click");
     dom.bySelector["[data-pcat]"][5].dispatch("click"); // MACRO chip
     assert.ok(dom.elements["sl-picker-list"].children.some(function (ch) {
-      return ch.children[0] && ch.children[0].textContent === "Extreme Builder Macro";
+      var labelNode = ch.children[0] && ch.children[0].children && ch.children[0].children[0]
+        ? ch.children[0].children[0]
+        : ch.children[0];
+      return labelNode && labelNode.textContent === "Extreme Builder Macro";
     }), "Newly saved macro must appear immediately in Slots > Macros filter");
     dom.elements["sl-picker-search"].value = "war";
     dom.elements["sl-picker-search"].dispatch("input");
@@ -2093,4 +2096,130 @@ test("extreme-macro 9: PPRO getLabelColors, live 16-swatch UI sync, and default 
   var mgrAction = sentActions.find(function (a) { return a.action === "openManager"; });
   assert.ok(mgrAction, "Clicking gear icon must emit openManager");
   assert.equal(mgrAction.tab, "slots", "Gear icon must open tab 'slots' by default");
+});
+
+// ============================================================================
+// BLOCK 10: Instant opening & tab switching (/api/bootstrap, zero evalScript, no CSS reload)
+// ============================================================================
+test("extreme-macro 10: /api/bootstrap zero-ExtendScript fast boot, instant switchTab, and theme CSS href dedup", async function () {
+  var dir = path.join(tempRoot, "block10");
+  var appDataDir = path.join(dir, "appdata");
+  fs.mkdirSync(appDataDir, { recursive: true });
+  var ppro = createExtremePremiere(dir);
+  var bg = await bootRealBackground(ppro, appDataDir);
+  try {
+    // 10a. GET /api/bootstrap returns full payload quickly with ZERO evalScript calls
+    var t0 = Date.now();
+    var resp = await httpReq(bg.port, "GET", "/api/bootstrap", { token: bg.token });
+    var dt = Date.now() - t0;
+    assert.equal(resp.status, 200);
+    assert.equal(resp.body.ok, true);
+    assert.ok(resp.body.health && resp.body.health.ok);
+    assert.ok(resp.body.slots && Array.isArray(resp.body.slots.banks));
+    assert.ok(resp.body.themes && resp.body.themes.ok);
+    assert.ok(resp.body.labels && Array.isArray(resp.body.labels.labels) && resp.body.labels.labels.length === 16);
+    assert.ok(dt < 100, "/api/bootstrap should be fast (took " + dt + "ms)");
+
+    // 10b. panel/app.js boots via 1 single /api/bootstrap call and switchTab causes 0 extra HTTP calls
+    var apiCalls = [];
+    var panelJs = fs.readFileSync(path.join(ROOT, "plugins", "augustinus", "client", "panel", "app.js"), "utf8");
+    var dom = createHeadlessDom([
+      "conn-badge", "st-bridge", "st-overlay", "st-port", "st-fx", "rec-log",
+      "sl-bank-title", "sl-active-num", "sl-grid", "sl-code", "sl-type", "sl-label", "sl-target", "sl-bg-img",
+      "sl-picker-search", "sl-picker-list", "sl-picker-count",
+      "cfg-auto-import", "cfg-bin-name", "cfg-auto-create-bin", "cfg-snap-dir", "cfg-snap-fmt", "cfg-snap-pattern", "cfg-templates",
+      "th-select", "th-opacity-range", "th-op-label", "th-tracery-range", "th-tr-label", "th-accent",
+      "th-bar-art", "th-art-slots", "th-art-presets", "th-art-settings", "th-art-status", "th-art-hub", "th-art-tracery",
+      "th-ornaments", "th-animations", "th-apply",
+      "pr-list", "pr-count", "pr-file-path", "pr-browse", "pr-name", "pr-anchor", "pr-capture", "pr-import",
+      "cfg-browse-snap", "cfg-save", "sl-prev", "sl-next", "sl-save",
+      "rec-restart", "rec-show", "rec-reload-fx", "rec-ping", "bank-names",
+      "mc-name", "mc-target-clip", "mc-target-adj", "mc-adj-box", "mc-adj-dur-mode-clip", "mc-adj-dur-mode-fixed",
+      "mc-adj-dur-row", "mc-adj-dur-val", "mc-adj-dur-unit", "mc-adj-fallback", "mc-adj-scope-row",
+      "mc-tpl-status", "mc-browse-tpl", "mc-steps-list", "mc-step-count", "mc-live-summary",
+      "mc-feedback", "mc-picker-drawer", "mc-picker-title", "mc-picker-search", "mc-picker-list", "mc-picker-close",
+      "mc-save", "mc-test", "mc-clear", "mc-saved-list", "mc-saved-count",
+      "tab-slots", "tab-presets", "tab-macros", "tab-settings", "tab-recovery"
+    ]);
+    function makeBtns(sel, attr, vals) {
+      dom.bySelector[sel] = vals.map(function (v) {
+        var b = dom.document.createElement("button");
+        b.setAttribute(attr, v);
+        return b;
+      });
+    }
+    makeBtns("[data-mctpl]", "data-mctpl", ["zoom", "adjBlur", "look", "voice", "blank"]);
+    makeBtns("[data-adj-dur]", "data-adj-dur", ["clip", "fixed"]);
+    makeBtns("[data-adj-preset]", "data-adj-preset", ["15f", "1s", "1s05f", "2s", "5s", "1m"]);
+    makeBtns("[data-adj-align]", "data-adj-align", ["clip_start", "cut_center", "clip_end", "playhead"]);
+    makeBtns("[data-adj-scope]", "data-adj-scope", ["per_clip", "span_selection"]);
+    makeBtns("[data-mcadd]", "data-mcadd", ["effect", "preset", "transition", "motion", "color", "marker"]);
+    makeBtns("[data-pcat]", "data-pcat", ["ALL", "MY_PRESETS", "FX_VIDEO", "FX_AUDIO", "TRANS", "MACRO"]);
+    makeBtns(".p-tab", "data-tab", ["slots", "presets", "macros", "settings", "recovery"]);
+    dom.bySelector[".p-section"] = ["tab-slots", "tab-presets", "tab-macros", "tab-settings", "tab-recovery"].map(function (id) {
+      dom.elements[id].id = id;
+      return dom.elements[id];
+    });
+
+    var msgHandler = null;
+    var panWin = {
+      chrome: {
+        webview: {
+          addEventListener: function (ev, fn) { if (ev === "message") msgHandler = fn; },
+          postMessage: function (msg) {
+            if (msg.action) return;
+            apiCalls.push(msg.path);
+            httpReq(bg.port, msg.method, msg.path, { token: bg.token, body: msg.body || undefined }).then(function (r) {
+              if (msgHandler) msgHandler({ data: { id: msg.id, status: r.status, body: r.body } });
+            });
+          }
+        }
+      },
+      location: { search: "" },
+      URLSearchParams: URLSearchParams,
+      TTMThemeEngine: themeEngine,
+      TTMSearch: core,
+      addEventListener: function () {},
+      removeEventListener: function () {}
+    };
+    var panCtx = vm.createContext({
+      window: panWin, document: dom.document, URLSearchParams: URLSearchParams,
+      setTimeout: setTimeout, clearTimeout: clearTimeout, setInterval: setInterval, clearInterval: clearInterval,
+      Promise: Promise, console: console, Date: Date, Array: Array, Object: Object, String: String, Number: Number,
+      Math: Math, RegExp: RegExp, JSON: JSON, parseFloat: parseFloat, isNaN: isNaN, isFinite: isFinite
+    });
+    vm.runInContext(panelJs, panCtx, { filename: "panel/app.js" });
+    await new Promise(function (r) { setTimeout(r, 90); });
+    assert.deepEqual(apiCalls, ["/api/bootstrap"], "Initial boot must use 1 single /api/bootstrap HTTP call");
+
+    msgHandler({ data: { event: "switchTab", tab: "settings" } });
+    await new Promise(function (r) { setTimeout(r, 40); });
+    assert.equal(dom.elements["tab-settings"].classList.contains("is-active"), true);
+    assert.equal(apiCalls.length, 1, "Fresh switchTab must trigger ZERO extra HTTP calls");
+
+    // 10c. theme-engine.js must NOT overwrite link.href when cssHref is unchanged
+    var hrefWrites = 0;
+    var fakeLink = {
+      id: "ttm-theme-extra-css",
+      _attrs: {},
+      getAttribute: function (k) { return this._attrs[k] || null; },
+      setAttribute: function (k, v) { this._attrs[k] = String(v); },
+      set href(v) { hrefWrites++; this._href = v; },
+      get href() { return this._href; }
+    };
+    var fakeDoc = {
+      documentElement: { style: { setProperty: function () {} }, setAttribute: function () {} },
+      getElementById: function (id) { return id === "ttm-theme-extra-css" ? fakeLink : null; },
+      createElement: function () { return fakeLink; },
+      head: { appendChild: function () {} }
+    };
+    var teCtx = vm.createContext({ module: { exports: {} }, document: fakeDoc });
+    vm.runInContext(fs.readFileSync(path.join(ROOT, "packages", "theme-engine", "theme-engine.js"), "utf8"), teCtx);
+    var te = teCtx.module.exports;
+    te.applyThemeToDocument({ id: "christ-is-king", tokens: {} }, { cssHref: "https://ttm-themes.local/christ-is-king/theme.css" });
+    te.applyThemeToDocument({ id: "christ-is-king", tokens: {} }, { cssHref: "https://ttm-themes.local/christ-is-king/theme.css" });
+    assert.equal(hrefWrites, 1, "link.href must only be written once for the same cssHref");
+  } finally {
+    bg.stop();
+  }
 });

@@ -1,20 +1,53 @@
 {
   "hub": "Totus Tuus Mariae",
   "schemaVersion": 1,
-  "updatedAt": "2026-12-25T21:40:00Z",
+  "updatedAt": "2026-12-26T05:30:00Z",
   "plugins": [
     {
       "id": "com.totustuusmariae.augustinus",
       "name": "Augustinus",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "kind": "cep-overlay",
       "minPremiere": "24.0",
-      "description": "Console rápido (Ctrl+Espaço) com 5 bancos × 9 slots, presets próprios, importador .prfpset, macros e snapshot automático.",
-      "downloadUrl": "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/augustinus-v1.0.0/com.totustuusmariae.augustinus-1.0.0.zip",
-      "sha256": "61f14ad881cce16e0636deac496e9b22ced9c6972f631acd43dd6745de2ca1c6",
+      "fileName": "com.totustuusmariae.augustinus-1.1.0.zip",
+      "description": "Console flutuante (Ctrl+Espaço) com até 100 slots dinâmicos, Atalhos globais de teclado/mouse, Meus Presets modulares, lixeira reversível, Ctrl+Z no Premiere, UI Clean com barra de título temática e snapshot com auto-import.",
+      "downloadUrl": "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/augustinus-v1.1.0/com.totustuusmariae.augustinus-1.1.0.zip",
+      "sizeBytes": 5797894,
+      "sha256": "3ce47a0ce28ca1a683d146a8b1a142bd55656a4a8aba04246de46460f492b1ff",
       "changelog": [
-        "Lançamento inicial V1 com arquitetura preparada para o Totus Tuus Mariae HUB.",
-        "Motor de temas compartilhado com suporte a imagens de fundo em botões e slots."
+        "UI Clean com abas por sublinhado, seções retráteis, barra de slots em 1/2 linhas, barra de título DWM temática e ícone próprio.",
+        "Ctrl+Z inteligente no Premiere + Ctrl+Z/Ctrl+Y no painel, lixeira em todos os Meus Presets e menu de botão direito nos slots."
+      ]
+    },
+    {
+      "id": "com.totustuusmariae.aquinas",
+      "name": "Aquinas",
+      "version": "1.0.0",
+      "kind": "cep-panel",
+      "minPremiere": "24.0",
+      "fileName": "com.totustuusmariae.aquinas-1.0.0.zip",
+      "description": "Editor de gráficos de keyframes (Bézier, Speed Graph, Multi-Ponto, Back, Bounce, Elastic) com Smart Baking, Re-edição/Unbake, Mini-Timeline multi-clipe e integração HUB Bus.",
+      "downloadUrl": "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/aquinas-v1.0.0/com.totustuusmariae.aquinas-1.0.0.zip",
+      "sizeBytes": 5532154,
+      "sha256": "1253dc546423f0783163f93b107b1c06a50933a1a84970d22b02f6b3782a4709",
+      "changelog": [
+        "Lançamento inicial v1.0.0 com Editor Bézier, Speed Graph, Multi-Ponto e curvas Back/Bounce/Elastic.",
+        "Smart Baking alinhado a frames/ticks com re-edição não destrutiva e dock modular de Presets."
+      ]
+    },
+    {
+      "id": "com.totustuusmariae.caecilia",
+      "name": "Caecilia",
+      "version": "1.0.0",
+      "kind": "cep-panel",
+      "minPremiere": "24.0",
+      "fileName": "com.totustuusmariae.caecilia-1.0.0.zip",
+      "description": "Biblioteca segura e atualizada de músicas, SFX, vídeos, fotos, acervo histórico, ícones e logos livres de copyright (com separação clara CC0/PD vs CC BY), Watchdog anti-comprometimento e sugestão por IA híbrida (Local, MCP e Gemini).",
+      "downloadUrl": "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/caecilia-v1.0.0/com.totustuusmariae.caecilia-1.0.0.zip",
+      "sizeBytes": 5555573,
+      "sha256": "0e93c777d6f7d936b61744dd07edad761432fa60cd99a93601c18ff01d47f5b9",
+      "changelog": [
+        "Lançamento inicial v1.0.0 com 17 fontes oficiais, UI Clean e Watchdog anti-comprometimento."
       ]
     }
   ]

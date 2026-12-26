@@ -24,10 +24,18 @@
     .aug-search-input::placeholder { color: var(--ttm-placeholder); font-weight: 400; }
     .aug-actions { display: flex; align-items: center; gap: clamp(3px, 0.7vw, 4px); flex-shrink: 0; }
     .aug-icon-btn {
-      padding: clamp(3px, 0.6vw, 4px) clamp(5px, 0.9vw, 7px);
-      font-size: clamp(11px, 1.7vw, 12px);
-      min-width: clamp(24px, 4vw, 28px);
+      display: inline-flex; align-items: center; justify-content: center;
+      width: clamp(26px, 4.4vw, 30px); height: clamp(26px, 4.4vw, 30px);
+      padding: 0; color: var(--ttm-muted);
+      transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease, transform 0.1s ease;
     }
+    .aug-icon-btn:hover { color: var(--ttm-accent); }
+    .aug-icon-btn.is-undo-armed {
+      border-color: var(--ttm-border-strong);
+      background: var(--ttm-accent-soft);
+      color: var(--ttm-accent);
+    }
+    .aug-ico { width: 14px; height: 14px; display: block; flex-shrink: 0; }
     .aug-results {
       border-top: var(--ttm-border-width) var(--ttm-border-style) var(--ttm-border-soft);
       max-height: 260px; overflow-y: auto;
@@ -73,6 +81,9 @@
     .aug-arrow-left { border-right: var(--ttm-border-width) var(--ttm-border-style) var(--ttm-border-soft); }
     .aug-arrow-right { border-left: var(--ttm-border-width) var(--ttm-border-style) var(--ttm-border-soft); }
     .aug-slots-grid { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); }
+    .aug-slots-grid.is-two-rows .ttm-slot:nth-child(n+10) {
+      border-top: var(--ttm-border-width) var(--ttm-border-style) var(--ttm-border-soft);
+    }
     .aug-slots-grid .ttm-slot { padding: clamp(4px, 0.8vh, 6px) 1px; }
     .aug-slots-grid .ttm-slot-code { font-size: clamp(9.5px, 1.6vw, 11.5px); }
     .aug-slots-grid .ttm-slot-num { font-size: clamp(9px, 1.35vw, 10px); }
@@ -98,6 +109,7 @@
     .aug-rz-ne { right: 0; top: 0; width: 10px; height: 10px; cursor: nesw-resize; }
     .aug-rz-sw { left: 0; bottom: 0; width: 10px; height: 10px; cursor: nesw-resize; }
     .aug-rz-se { right: 0; bottom: 0; width: 10px; height: 10px; cursor: nwse-resize; }
+    .aug-rz-s { left: 10px; right: 10px; bottom: 0; height: 6px; cursor: ns-resize; }
   </style>
   <script defer src="../shared/theme-engine/theme-engine.js"></script>
   <script defer src="../shared/search.js"></script>
@@ -110,6 +122,7 @@
   <div class="aug-rz aug-rz-se" data-resize="se"></div>
   <div class="aug-rz aug-rz-w" data-resize="w"></div>
   <div class="aug-rz aug-rz-e" data-resize="e"></div>
+  <div class="aug-rz aug-rz-s" data-resize="s"></div>
 
   <div class="aug-wrap">
     <div id="bar-shell" class="ttm-bar-shell aug-bar">
@@ -125,10 +138,21 @@
         </span>
         <input id="search-input" class="aug-search-input" type="text" placeholder="Augustinus — efeito, preset ou macro..." autocomplete="off" autofocus />
         <div class="aug-actions">
-          <button id="btn-snap" class="ttm-btn aug-icon-btn" type="button" title="Snapshot do frame atual"><span>📷</span></button>
-          <button id="btn-preset" class="ttm-btn aug-icon-btn" type="button" title="Capturar preset / Meus Presets"><span>+P</span></button>
-          <button id="btn-import" class="ttm-btn aug-icon-btn" type="button" title="Importar .prfpset"><span>↓</span></button>
-          <button id="btn-settings" class="ttm-btn aug-icon-btn" type="button" title="Configurações e temas"><span>⚙</span></button>
+          <button id="btn-undo" class="ttm-btn aug-icon-btn is-undo-armed" type="button" style="display:none;" title="Desfazer último preset/macro aplicado (Ctrl+Z)" aria-label="Desfazer último aplicado">
+            <svg class="aug-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>
+          </button>
+          <button id="btn-snap" class="ttm-btn aug-icon-btn" type="button" title="Snapshot do frame atual" aria-label="Snapshot">
+            <svg class="aug-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V6a2 2 0 0 1 2-2h2"/><path d="M16 4h2a2 2 0 0 1 2 2v2"/><path d="M20 16v2a2 2 0 0 1-2 2h-2"/><path d="M8 20H6a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3.2"/></svg>
+          </button>
+          <button id="btn-preset" class="ttm-btn aug-icon-btn" type="button" title="Capturar preset / Meus Presets" aria-label="Capturar preset">
+            <svg class="aug-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h11a1 1 0 0 1 1 1v15l-6-3.8L6 20V5a1 1 0 0 1 1-1Z"/><path d="M12 8v5"/><path d="M9.5 10.5h5"/></svg>
+          </button>
+          <button id="btn-import" class="ttm-btn aug-icon-btn" type="button" title="Importar .prfpset" aria-label="Importar preset">
+            <svg class="aug-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/></svg>
+          </button>
+          <button id="btn-settings" class="ttm-btn aug-icon-btn" type="button" title="Configurações e Slots" aria-label="Configurações">
+            <svg class="aug-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c0 .66.38 1.26 1 1.51.16.07.33.1.51.1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.26.38-1.51 1Z"/></svg>
+          </button>
         </div>
       </div>
 

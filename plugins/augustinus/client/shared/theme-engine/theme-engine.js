@@ -1,8 +1,13 @@
 (function (root, factory) {
+  var api = factory();
   if (typeof module === "object" && module.exports) {
-    module.exports = factory();
-  } else {
-    root.TTMThemeEngine = factory();
+    module.exports = api;
+  }
+  if (root) {
+    root.TTMThemeEngine = api;
+  }
+  if (typeof window !== "undefined") {
+    window.TTMThemeEngine = api;
   }
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   "use strict";
@@ -62,6 +67,8 @@
   var ART_FOCAL_POSITIONS = {
     "assets/art-christ.jpg": "right 24%",
     "assets/art-augustine.jpg": "right 16%",
+    "assets/art-aquinas.jpg": "right 18%",
+    "assets/art-caecilia.jpg": "right 18%",
     "assets/art-mary.jpg": "right 30%",
     "assets/art-archangel.jpg": "right 24%",
     "assets/art-calvary.jpg": "right 36%",
@@ -200,7 +207,10 @@
         link.rel = "stylesheet";
         document.head.appendChild(link);
       }
-      link.href = opts.cssHref;
+      if (link.getAttribute("data-href") !== opts.cssHref) {
+        link.setAttribute("data-href", opts.cssHref);
+        link.href = opts.cssHref;
+      }
     } else {
       var existing = document.getElementById("ttm-theme-extra-css");
       if (existing && existing.parentNode) existing.parentNode.removeChild(existing);

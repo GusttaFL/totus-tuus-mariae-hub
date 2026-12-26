@@ -48,8 +48,23 @@ function syncPlugin(pluginName) {
 }
 
 var target = process.argv[2] || "augustinus";
-if (!/^[a-z0-9._-]+$/i.test(target) || target.indexOf("..") !== -1) {
-  console.error("Nome de plugin inválido.");
-  process.exit(1);
+if (target === "--all") {
+  var pluginsRoot = path.join(ROOT, "plugins");
+  var dirs = fs.readdirSync(pluginsRoot);
+  var synced = 0;
+  for (var i = 0; i < dirs.length; i++) {
+    var d = dirs[i];
+    if (!/^[a-z0-9._-]+$/i.test(d) || d.indexOf("..") !== -1) continue;
+    var manifestPath = path.join(pluginsRoot, d, "hub.manifest.json");
+    if (!fs.existsSync(manifestPath)) continue;
+    syncPlugin(d);
+    synced++;
+  }
+  console.log("[sync] Total sincronizado: " + synced + " plugin(s).");
+} else {
+  if (!/^[a-z0-9._-]+$/i.test(target) || target.indexOf("..") !== -1) {
+    console.error("Nome de plugin inválido.");
+    process.exit(1);
+  }
+  syncPlugin(target);
 }
-syncPlugin(target);

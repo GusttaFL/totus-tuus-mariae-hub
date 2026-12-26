@@ -1,8 +1,13 @@
 (function (root, factory) {
+  var api = factory();
   if (typeof module === "object" && module.exports) {
-    module.exports = factory();
-  } else {
-    root.TTMSearch = factory();
+    module.exports = api;
+  }
+  if (root) {
+    root.TTMSearch = api;
+  }
+  if (typeof window !== "undefined") {
+    window.TTMSearch = api;
   }
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   "use strict";

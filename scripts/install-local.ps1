@@ -28,8 +28,10 @@ $TargetDir = Join-Path $ExtRoot $Manifest.id
 
 New-Item -ItemType Directory -Force -Path $ExtRoot | Out-Null
 # Stop running overlay helper cleanly before replacing binary
-Get-Process -Name "AugustinusOverlay" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-Start-Sleep -Milliseconds 300
+if ($PluginName -eq "augustinus") {
+    Get-Process -Name "AugustinusOverlay" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 300
+}
 if (Test-Path $TargetDir) {
     Remove-Item -Recurse -Force $TargetDir
 }
@@ -47,4 +49,4 @@ foreach ($ver in 9..15) {
 
 Write-Output "Instalado em: $TargetDir"
 Write-Output "PlayerDebugMode=1 configurado em HKCU:\Software\Adobe\CSXS.9..15"
-Write-Output "Se o Premiere Pro estiver aberto, reinicie-o para carregar o Augustinus automaticamente."
+Write-Output "Se o Premiere Pro estiver aberto, reinicie-o para carregar o $($Manifest.name) automaticamente."

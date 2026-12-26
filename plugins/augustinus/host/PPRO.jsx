@@ -6,6 +6,8 @@
 $._TTM_AUGUSTINUS = (function () {
     var UNDEAD_KEY = "knights_of_the_editing_table.undead";
     var TICKS_PER_SEC = 254016000000;
+    var applyUndoStack = [];
+    var MAX_APPLY_UNDO = 15;
 
     function ok(data) {
         return JSON.stringify({ ok: true, data: data });
@@ -315,6 +317,150 @@ $._TTM_AUGUSTINUS = (function () {
             if (m === known[i]) return true;
         }
         return d === "Motion" || d === "Opacity" || d === "Time Remapping";
+    }
+
+    function captureIntrinsicParamSnapshot(comp) {
+        var params = [];
+        if (!comp || !comp.properties) return params;
+        var matchName = String(comp.matchName || "");
+        var pCount = getCollectionCount(comp.properties);
+        var seenPropNames = {};
+        for (var p = 0; p < pCount; p++) {
+            var prop = comp.properties[p];
+            if (!prop) continue;
+            var pName = String(prop.displayName || "");
+            if (!pName) continue;
+            // Skip Premiere Pro's internal shadow duplicate "Blend Mode" (= 0 = Color) in AE.ADBE Opacity
+            if (matchName === "AE.ADBE Opacity" && (pName === "Blend Mode" || pName === "Modo de mesclagem")) {
+                if (seenPropNames["Blend Mode"]) continue;
+                seenPropNames["Blend Mode"] = true;
+            }
+            try {
+                var isTV = false;
+                try {
+                    if (typeof prop.isTimeVarying === "function") isTV = Boolean(prop.isTimeVarying());
+                } catch (eTv) { isTV = false; }
+                if (isTV) {
+                    var keys = (typeof prop.getKeys === "function") ? prop.getKeys() : [];
+                    var kfArr = [];
+                    if (keys && keys.length) {
+                        for (var k = 0; k < keys.length; k++) {
+                            var kt = (keys[k] && typeof keys[k].seconds === "number") ? keys[k].seconds : Number(keys[k]);
+                            var kv = (typeof prop.getValueAtKey === "function") ? prop.getValueAtKey(keys[k]) : null;
+                            kfArr.push({ timeSec: kt, value: kv });
+                        }
+                    }
+                    params.push({
+                        name: pName,
+                        propIndex: p,
+                        isTimeVarying: true,
+                        value: null,
+                        keys: kfArr
+                    });
+                } else {
+                    var val = (typeof prop.getValue === "function") ? prop.getValue() : null;
+                    params.push({
+                        name: pName,
+                        propIndex: p,
+                        isTimeVarying: false,
+                        value: val,
+                        keys: []
+                    });
+                }
+            } catch (eSnap) {}
+        }
+        return params;
+    }
+
+    function captureClipUndoRecord(clip, seq, knownTrackIdx) {
+        if (!clip || !seq) return null;
+        var isAudio = isAudioTrackItem(clip);
+        var trackIdx = (typeof knownTrackIdx === "number" && knownTrackIdx >= 0) ? knownTrackIdx : findDomClipTrackIndex(clip, seq, isAudio);
+        var nodeId = "";
+        try { nodeId = String(clip.nodeId || ""); } catch (e0) {}
+        var startTicks = "";
+        var endTicks = "";
+        try { startTicks = String(clip.start.ticks); } catch (e1) {}
+        try { endTicks = String(clip.end.ticks); } catch (e2) {}
+        var seqId = "";
+        try { seqId = seq.sequenceID ? String(seq.sequenceID) : ""; } catch (e3) {}
+        var compCount = clip.components ? getCollectionCount(clip.components) : 0;
+        var matchNames = [];
+        var intrinsicSnaps = [];
+        for (var i = 0; i < compCount; i++) {
+            var comp = clip.components[i];
+            if (!comp) continue;
+            var mn = String(comp.matchName || "");
+            var dn = String(comp.displayName || mn);
+            matchNames.push(mn);
+            if (isIntrinsicComponent(mn, dn)) {
+                intrinsicSnaps.push({
+                    matchName: mn,
+                    displayName: dn,
+                    params: captureIntrinsicParamSnapshot(comp)
+                });
+            }
+        }
+        return {
+            seqId: seqId,
+            seqName: String(seq.name || ""),
+            trackIndex: trackIdx,
+            isAudio: isAudio,
+            nodeId: nodeId,
+            startTicks: startTicks,
+            endTicks: endTicks,
+            clipName: String(clip.name || ""),
+            prevComponentCount: compCount,
+            prevComponentMatchNames: matchNames,
+            intrinsicSnapshots: intrinsicSnaps
+        };
+    }
+
+    function findClipOnDomTrack(tr, nodeId, startTicks, endTicks) {
+        if (!tr || !tr.clips) return null;
+        var numClips = getCollectionCount(tr.clips);
+        for (var c = 0; c < numClips; c++) {
+            var item = tr.clips[c];
+            if (!item) continue;
+            if (nodeId) {
+                try {
+                    if (String(item.nodeId || "") === nodeId) return item;
+                } catch (eN) {}
+            }
+            if (startTicks && endTicks) {
+                try {
+                    if (String(item.start.ticks) === startTicks && String(item.end.ticks) === endTicks) {
+                        return item;
+                    }
+                } catch (eT) {}
+            }
+        }
+        return null;
+    }
+
+    function findClipFromUndoRecord(seq, rec) {
+        if (!seq || !rec) return null;
+        var tracks = rec.isAudio ? seq.audioTracks : seq.videoTracks;
+        if (!tracks) return null;
+        var numTracks = getTrackCount(tracks);
+        if (typeof rec.trackIndex === "number" && rec.trackIndex >= 0 && rec.trackIndex < numTracks) {
+            var hit = findClipOnDomTrack(tracks[rec.trackIndex], rec.nodeId, rec.startTicks, rec.endTicks);
+            if (hit) return hit;
+        }
+        for (var t = 0; t < numTracks; t++) {
+            if (t === rec.trackIndex) continue;
+            var hit2 = findClipOnDomTrack(tracks[t], rec.nodeId, rec.startTicks, rec.endTicks);
+            if (hit2) return hit2;
+        }
+        return null;
+    }
+
+    function pushApplyUndoEntry(entry) {
+        if (!entry) return;
+        applyUndoStack.push(entry);
+        while (applyUndoStack.length > MAX_APPLY_UNDO) {
+            applyUndoStack.shift();
+        }
     }
 
     function getCollectionCount(col) {
@@ -774,6 +920,59 @@ $._TTM_AUGUSTINUS = (function () {
         return null;
     }
 
+    function findUnusedProperty(comp, spec, usedPropIndices) {
+        if (!comp || !comp.properties || !spec || !spec.name) return null;
+        var pCount = getCollectionCount(comp.properties);
+        var specName = String(spec.name);
+        var aliases = PROP_LOCALE_ALIASES[specName] || [];
+
+        function nameMatches(pn) {
+            if (pn === specName) return true;
+            for (var a = 0; a < aliases.length; a++) {
+                if (pn === aliases[a]) return true;
+            }
+            return false;
+        }
+
+        if (typeof spec.propIndex === "number" && Math.floor(spec.propIndex) === spec.propIndex && spec.propIndex >= 0 && spec.propIndex < pCount) {
+            var kIdx = String(spec.propIndex);
+            if (!usedPropIndices[kIdx]) {
+                var pAt = comp.properties[spec.propIndex];
+                if (pAt && nameMatches(String(pAt.displayName || ""))) {
+                    usedPropIndices[kIdx] = true;
+                    return pAt;
+                }
+            }
+        }
+
+        for (var i = 0; i < pCount; i++) {
+            var ki = String(i);
+            if (usedPropIndices[ki]) continue;
+            var prop = comp.properties[i];
+            if (prop && nameMatches(String(prop.displayName || ""))) {
+                usedPropIndices[ki] = true;
+                return prop;
+            }
+        }
+        return null;
+    }
+
+    function isDefaultParamValue(pName, val) {
+        if (pName === "Opacity" || pName === "Opacidade") return Number(val) === 100;
+        if (pName === "Blend Mode" || pName === "Modo de mesclagem") return Number(val) === 18;
+        if (pName === "Scale" || pName === "Escala" || pName === "Scale Height" || pName === "Scale Width") return Number(val) === 100;
+        if (pName === "Uniform Scale" || pName === "Escala uniforme") return Boolean(val) === true;
+        if (pName === "Rotation" || pName === "Rotação" || pName === "Rotacao") return Number(val) === 0;
+        if (pName === "Anti-flicker Filter") return Number(val) === 0;
+        if (pName === "Crop Left" || pName === "Crop Top" || pName === "Crop Right" || pName === "Crop Bottom") return Number(val) === 0;
+        if (pName === "Position" || pName === "Posição" || pName === "Anchor Point" || pName === "Ponto de ancoragem") {
+            if (val && typeof val === "object" && val.length >= 2) {
+                return Math.abs(Number(val[0]) - 0.5) < 0.0001 && Math.abs(Number(val[1]) - 0.5) < 0.0001;
+            }
+        }
+        return false;
+    }
+
     function applyComponentParams(comp, params, clip, anchorMode, seq) {
         var applied = 0;
         var skipped = 0;
@@ -802,11 +1001,39 @@ $._TTM_AUGUSTINUS = (function () {
         if (clipDurationSec <= 0) clipDurationSec = 1;
         var frameDur = seq ? getFrameDurationSec(seq) : (1 / 60);
 
+        // Order "Uniform Scale" BEFORE Scale / Scale Width / Scale Height so non-uniform keyframes unlock cleanly
+        var orderedParams = [];
+        var otherParams = [];
+        for (var op = 0; op < params.length; op++) {
+            var sp0 = params[op];
+            if (sp0 && (sp0.name === "Uniform Scale" || sp0.name === "Escala uniforme")) {
+                orderedParams.push(sp0);
+            } else {
+                otherParams.push(sp0);
+            }
+        }
+        for (var op2 = 0; op2 < otherParams.length; op2++) {
+            orderedParams.push(otherParams[op2]);
+        }
+
         // Queue all writes and flush updateUI=true ONLY on the very last write to avoid N synchronous redraws
         var pendingWrites = [];
-        for (var p = 0; p < params.length; p++) {
-            var spec = params[p];
-            var targetProp = findPropertyByExactOrAlias(comp, spec.name);
+        var usedPropIndices = {};
+        var blendModeApplied = false;
+        var compMatchName = String(comp.matchName || "");
+
+        for (var p = 0; p < orderedParams.length; p++) {
+            var spec = orderedParams[p];
+            if (!spec || !spec.name) continue;
+            // Legacy preset protection: Premiere exposes a duplicate shadow "Blend Mode" (= 0 = Color) in AE.ADBE Opacity
+            if (compMatchName === "AE.ADBE Opacity" && (spec.name === "Blend Mode" || spec.name === "Modo de mesclagem")) {
+                if (blendModeApplied) {
+                    skipped++;
+                    continue;
+                }
+                blendModeApplied = true;
+            }
+            var targetProp = findUnusedProperty(comp, spec, usedPropIndices);
             if (!targetProp) {
                 skipped++;
                 continue;
@@ -934,17 +1161,31 @@ $._TTM_AUGUSTINUS = (function () {
             undoStart();
             var appliedCount = 0;
             var errors = [];
+            var undoRecords = [];
             for (var i = 0; i < clips.length; i++) {
                 var clip = clips[i];
                 if (isAudio !== isAudioTrackItem(clip)) continue;
+                var uRec = captureClipUndoRecord(clip, seq, -1);
                 var r = applyEffectInternal(seq, clip, payload.matchName, payload.displayName || payload.name, isAudio);
-                if (r.ok) appliedCount++;
-                else errors.push(r.error);
+                if (r.ok) {
+                    appliedCount++;
+                    if (uRec) undoRecords.push(uRec);
+                } else {
+                    errors.push(r.error);
+                }
             }
             undoEnd();
 
             if (appliedCount === 0) {
                 return fail(errors.length ? errors[0] : "Nenhum clipe compatível selecionado.");
+            }
+            if (undoRecords.length > 0) {
+                pushApplyUndoEntry({
+                    kind: "effect",
+                    name: payload.displayName || payload.name || payload.matchName || "Efeito",
+                    clipRecords: undoRecords,
+                    placedAdjRecords: []
+                });
             }
             return ok({ appliedCount: appliedCount, name: payload.displayName || payload.name || payload.matchName });
         } catch (e) {
@@ -1014,8 +1255,17 @@ $._TTM_AUGUSTINUS = (function () {
             }
             var clipIn = clip.inPoint.seconds;
             var clipOut = clip.outPoint.seconds;
-            var duration = clipOut - clipIn;
-            if (duration <= 0) duration = 1;
+            var timelineDur = 0;
+            try { timelineDur = Number(clip.end.seconds) - Number(clip.start.seconds); } catch (eTdCap) {}
+            var isAdjCap = false;
+            try {
+                if (typeof clip.isAdjustmentLayer === "function" && clip.isAdjustmentLayer()) isAdjCap = true;
+            } catch (eAdjCap) {}
+            if (!isAdjCap && clip.isAdjustmentLayerClip) isAdjCap = true;
+            if (!isAdjCap && clipIn >= 3599) isAdjCap = true;
+
+            var duration = (isAdjCap && timelineDur > 0) ? timelineDur : (clipOut - clipIn);
+            if (duration <= 0) duration = timelineDur > 0 ? timelineDur : 1;
 
             var components = [];
             var unsupportedProps = [];
@@ -1029,10 +1279,16 @@ $._TTM_AUGUSTINUS = (function () {
                 if (isLumetri) hasComplex = true;
 
                 var params = [];
+                var seenPropNames = {};
                 for (var p = 0; p < comp.properties.numItems; p++) {
                     var prop = comp.properties[p];
                     var pName = String(prop.displayName || "");
                     if (!pName) continue;
+                    // Skip Premiere Pro's internal shadow duplicate "Blend Mode" (= 0 = Color) in AE.ADBE Opacity
+                    if (matchName === "AE.ADBE Opacity" && (pName === "Blend Mode" || pName === "Modo de mesclagem")) {
+                        if (seenPropNames["Blend Mode"]) continue;
+                        seenPropNames["Blend Mode"] = true;
+                    }
                     try {
                         var isTV = false;
                         try { isTV = prop.isTimeVarying(); } catch (eTv) { isTV = false; }
@@ -1043,7 +1299,7 @@ $._TTM_AUGUSTINUS = (function () {
                                 for (var k = 0; k < keys.length; k++) {
                                     var kt = keys[k].seconds;
                                     var offsetIn = kt - clipIn;
-                                    var offsetOut = clipOut - kt;
+                                    var offsetOut = (clipIn + duration) - kt;
                                     var ratio = offsetIn / duration;
                                     kfArr.push({
                                         offsetFromIn: offsetIn,
@@ -1053,15 +1309,10 @@ $._TTM_AUGUSTINUS = (function () {
                                     });
                                 }
                             }
-                            params.push({ name: pName, value: null, keyframes: kfArr });
+                            params.push({ name: pName, propIndex: p, value: null, keyframes: kfArr, isDefault: false });
                         } else {
                             var v = prop.getValue();
-                            if (typeof v === "object" && v !== null) {
-                                // Color / Point arrays serialized safely
-                                params.push({ name: pName, value: v, keyframes: [] });
-                            } else {
-                                params.push({ name: pName, value: v, keyframes: [] });
-                            }
+                            params.push({ name: pName, propIndex: p, value: v, keyframes: [], isDefault: isDefaultParamValue(pName, v) });
                         }
                     } catch (eProp) {
                         unsupportedProps.push(displayName + " > " + pName);
@@ -1072,6 +1323,7 @@ $._TTM_AUGUSTINUS = (function () {
                     mediaType: isAudioTrackItem(clip) ? "audio" : "video",
                     matchName: matchName,
                     displayName: displayName,
+                    isIntrinsic: isIntrinsicComponent(matchName),
                     params: params
                 });
             }
@@ -1099,6 +1351,12 @@ $._TTM_AUGUSTINUS = (function () {
             var components = preset.components || [];
             if (components.length === 0) return fail("Preset sem componentes.");
 
+            var undoRecords = [];
+            for (var ur = 0; ur < clips.length; ur++) {
+                var cr = captureClipUndoRecord(clips[ur], seq, -1);
+                if (cr) undoRecords.push(cr);
+            }
+
             undoStart();
             var res;
             try {
@@ -1108,6 +1366,14 @@ $._TTM_AUGUSTINUS = (function () {
             }
             if (res.appliedEffects === 0 && res.appliedParams === 0) {
                 return fail(res.errors.length ? res.errors[0] : "Nenhum efeito ou parâmetro compatível pôde ser aplicado nos clipes selecionados.");
+            }
+            if (undoRecords.length > 0) {
+                pushApplyUndoEntry({
+                    kind: "preset",
+                    name: preset.name || "Preset",
+                    clipRecords: undoRecords,
+                    placedAdjRecords: []
+                });
             }
             return ok({ appliedEffects: res.appliedEffects, appliedParams: res.appliedParams, name: preset.name || "Preset" });
         } catch (e) {
@@ -1190,10 +1456,16 @@ $._TTM_AUGUSTINUS = (function () {
             }
 
             var placedAdjClips = [];
+            var placedAdjRecords = [];
             var videoTargetTracks = [];
             var videoTargets = selectedVideoClips;
             var audioTargets = selectedAudioClips;
             var executed = 0;
+            var macroUndoRecords = [];
+            for (var mur = 0; mur < clips.length; mur++) {
+                var mcr = captureClipUndoRecord(clips[mur], seq, -1);
+                if (mcr) macroUndoRecords.push(mcr);
+            }
 
             undoStart();
             try {
@@ -1272,6 +1544,19 @@ $._TTM_AUGUSTINUS = (function () {
                         if (pRes.ok) {
                             placedAdjClips.push(pRes.clip);
                             videoTargetTracks.push(pRes.trackIndex);
+                            var adjNodeId = "";
+                            var adjStartTicks = "";
+                            var adjEndTicks = "";
+                            try { adjNodeId = String(pRes.clip.nodeId || ""); } catch (eAn) {}
+                            try { adjStartTicks = String(pRes.clip.start.ticks); } catch (eAs) {}
+                            try { adjEndTicks = String(pRes.clip.end.ticks); } catch (eAe) {}
+                            placedAdjRecords.push({
+                                trackIndex: pRes.trackIndex,
+                                isAudio: false,
+                                nodeId: adjNodeId,
+                                startTicks: adjStartTicks,
+                                endTicks: adjEndTicks
+                            });
                         } else if (!firstPlaceError) {
                             firstPlaceError = pRes.error;
                             if (placedAdjClips.length > 0) warnings.push(pRes.error);
@@ -1412,6 +1697,14 @@ $._TTM_AUGUSTINUS = (function () {
             if (executed === 0 && placedAdjClips.length === 0) {
                 return fail(warnings.length ? warnings[0] : "Nenhuma etapa compatível foi executada na macro.");
             }
+            if (macroUndoRecords.length > 0 || placedAdjRecords.length > 0) {
+                pushApplyUndoEntry({
+                    kind: "macro",
+                    name: macro.name || "Macro",
+                    clipRecords: macroUndoRecords,
+                    placedAdjRecords: placedAdjRecords
+                });
+            }
             return ok({
                 executedSteps: executed,
                 placedAdjustmentLayers: placedAdjClips.length,
@@ -1535,6 +1828,143 @@ $._TTM_AUGUSTINUS = (function () {
         });
     }
 
+    function undoLastApply() {
+        try {
+            var seq = getActiveSequence();
+            if (!seq) return fail("Nenhuma sequência ativa.");
+            if (applyUndoStack.length === 0) {
+                return fail("Nenhuma ação recente do Augustinus para desfazer.");
+            }
+            var entry = applyUndoStack.pop();
+            var restoredClips = 0;
+            var removedEffects = 0;
+            var removedLayers = 0;
+
+            undoStart();
+            try {
+                // Step A: Remove Adjustment Layers placed by macro
+                var adjRecs = entry.placedAdjRecords || [];
+                for (var ai = 0; ai < adjRecs.length; ai++) {
+                    var aRec = adjRecs[ai];
+                    var adjClip = findClipFromUndoRecord(seq, aRec);
+                    if (adjClip && typeof adjClip.remove === "function") {
+                        try {
+                            adjClip.remove(false, false);
+                            removedLayers++;
+                        } catch (eRemAdj) {}
+                    }
+                }
+
+                // Step B: Restore modified clips (remove newly added effects + restore intrinsic params/keyframes)
+                var cRecs = entry.clipRecords || [];
+                for (var ci = 0; ci < cRecs.length; ci++) {
+                    var rec = cRecs[ci];
+                    var domClip = findClipFromUndoRecord(seq, rec);
+                    if (!domClip) continue;
+
+                    // Remove newly added components beyond prevComponentCount via QE DOM
+                    var curCompCount = domClip.components ? getCollectionCount(domClip.components) : 0;
+                    if (curCompCount > rec.prevComponentCount) {
+                        var qeClip = findMatchingQeClip(domClip, seq, rec.trackIndex);
+                        if (qeClip && typeof qeClip.getComponentAt === "function") {
+                            var qeCount = (typeof qeClip.numComponents === "number") ? qeClip.numComponents : curCompCount;
+                            for (var qci = qeCount - 1; qci >= rec.prevComponentCount; qci--) {
+                                try {
+                                    var qc = qeClip.getComponentAt(qci);
+                                    if (qc && typeof qc.remove === "function") {
+                                        qc.remove();
+                                        removedEffects++;
+                                    }
+                                } catch (eRemComp) {}
+                            }
+                        }
+                    }
+
+                    // Restore intrinsic component parameters & keyframes
+                    var snaps = rec.intrinsicSnapshots || [];
+                    for (var si = 0; si < snaps.length; si++) {
+                        var snap = snaps[si];
+                        var comp = findComponentByNameOrMatch(domClip, snap.matchName, snap.displayName);
+                        if (!comp || !comp.properties || !snap.params) continue;
+
+                        // Order Uniform Scale BEFORE Scale / Scale Width / Scale Height
+                        var orderedSnaps = [];
+                        var otherSnaps = [];
+                        for (var sp0 = 0; sp0 < snap.params.length; sp0++) {
+                            var ps0 = snap.params[sp0];
+                            if (ps0 && (ps0.name === "Uniform Scale" || ps0.name === "Escala uniforme")) {
+                                orderedSnaps.push(ps0);
+                            } else {
+                                otherSnaps.push(ps0);
+                            }
+                        }
+                        for (var sp1 = 0; sp1 < otherSnaps.length; sp1++) {
+                            orderedSnaps.push(otherSnaps[sp1]);
+                        }
+
+                        var usedPropIndices = {};
+                        var blendModeApplied = false;
+                        var pendingWrites = [];
+                        var compMatch = String(comp.matchName || "");
+
+                        for (var pi = 0; pi < orderedSnaps.length; pi++) {
+                            var pSnap = orderedSnaps[pi];
+                            if (!pSnap || !pSnap.name) continue;
+                            if (compMatch === "AE.ADBE Opacity" && (pSnap.name === "Blend Mode" || pSnap.name === "Modo de mesclagem")) {
+                                if (blendModeApplied) continue;
+                                blendModeApplied = true;
+                            }
+                            var targetProp = findUnusedProperty(comp, pSnap, usedPropIndices);
+                            if (!targetProp) continue;
+                            pendingWrites.push({ prop: targetProp, snap: pSnap });
+                        }
+
+                        for (var wi = 0; wi < pendingWrites.length; wi++) {
+                            var item = pendingWrites[wi];
+                            var isLastProp = (wi === pendingWrites.length - 1);
+                            var tProp = item.prop;
+                            var ps = item.snap;
+                            try {
+                                if (!ps.isTimeVarying) {
+                                    if (typeof tProp.isTimeVarying === "function" && tProp.isTimeVarying() && typeof tProp.setTimeVarying === "function") {
+                                        tProp.setTimeVarying(false);
+                                    }
+                                    if (typeof tProp.setValue === "function") {
+                                        tProp.setValue(ps.value, isLastProp);
+                                    }
+                                } else {
+                                    if (typeof tProp.setTimeVarying === "function") {
+                                        tProp.setTimeVarying(false);
+                                        tProp.setTimeVarying(true);
+                                    }
+                                    var keys = ps.keys || [];
+                                    for (var ki = 0; ki < keys.length; ki++) {
+                                        var isLastWrite = isLastProp && (ki === keys.length - 1);
+                                        tProp.addKey(keys[ki].timeSec);
+                                        tProp.setValueAtKey(keys[ki].timeSec, keys[ki].value, isLastWrite);
+                                    }
+                                }
+                            } catch (eRest) {}
+                        }
+                    }
+                    restoredClips++;
+                }
+            } finally {
+                undoEnd();
+            }
+
+            return ok({
+                undoneName: entry.name || "Ação",
+                restoredClips: restoredClips,
+                removedEffects: removedEffects,
+                removedLayers: removedLayers,
+                remainingUndoCount: applyUndoStack.length
+            });
+        } catch (e) {
+            return fail(e.message);
+        }
+    }
+
     return {
         ping: ping,
         getCatalog: getCatalog,
@@ -1544,6 +1974,7 @@ $._TTM_AUGUSTINUS = (function () {
         captureClipPreset: captureClipPreset,
         applyPreset: applyPreset,
         runMacro: runMacro,
+        undoLastApply: undoLastApply,
         exportSnapshot: exportSnapshot
     };
 })();

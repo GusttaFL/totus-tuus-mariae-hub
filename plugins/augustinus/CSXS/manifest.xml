@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8" standalone="no"?>
-<ExtensionManifest Version="7.0" ExtensionBundleId="com.totustuusmariae.augustinus" ExtensionBundleVersion="1.0.0" ExtensionBundleName="Augustinus"
+<ExtensionManifest Version="7.0" ExtensionBundleId="com.totustuusmariae.augustinus" ExtensionBundleVersion="1.1.0" ExtensionBundleName="Augustinus"
     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
     <ExtensionList>
-        <Extension Id="com.totustuusmariae.augustinus.bg" Version="1.0.0"/>
-        <Extension Id="com.totustuusmariae.augustinus.panel" Version="1.0.0"/>
+        <Extension Id="com.totustuusmariae.augustinus.bg" Version="1.1.0"/>
+        <Extension Id="com.totustuusmariae.augustinus.panel" Version="1.1.0"/>
     </ExtensionList>
     <ExecutionEnvironment>
         <HostList>

@@ -2,11 +2,11 @@
   "id": "com.totustuusmariae.augustinus",
   "hub": "Totus Tuus Mariae",
   "name": "Augustinus",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "kind": "cep-overlay",
   "minPremiere": "24.0",
   "hostApps": ["PPRO"],
-  "description": "Console flutuante (Ctrl+Espaço) com 5 bancos de 9 slots rápidos, presets próprios, importação .prfpset, macros e snapshot com importação automática.",
+  "description": "Console flutuante (Ctrl+Espaço) com até 100 slots dinâmicos, Atalhos globais de teclado/mouse, Meus Presets modulares, lixeira reversível, Ctrl+Z no Premiere, UI Clean com barra de título temática e snapshot com auto-import.",
   "entry": {
     "cepManifest": "CSXS/manifest.xml",
     "overlayBinary": "bin/AugustinusOverlay.exe",

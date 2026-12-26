@@ -75,12 +75,14 @@ test("theme-engine: validates all 4 native themes, 6 assets each, and safe paths
   var expectedAssets = [
     "art-christ.jpg",
     "art-augustine.jpg",
+    "art-aquinas.jpg",
+    "art-caecilia.jpg",
     "art-archangel.jpg",
     "art-mary.jpg",
     "art-calvary.jpg",
     "art-tracery.jpg"
   ];
-  ["christ-is-king", "christ-is-king-aurum", "gothic-relic"].forEach(function (id) {
+  ["christ-is-king", "christ-is-king-aurum", "caecilia-rubric", "cathedral-vitral", "gothic-relic"].forEach(function (id) {
     var dir = path.join(themesBase, id);
     var json = JSON.parse(fs.readFileSync(path.join(dir, "theme.json"), "utf8"));
     assert.equal(json.id, id);
@@ -88,6 +90,11 @@ test("theme-engine: validates all 4 native themes, 6 assets each, and safe paths
       assert.ok(fs.existsSync(path.join(dir, "assets", fileName)), "missing asset " + fileName + " in " + id);
     });
   });
+
+  var rubric = JSON.parse(fs.readFileSync(path.join(themesBase, "caecilia-rubric", "theme.json"), "utf8"));
+  var vitral = JSON.parse(fs.readFileSync(path.join(themesBase, "cathedral-vitral", "theme.json"), "utf8"));
+  assert.equal(rubric.tokens.accent, "#c9485b");
+  assert.equal(vitral.tokens.accent, "#36b88c");
 
   var cik = JSON.parse(fs.readFileSync(path.join(themesBase, "christ-is-king", "theme.json"), "utf8"));
   var aurum = JSON.parse(fs.readFileSync(path.join(themesBase, "christ-is-king-aurum", "theme.json"), "utf8"));

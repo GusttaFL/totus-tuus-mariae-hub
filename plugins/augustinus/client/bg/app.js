@@ -91,6 +91,45 @@
     var serverHandle = null;
     var runtimeInfo = null;
     var hostLoadedChecked = false;
+    var undoArmedCount = 0;
+
+    function getVisiblePremierePresets(pproPresets) {
+      var list = (pproPresets && Array.isArray(pproPresets.summaryItems)) ? pproPresets.summaryItems : [];
+      var cfg = STORAGE.getConfig() || {};
+      var hidden = Array.isArray(cfg.hiddenPremierePresets) ? cfg.hiddenPremierePresets : [];
+      if (!hidden.length) {
+        return { visible: list, hiddenCount: 0 };
+      }
+      var hiddenMap = {};
+      for (var hi = 0; hi < hidden.length; hi++) {
+        hiddenMap[String(hidden[hi])] = true;
+      }
+      var visible = [];
+      var hiddenCount = 0;
+      for (var i = 0; i < list.length; i++) {
+        var item = list[i];
+        if (!item) continue;
+        if (hiddenMap[String(item.id || "")] || hiddenMap[String(item.name || "")]) {
+          hiddenCount++;
+        } else {
+          visible.push(item);
+        }
+      }
+      return { visible: visible, hiddenCount: hiddenCount };
+    }
+
+    function wrapApplyForUndo(promise) {
+      return Promise.resolve(promise).then(function (res) {
+        if (res && res.ok) {
+          undoArmedCount = Math.min(15, undoArmedCount + 1);
+          var curCfg = STORAGE.getConfig() || {};
+          if (curCfg.smartPremiereUndo !== false) {
+            notifyOverlay("ARM_UNDO");
+          }
+        }
+        return res;
+      });
+    }
 
     function escapeExtendScriptPath(p) {
       return String(p || "").replace(/\\/g, "/").replace(/"/g, "\\\"");
@@ -214,16 +253,30 @@
       return out;
     }
 
+    var builtInThemesCache = null;
+    var userThemesCache = { items: [], checkedAtMs: 0 };
+    var USER_THEMES_TTL_MS = 5000;
+    var liveLabelsCache = { labels: null, source: "default", checkedAtMs: 0 };
+    var LIVE_LABELS_TTL_MS = 10000;
+
     function getThemesPayload() {
-      var builtIn = listThemesFromDir(builtInThemesDir, "builtin");
-      var user = listThemesFromDir(STORAGE.userThemesDir, "user");
+      if (!builtInThemesCache) {
+        builtInThemesCache = listThemesFromDir(builtInThemesDir, "builtin");
+      }
+      var now = Date.now();
+      if ((now - userThemesCache.checkedAtMs) >= USER_THEMES_TTL_MS) {
+        userThemesCache = {
+          items: listThemesFromDir(STORAGE.userThemesDir, "user"),
+          checkedAtMs: now
+        };
+      }
       var hubCfg = STORAGE.getHubConfig();
       return {
         ok: true,
         activeTheme: hubCfg.activeTheme || "christ-is-king",
         themeOverrides: hubCfg.themeOverrides || {},
         userThemesDir: STORAGE.userThemesDir,
-        themes: builtIn.concat(user)
+        themes: builtInThemesCache.concat(userThemesCache.items)
       };
     }
 
@@ -294,7 +347,10 @@
           onlyWhenPremiereFocused: cfg.onlyWhenPremiereFocused !== false,
           positionMode: cfg.positionMode || "cursor",
           overlayWidth: typeof cfg.overlayWidth === "number" ? cfg.overlayWidth : 612,
-          startVisible: false
+          startVisible: false,
+          keepManagerOnTop: cfg.keepManagerOnTop !== false,
+          smartPremiereUndo: cfg.smartPremiereUndo !== false,
+          keybinds: STORAGE.getKeybinds()
         };
 
         var childEnv = core.sanitizeChildEnv(process.env);
@@ -550,12 +606,33 @@
       return premierePrefsLabelsCache;
     }
 
+    function getCachedLabelsFast() {
+      if (liveLabelsCache.labels && Array.isArray(liveLabelsCache.labels) && liveLabelsCache.labels.length === 16) {
+        return { ok: true, labels: liveLabelsCache.labels, source: liveLabelsCache.source };
+      }
+      var disk = loadPremierePrefsLabelsFromDisk(false);
+      if (disk && disk.foundCount > 0 && Array.isArray(disk.labels)) {
+        return { ok: true, labels: disk.labels, source: "prefs_file" };
+      }
+      return { ok: true, labels: core.DEFAULT_PREMIERE_LABELS, source: "default" };
+    }
+
     function loadPremiereLabels(forceReload) {
+      var now = Date.now();
+      if (!forceReload && liveLabelsCache.labels && (now - liveLabelsCache.checkedAtMs) < LIVE_LABELS_TTL_MS) {
+        return Promise.resolve({
+          ok: true,
+          labels: liveLabelsCache.labels,
+          source: liveLabelsCache.source,
+          updatedAt: new Date(liveLabelsCache.checkedAtMs).toISOString()
+        });
+      }
       var disk = loadPremierePrefsLabelsFromDisk(Boolean(forceReload));
       return evalHostFunction("getLabelColors").then(function (liveRes) {
         var normalized;
         if (liveRes && liveRes.ok && liveRes.data && liveRes.data.foundCount > 0 && Array.isArray(liveRes.data.labels)) {
           normalized = core.normalizeLabelList(liveRes.data.labels, disk.labels || core.DEFAULT_PREMIERE_LABELS, "premiere_live");
+          liveLabelsCache = { labels: normalized.labels, source: normalized.source, checkedAtMs: Date.now() };
         } else if (disk && disk.foundCount > 0 && Array.isArray(disk.labels)) {
           normalized = core.normalizeLabelList(disk.labels, core.DEFAULT_PREMIERE_LABELS, "prefs_file");
         } else {
@@ -648,12 +725,44 @@
 
     function buildRoutes() {
       return {
+        "GET /api/bootstrap": function () {
+          var pproPresets = loadPremiereUserPresets(false);
+          var vis = getVisiblePremierePresets(pproPresets);
+          var fastLabels = getCachedLabelsFast();
+          return {
+            ok: true,
+            health: {
+              ok: true,
+              pluginId: PLUGIN_ID,
+              version: "1.1.0",
+              port: runtimeInfo ? runtimeInfo.port : 0,
+              overlayStatus: overlayStatus,
+              catalogCount: cachedCatalog.totalCount,
+              host: null,
+              hubPlugins: HUB_BUS.listPlugins().length,
+              cached: true
+            },
+            slots: STORAGE.getSlots(),
+            catalog: cachedCatalog,
+            premierePresets: vis.visible,
+            hiddenPremiereCount: vis.hiddenCount,
+            undoArmedCount: undoArmedCount,
+            externalCommands: HUB_BUS.listExternalCommands(),
+            presets: STORAGE.getPresets(),
+            macros: STORAGE.getMacros(),
+            config: STORAGE.getConfig(),
+            hubConfig: STORAGE.getHubConfig(),
+            themes: getThemesPayload(),
+            labels: fastLabels,
+            keybinds: STORAGE.getKeybinds()
+          };
+        },
         "GET /api/health": function () {
           return evalHostFunction("ping").then(function (pingRes) {
             return {
               ok: true,
               pluginId: PLUGIN_ID,
-              version: "1.0.0",
+              version: "1.1.0",
               port: runtimeInfo ? runtimeInfo.port : 0,
               overlayStatus: overlayStatus,
               catalogCount: cachedCatalog.totalCount,
@@ -664,10 +773,12 @@
         },
         "GET /api/catalog": function () {
           var pproPresets = loadPremiereUserPresets(false);
+          var vis = getVisiblePremierePresets(pproPresets);
           return {
             ok: true,
             catalog: cachedCatalog,
-            premierePresets: pproPresets.summaryItems || [],
+            premierePresets: vis.visible,
+            hiddenPremiereCount: vis.hiddenCount,
             externalCommands: HUB_BUS.listExternalCommands()
           };
         },
@@ -700,7 +811,27 @@
             throw cfgErr;
           }
           STORAGE.saveConfig(checked.value);
+          notifyOverlay("RELOAD_CONFIG");
           return { ok: true, config: checked.value };
+        },
+        "POST /api/presets/hidden": function (ctx) {
+          var current = STORAGE.getConfig();
+          var checked = core.validatePluginConfig({ hiddenPremierePresets: ctx.body.hiddenPremierePresets }, current);
+          if (!checked.ok) {
+            var hidErr = new Error(checked.error);
+            hidErr.statusCode = 400;
+            throw hidErr;
+          }
+          STORAGE.saveConfig(checked.value);
+          notifyOverlay("RELOAD");
+          var pproPresets = loadPremiereUserPresets(false);
+          var vis = getVisiblePremierePresets(pproPresets);
+          return {
+            ok: true,
+            hiddenPremierePresets: checked.value.hiddenPremierePresets,
+            premierePresets: vis.visible,
+            hiddenPremiereCount: vis.hiddenCount
+          };
         },
         "GET /api/slots": function () {
           return { ok: true, slots: STORAGE.getSlots() };
@@ -727,26 +858,119 @@
           notifyOverlay("RELOAD");
           return { ok: true, presets: STORAGE.getPresets() };
         },
+        "GET /api/keybinds": function () {
+          return { ok: true, keybinds: STORAGE.getKeybinds() };
+        },
+        "POST /api/keybinds": function (ctx) {
+          var checked = core.validateKeybinds(ctx.body);
+          if (!checked.ok) {
+            var kbErr = new Error(checked.error);
+            kbErr.statusCode = 400;
+            throw kbErr;
+          }
+          STORAGE.saveKeybinds(checked.value);
+          notifyOverlay("RELOAD_KEYBINDS");
+          return { ok: true, keybinds: STORAGE.getKeybinds() };
+        },
         "POST /api/preset/capture": function (ctx) {
+          function maybeAssignSlot(savedPreset) {
+            var assign = ctx.body.assignSlot;
+            if (!assign || typeof assign !== "object") return { slotAssigned: false };
+            var bIdx = Number(assign.bankIndex);
+            var sIdx = Number(assign.slotIndex);
+            var curSlots = STORAGE.getSlots();
+            if (!curSlots || !Array.isArray(curSlots.banks) || isNaN(bIdx) || isNaN(sIdx) || !curSlots.banks[bIdx] || !curSlots.banks[bIdx].slots[sIdx]) {
+              return { slotAssigned: false, slotError: "Banco ou slot inválido." };
+            }
+            var code = String(assign.code || "").trim().toUpperCase().slice(0, 4);
+            if (!code) {
+              code = (core.suggestSlotCode ? core.suggestSlotCode(savedPreset.name) : savedPreset.name.replace(/[^a-zA-Z0-9]/g, "").toUpperCase().slice(0, 4)) || "PR";
+            }
+            curSlots.banks[bIdx].slots[sIdx] = {
+              code: code,
+              type: "PRESET",
+              mediaType: "video",
+              label: savedPreset.name,
+              targetId: savedPreset.id,
+              bgImage: ""
+            };
+            var slChk = core.validateSlots(curSlots);
+            if (!slChk.ok) {
+              return { slotAssigned: false, slotError: slChk.error };
+            }
+            STORAGE.saveSlots(slChk.value);
+            return { slotAssigned: true, bankIndex: bIdx, slotIndex: sIdx, code: code };
+          }
+
+          function saveModularComponents(name, comps, anchorMode, meta) {
+            if (!Array.isArray(comps) || comps.length === 0) {
+              var emptyCompErr = new Error("Selecione pelo menos 1 efeito/parâmetro para salvar no preset.");
+              emptyCompErr.statusCode = 400;
+              throw emptyCompErr;
+            }
+            var cleanComps = [];
+            for (var ci = 0; ci < comps.length && ci < 100; ci++) {
+              var c = comps[ci];
+              if (!c || typeof c !== "object") continue;
+              var mName = String(c.matchName || "").replace(/\0/g, "").trim();
+              var dName = String(c.displayName || mName).replace(/\0/g, "").trim();
+              if (!mName && !dName) continue;
+              var cParams = Array.isArray(c.params) ? c.params : [];
+              var cleanParams = [];
+              for (var pi = 0; pi < cParams.length && pi < 250; pi++) {
+                var p = cParams[pi];
+                if (!p || typeof p !== "object" || !p.name) continue;
+                var pName = String(p.name).replace(/\0/g, "").trim();
+                if (!pName) continue;
+                var entry = {
+                  name: pName,
+                  value: p.value !== undefined ? p.value : null,
+                  keyframes: Array.isArray(p.keyframes) ? p.keyframes : []
+                };
+                if (typeof p.propIndex === "number" && Math.floor(p.propIndex) === p.propIndex && p.propIndex >= 0) {
+                  entry.propIndex = p.propIndex;
+                }
+                cleanParams.push(entry);
+              }
+              cleanComps.push({
+                mediaType: c.mediaType === "audio" ? "audio" : "video",
+                matchName: mName || dName,
+                displayName: dName || mName,
+                params: cleanParams
+              });
+            }
+            if (cleanComps.length === 0) {
+              var noCleanErr = new Error("Nenhum efeito válido selecionado.");
+              noCleanErr.statusCode = 400;
+              throw noCleanErr;
+            }
+            var current = STORAGE.getPresets();
+            var items = Array.isArray(current.items) ? current.items.slice() : [];
+            var newPreset = {
+              id: "preset-" + Date.now(),
+              source: "clip",
+              name: String(name).replace(/\0/g, "").trim(),
+              anchorMode: anchorMode || "anchor_in",
+              compatibility: (meta && meta.compatibility) || "full",
+              unsupportedProps: (meta && Array.isArray(meta.unsupportedProps)) ? meta.unsupportedProps : [],
+              components: cleanComps,
+              createdAt: new Date().toISOString()
+            };
+            items.unshift(newPreset);
+            STORAGE.savePresets({ items: items });
+            var slotRes = maybeAssignSlot(newPreset);
+            notifyOverlay("RELOAD");
+            return { ok: true, preset: newPreset, slotResult: slotRes };
+          }
+
+          if (ctx.body.saveAsName && Array.isArray(ctx.body.components)) {
+            return saveModularComponents(ctx.body.saveAsName, ctx.body.components, ctx.body.anchorMode, ctx.body);
+          }
+
           return evalHostFunction("captureClipPreset", ctx.body).then(function (res) {
             if (!res.ok) return res;
             if (ctx.body.saveAsName) {
-              var current = STORAGE.getPresets();
-              var items = Array.isArray(current.items) ? current.items.slice() : [];
-              var newPreset = {
-                id: "preset-" + Date.now(),
-                source: "clip",
-                name: String(ctx.body.saveAsName).trim(),
-                anchorMode: ctx.body.anchorMode || res.data.anchorMode || "anchor_in",
-                compatibility: res.data.compatibility || "full",
-                unsupportedProps: res.data.unsupportedProps || [],
-                components: res.data.components || [],
-                createdAt: new Date().toISOString()
-              };
-              items.unshift(newPreset);
-              STORAGE.savePresets({ items: items });
-              notifyOverlay("RELOAD");
-              return { ok: true, preset: newPreset };
+              return saveModularComponents(ctx.body.saveAsName, res.data.components || [], ctx.body.anchorMode || res.data.anchorMode || "anchor_in", res.data);
             }
             return res;
           });
@@ -792,12 +1016,12 @@
           if (type === "FX") {
             var fxTarget = ctx.body.matchName || ctx.body.targetId || "";
             var fxLabel = ctx.body.displayName || ctx.body.name || ctx.body.label || fxTarget;
-            return evalHostFunction("applyEffect", {
+            return wrapApplyForUndo(evalHostFunction("applyEffect", {
               matchName: fxTarget,
               displayName: fxLabel,
               name: fxLabel,
               mediaType: ctx.body.mediaType || "video"
-            });
+            }));
           }
           if (type === "TRANS") {
             var cfgTr = STORAGE.getConfig();
@@ -820,7 +1044,7 @@
               }
             }
             if (!pFound) return { ok: false, error: "Preset do Premiere não encontrado." };
-            return evalHostFunction("applyPreset", pFound);
+            return wrapApplyForUndo(evalHostFunction("applyPreset", pFound));
           }
           if (type === "PRESET") {
             var presetData = ctx.body.preset;
@@ -835,7 +1059,7 @@
               }
             }
             if (!presetData) return { ok: false, error: "Preset não encontrado." };
-            return evalHostFunction("applyPreset", presetData);
+            return wrapApplyForUndo(evalHostFunction("applyPreset", presetData));
           }
           if (type === "MACRO") {
             var macroData = ctx.body.macro;
@@ -851,7 +1075,7 @@
             }
             if (!macroData) return { ok: false, error: "Macro não encontrada." };
             var hydratedMacro = hydrateMacroForHost(macroData);
-            return evalHostFunction("runMacro", hydratedMacro);
+            return wrapApplyForUndo(evalHostFunction("runMacro", hydratedMacro));
           }
           if (type === "HUB") {
             var cmds = HUB_BUS.listExternalCommands();
@@ -864,6 +1088,19 @@
             return { ok: false, error: "Comando HUB não encontrado." };
           }
           return { ok: false, error: "Tipo de ação inválido: " + String(type) };
+        },
+        "POST /api/undo": function () {
+          return evalHostFunction("undoLastApply").then(function (res) {
+            if (res && res.ok && res.data) {
+              undoArmedCount = Number(res.data.remainingUndoCount) || 0;
+              var curCfg = STORAGE.getConfig() || {};
+              notifyOverlay(undoArmedCount > 0 && curCfg.smartPremiereUndo !== false ? "ARM_UNDO" : "DISARM_UNDO");
+            } else {
+              undoArmedCount = 0;
+              notifyOverlay("DISARM_UNDO");
+            }
+            return res;
+          });
         },
         "POST /api/snapshot": function (ctx) {
           var cfg = STORAGE.getConfig().snapshot || {};
@@ -968,6 +1205,12 @@
             var data = typeof e.data === "string" ? JSON.parse(e.data) : e.data;
             HUB_BUS.unregisterPlugin(data.pluginId);
           } catch (_err) {}
+        });
+        window.__adobe_cep__.addEventListener("com.totustuusmariae.hub.themeChanged", function () {
+          notifyOverlay("RELOAD");
+        });
+        window.__adobe_cep__.addEventListener("com.totustuusmariae.augustinus.slotsUpdated", function () {
+          notifyOverlay("RELOAD");
         });
         // Private CEP-local handshake so Window > Extensions panel receives runtime connection info without any open HTTP route
         window.__adobe_cep__.addEventListener(PLUGIN_ID + ".panel.hello", function () {

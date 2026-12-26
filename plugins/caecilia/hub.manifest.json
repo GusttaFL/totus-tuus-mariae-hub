@@ -1,0 +1,18 @@
+{
+  "id": "com.totustuusmariae.caecilia",
+  "hub": "Totus Tuus Mariae",
+  "name": "Caecilia",
+  "version": "1.0.0",
+  "kind": "cep-panel",
+  "minPremiere": "24.0",
+  "hostApps": ["PPRO"],
+  "description": "Biblioteca segura e atualizada de músicas, SFX, vídeos, fotos, acervo histórico, ícones e logos livres de copyright (com separação clara CC0/PD vs CC BY), Watchdog anti-comprometimento e sugestão por IA híbrida (Local, MCP e Gemini).",
+  "entry": {
+    "cepManifest": "CSXS/manifest.xml",
+    "backgroundExt": "com.totustuusmariae.caecilia.bg",
+    "panelExt": "com.totustuusmariae.caecilia.panel"
+  },
+  "dataNamespace": "com.totustuusmariae.caecilia",
+  "supportsHubBus": true,
+  "supportsTheming": true
+}

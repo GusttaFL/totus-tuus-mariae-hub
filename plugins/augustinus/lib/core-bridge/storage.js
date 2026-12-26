@@ -17,6 +17,17 @@ var ALLOWED_SLOT_TYPES = {
 };
 var MAX_MACROS = 200;
 var MAX_MACRO_STEPS = 50;
+var MAX_TOTAL_SLOTS = 100;
+var MAX_BANKS = 20;
+var MAX_KEYBINDS = 100;
+var ALLOWED_KEYBIND_ACTION_TYPES = {
+  FX: true,
+  TRANS: true,
+  PREMIERE_PRESET: true,
+  PRESET: true,
+  MACRO: true,
+  HUB: true
+};
 var ALLOWED_MACRO_TARGETS = { clip: true, adjustment: true };
 var ALLOWED_ADJ_DURATION_MODES = { clip: true, fixed: true };
 var ALLOWED_ADJ_UNITS = { frames: true, seconds: true, timecode: true };
@@ -145,7 +156,7 @@ function validatePluginConfig(body, currentConfig) {
   var base = currentConfig ? Object.assign({}, currentConfig) : defaultPluginConfig();
   base.snapshot = Object.assign({}, defaultPluginConfig().snapshot, base.snapshot || {});
 
-  var copyBool = ["onlyWhenPremiereFocused", "bakeBezier", "applyToAdjustmentLayer"];
+  var copyBool = ["onlyWhenPremiereFocused", "bakeBezier", "applyToAdjustmentLayer", "keepManagerOnTop", "smartPremiereUndo"];
   for (var b = 0; b < copyBool.length; b++) {
     var bk = copyBool[b];
     if (Object.prototype.hasOwnProperty.call(body, bk)) {
@@ -205,6 +216,38 @@ function validatePluginConfig(body, currentConfig) {
     } else {
       base.templatesPrproj = "";
     }
+  }
+
+  if (!Array.isArray(base.hiddenPremierePresets)) {
+    base.hiddenPremierePresets = [];
+  }
+  if (Object.prototype.hasOwnProperty.call(body, "hiddenPremierePresets")) {
+    if (!Array.isArray(body.hiddenPremierePresets)) {
+      return { ok: false, error: "hiddenPremierePresets deve ser uma lista." };
+    }
+    if (body.hiddenPremierePresets.length > 500) {
+      return { ok: false, error: "Limite máximo de 500 presets ocultos excedido." };
+    }
+    var seenHidden = {};
+    var cleanHidden = [];
+    for (var hi = 0; hi < body.hiddenPremierePresets.length; hi++) {
+      var rawHidden = body.hiddenPremierePresets[hi];
+      if (typeof rawHidden !== "string") {
+        return { ok: false, error: "Item inválido em hiddenPremierePresets." };
+      }
+      if (rawHidden.indexOf("\0") !== -1) {
+        return { ok: false, error: "hiddenPremierePresets contém caractere nulo inválido." };
+      }
+      var trimmedHidden = rawHidden.trim();
+      if (!trimmedHidden || trimmedHidden.length > 160) {
+        return { ok: false, error: "Identificador inválido em hiddenPremierePresets." };
+      }
+      if (!seenHidden[trimmedHidden]) {
+        seenHidden[trimmedHidden] = true;
+        cleanHidden.push(trimmedHidden);
+      }
+    }
+    base.hiddenPremierePresets = cleanHidden;
   }
 
   if (Object.prototype.hasOwnProperty.call(body, "snapshot")) {
@@ -294,14 +337,19 @@ function validateSlots(slotsObj) {
   if (!slotsObj || typeof slotsObj !== "object" || Array.isArray(slotsObj)) {
     return { ok: false, error: "Slots deve ser um objeto." };
   }
-  if (!Array.isArray(slotsObj.banks) || slotsObj.banks.length !== 5) {
-    return { ok: false, error: "São obrigatórios exatamente 5 bancos." };
+  if (!Array.isArray(slotsObj.banks) || slotsObj.banks.length < 1 || slotsObj.banks.length > MAX_BANKS) {
+    return { ok: false, error: "Use entre 1 e " + MAX_BANKS + " bancos." };
   }
   var cleanBanks = [];
+  var totalSlots = 0;
   for (var bi = 0; bi < slotsObj.banks.length; bi++) {
     var bank = slotsObj.banks[bi];
-    if (!bank || typeof bank !== "object" || Array.isArray(bank) || !Array.isArray(bank.slots) || bank.slots.length !== 9) {
-      return { ok: false, error: "Cada banco deve ser um objeto contendo exatamente 9 slots." };
+    if (!bank || typeof bank !== "object" || Array.isArray(bank) || !Array.isArray(bank.slots) || bank.slots.length < 1) {
+      return { ok: false, error: "Cada banco deve ser um objeto contendo pelo menos 1 slot." };
+    }
+    totalSlots += bank.slots.length;
+    if (totalSlots > MAX_TOTAL_SLOTS) {
+      return { ok: false, error: "Limite máximo excedido: no máximo " + MAX_TOTAL_SLOTS + " slots no total." };
     }
     var cleanSlots = [];
     for (var si = 0; si < bank.slots.length; si++) {
@@ -335,7 +383,141 @@ function validateSlots(slotsObj) {
       slots: cleanSlots
     });
   }
+  if (totalSlots < 1) {
+    return { ok: false, error: "Mantenha pelo menos 1 slot." };
+  }
   return { ok: true, value: { banks: cleanBanks } };
+}
+
+function defaultKeybinds() {
+  return { enabled: true, items: [] };
+}
+
+function validateKeybindTrigger(raw) {
+  if (typeof raw !== "string") {
+    return { ok: false, error: "Atalho deve ser texto." };
+  }
+  var trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 40 || trimmed.indexOf("\0") !== -1) {
+    return { ok: false, error: "Atalho inválido." };
+  }
+  var parts = trimmed.split("+");
+  var hasCtrl = false;
+  var hasAlt = false;
+  var hasShift = false;
+  var trigger = "";
+  var triggerKind = ""; // safe_bare | wheel | mod_key
+
+  for (var i = 0; i < parts.length; i++) {
+    var p = parts[i].trim().toLowerCase();
+    if (!p) return { ok: false, error: "Atalho malformado." };
+    if (p === "ctrl" || p === "control") hasCtrl = true;
+    else if (p === "alt") hasAlt = true;
+    else if (p === "shift") hasShift = true;
+    else if (trigger) return { ok: false, error: "Informe apenas uma tecla ou botão principal." };
+    else if (p === "mouseleft" || p === "mouseright" || p === "lbutton" || p === "rbutton") {
+      return { ok: false, error: "Clique esquerdo/direito não podem ser vinculados." };
+    } else if (p === "mouse4" || p === "xbutton1") {
+      trigger = "Mouse4"; triggerKind = "safe_bare";
+    } else if (p === "mouse5" || p === "xbutton2") {
+      trigger = "Mouse5"; triggerKind = "safe_bare";
+    } else if (p === "mousemiddle" || p === "mbutton" || p === "middleclick") {
+      trigger = "MouseMiddle"; triggerKind = "safe_bare";
+    } else if (p === "wheelup" || p === "scrollup") {
+      trigger = "WheelUp"; triggerKind = "wheel";
+    } else if (p === "wheeldown" || p === "scrolldown") {
+      trigger = "WheelDown"; triggerKind = "wheel";
+    } else if (/^f([1-9]|1[0-2])$/.test(p)) {
+      trigger = p.toUpperCase(); triggerKind = "safe_bare";
+    } else if (/^(numpad|num)([0-9])$/.test(p)) {
+      trigger = "Numpad" + p.slice(-1); triggerKind = "safe_bare";
+    } else if (p === "space" || p === "espaco" || p === "espaço") {
+      trigger = "Space"; triggerKind = "mod_key";
+    } else if (/^[a-z0-9]$/.test(p)) {
+      trigger = p.toUpperCase(); triggerKind = "mod_key";
+    } else {
+      return { ok: false, error: "Tecla ou botão não suportado: " + parts[i].trim() };
+    }
+  }
+
+  if (!trigger) {
+    return { ok: false, error: "Informe uma tecla (F1–F12, Numpad, Ctrl/Alt+tecla) ou botão do mouse (Mouse4, Mouse5, Meio)." };
+  }
+  if (triggerKind === "wheel" && !hasCtrl && !hasAlt && !hasShift) {
+    return { ok: false, error: "Scroll do mouse exige Ctrl, Alt ou Shift para não atrapalhar o zoom/rolagem." };
+  }
+  if (triggerKind === "mod_key" && !hasCtrl && !hasAlt) {
+    return { ok: false, error: "Teclas comuns exigem Ctrl ou Alt para não atrapalhar a digitação no Premiere." };
+  }
+
+  var canonical = [];
+  if (hasCtrl) canonical.push("Ctrl");
+  if (hasAlt) canonical.push("Alt");
+  if (hasShift) canonical.push("Shift");
+  canonical.push(trigger);
+  return { ok: true, value: canonical.join("+") };
+}
+
+function validateKeybinds(obj) {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
+    return { ok: false, error: "Atalhos devem ser um objeto JSON." };
+  }
+  var enabled = obj.enabled === undefined ? true : obj.enabled;
+  if (typeof enabled !== "boolean") {
+    return { ok: false, error: "'enabled' deve ser booleano." };
+  }
+  if (!Array.isArray(obj.items)) {
+    return { ok: false, error: "Lista 'items' de atalhos inválida." };
+  }
+  if (obj.items.length > MAX_KEYBINDS) {
+    return { ok: false, error: "Limite máximo de " + MAX_KEYBINDS + " atalhos." };
+  }
+  var cleanItems = [];
+  var seenBindings = {};
+  for (var i = 0; i < obj.items.length; i++) {
+    var it = obj.items[i];
+    if (!it || typeof it !== "object" || Array.isArray(it)) {
+      return { ok: false, error: "Atalho #" + (i + 1) + " inválido." };
+    }
+    var id = sanitizeId(it.id || ("kb-" + i));
+    if (!id) {
+      return { ok: false, error: "ID inválido no atalho #" + (i + 1) + "." };
+    }
+    var bCheck = validateKeybindTrigger(it.binding);
+    if (!bCheck.ok) {
+      return { ok: false, error: "Atalho #" + (i + 1) + ": " + bCheck.error };
+    }
+    var itemEnabled = it.enabled === undefined ? true : it.enabled;
+    if (typeof itemEnabled !== "boolean") {
+      return { ok: false, error: "Atalho #" + (i + 1) + ": 'enabled' deve ser booleano." };
+    }
+    var bKey = bCheck.value.toLowerCase();
+    if (itemEnabled) {
+      if (seenBindings[bKey]) {
+        return { ok: false, error: "Atalho duplicado: '" + bCheck.value + "' já está vinculado a outra ação ativa." };
+      }
+      seenBindings[bKey] = true;
+    }
+    var actType = String(it.type || "");
+    if (!ALLOWED_KEYBIND_ACTION_TYPES[actType]) {
+      return { ok: false, error: "Atalho #" + (i + 1) + ": tipo de ação inválido (" + actType + ")." };
+    }
+    var targetChk = validateSafeText(it.targetId, "Ação do atalho", 160, true);
+    if (!targetChk.ok) return targetChk;
+    var labelChk = validateSafeText(it.label || it.name || targetChk.value, "Nome do atalho", 120, true);
+    if (!labelChk.ok) return labelChk;
+    cleanItems.push({
+      id: id,
+      binding: bCheck.value,
+      enabled: itemEnabled,
+      type: actType,
+      mediaType: it.mediaType === "audio" ? "audio" : "video",
+      targetId: targetChk.value,
+      label: labelChk.value,
+      name: labelChk.value
+    });
+  }
+  return { ok: true, value: { enabled: enabled, items: cleanItems } };
 }
 
 function defaultMacroAdjustment() {
@@ -757,6 +939,9 @@ function defaultPluginConfig() {
     defaultKeyframeMode: "anchor_in",
     bakeBezier: false,
     applyToAdjustmentLayer: false,
+    keepManagerOnTop: true,
+    smartPremiereUndo: true,
+    hiddenPremierePresets: [],
     transitionDurationFrames: 8
   };
 }
@@ -852,7 +1037,8 @@ function createStorage(options) {
       pluginConfig: readJson("plugin", "config.json", defaultPluginConfig),
       slots: readJson("plugin", "slots.json", function () { return { banks: defaultBanks() }; }),
       presets: readJson("plugin", "presets.json", function () { return { items: [] }; }),
-      macros: readJson("plugin", "macros.json", function () { return { items: defaultMacros() }; })
+      macros: readJson("plugin", "macros.json", function () { return { items: defaultMacros() }; }),
+      keybinds: readJson("plugin", "keybinds.json", defaultKeybinds)
     };
   }
 
@@ -889,6 +1075,11 @@ function createStorage(options) {
       if (!mcCheck.ok) throw new Error("Backup inválido (macros): " + mcCheck.error);
       stagedWrites.push({ scope: "plugin", file: "macros.json", data: mcCheck.value });
     }
+    if (bundle.keybinds !== undefined) {
+      var kbCheck = validateKeybinds(bundle.keybinds);
+      if (!kbCheck.ok) throw new Error("Backup inválido (keybinds): " + kbCheck.error);
+      stagedWrites.push({ scope: "plugin", file: "keybinds.json", data: kbCheck.value });
+    }
 
     for (var i = 0; i < stagedWrites.length; i++) {
       var w = stagedWrites[i];
@@ -918,6 +1109,8 @@ function createStorage(options) {
     savePresets: function (presets) { return writeJson("plugin", "presets.json", presets); },
     getMacros: function () { return readJson("plugin", "macros.json", function () { return { items: defaultMacros() }; }); },
     saveMacros: function (macros) { return writeJson("plugin", "macros.json", macros); },
+    getKeybinds: function () { return readJson("plugin", "keybinds.json", defaultKeybinds); },
+    saveKeybinds: function (kb) { return writeJson("plugin", "keybinds.json", kb); },
     exportBackup: exportBackup,
     importBackup: importBackup,
     sanitizeId: sanitizeId,
@@ -935,6 +1128,12 @@ module.exports = {
   validatePluginConfig: validatePluginConfig,
   validateHubConfig: validateHubConfig,
   validateSlots: validateSlots,
+  MAX_TOTAL_SLOTS: MAX_TOTAL_SLOTS,
+  MAX_BANKS: MAX_BANKS,
+  MAX_KEYBINDS: MAX_KEYBINDS,
+  validateKeybindTrigger: validateKeybindTrigger,
+  validateKeybinds: validateKeybinds,
+  defaultKeybinds: defaultKeybinds,
   validateMacro: validateMacro,
   validateMacros: validateMacros,
   getDefaultHubRoot: getDefaultHubRoot,

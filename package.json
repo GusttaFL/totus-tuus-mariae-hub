@@ -5,11 +5,18 @@
   "description": "Totus Tuus Mariae HUB ecosystem and Augustinus plugin for Adobe Premiere Pro 2026",
   "scripts": {
     "sync": "node scripts/sync-plugin-assets.js",
+    "sync:all": "node scripts/sync-plugin-assets.js --all",
+    "sync:aquinas": "node scripts/sync-plugin-assets.js aquinas",
+    "sync:caecilia": "node scripts/sync-plugin-assets.js caecilia",
     "build:overlay": "powershell -NoProfile -ExecutionPolicy Bypass -File packages/overlay-host/build-overlay.ps1",
-    "test": "node --test tests/security.test.js tests/prfpset-parser.test.js tests/storage-and-themes.test.js tests/hub-manager.test.js tests/search.test.js tests/label-colors.test.js tests/virtual-editing-e2e.test.js tests/macro-extreme.test.js",
+    "test": "node --test tests/security.test.js tests/prfpset-parser.test.js tests/storage-and-themes.test.js tests/hub-manager.test.js tests/search.test.js tests/label-colors.test.js tests/virtual-editing-e2e.test.js tests/macro-extreme.test.js tests/modular-presets-slots-keybinds.test.js tests/clean-ui-undo-trash.test.js tests/aquinas-curve-engine.test.js tests/aquinas-host-e2e.test.js tests/aquinas-editing-simulation.test.js tests/caecilia-security-and-watchdog.test.js tests/caecilia-engines-and-store.test.js tests/caecilia-extreme-user-simulation.test.js",
     "audit": "node tests/syntax-and-privacy-audit.js",
     "package:augustinus": "node scripts/package-plugin.js augustinus",
+    "package:aquinas": "node scripts/package-plugin.js aquinas",
+    "package:caecilia": "node scripts/package-plugin.js caecilia",
     "install:augustinus": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-local.ps1",
+    "install:aquinas": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-local.ps1 -PluginName aquinas",
+    "install:caecilia": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-local.ps1 -PluginName caecilia",
     "hub": "node hub/hub-server.js --open"
   },
   "engines": {
