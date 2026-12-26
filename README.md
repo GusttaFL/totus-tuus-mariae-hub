@@ -1,8 +1,14 @@
-# Totus Tuus Mariae HUB — Augustinus (Premiere Pro 2026)
+# Totus Tuus Mariae HUB — Plugins (Premiere Pro 2026)
 
-Ecossistema modular de extensões para **Adobe Premiere Pro** (Windows):
-- **HUB:** `Totus Tuus Mariae` (catálogo central para instalar e atualizar plugins futuros)
-- **Plugin #1:** **`Augustinus` v1.0.0** — console flutuante **`Ctrl + Espaço`** com **5 bancos × 9 slots rápidos (45 atalhos)**, presets próprios, importação de `.prfpset`, macros e snapshot com importação automática em pasta (Bin) separada.
+Ecossistema modular de extensões para **Adobe Premiere Pro** (Windows), com **1 Release unificada por plugin** (todas as versões agrupadas na mesma página).
+
+## Plugins Disponíveis (Releases Unificadas)
+
+| Plugin | Versão Atual | Tipo | Release (todas as versões) |
+|---|---|---|---|
+| **Augustinus** | `v1.1.0` | `cep-overlay` | [Augustinus — Releases](https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/tag/augustinus) |
+| **Aquinas** | `v1.0.0` | `cep-panel` | [Aquinas — Releases](https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/tag/aquinas) |
+| **Caecilia** | `v1.0.0` | `cep-panel` | [Caecilia — Releases](https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/tag/caecilia) |
 
 ---
 
@@ -10,7 +16,7 @@ Ecossistema modular de extensões para **Adobe Premiere Pro** (Windows):
 
 > **Não precisa instalar Node.js, Git nem abrir terminal.** Também **não precisa de permissão de Administrador**.
 
-1. Acesse a página oficial de **[Releases](https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/latest)** e baixe **`Instalar-Augustinus-Windows.zip`**.
+1. Acesse a Release unificada do **[Augustinus](https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/tag/augustinus)** e baixe **`Instalar-Augustinus-Windows.zip`**.
 2. Extraia o arquivo `.zip` em qualquer pasta e dê **duplo clique em `Instalar-Augustinus.bat`**.
    - Se o Windows mostrar o aviso azul do SmartScreen (*"O Windows protegeu o computador"*), clique em **Mais informações → Executar assim mesmo**.
    - O instalador baixa o pacote oficial da Release, confere a integridade **SHA-256**, instala em `%APPDATA%\Adobe\CEP\extensions\` e ativa o suporte de extensões (`PlayerDebugMode`).
@@ -32,17 +38,24 @@ Use o HUB se quiser uma tela gráfica para **instalar, atualizar, recuperar plug
 
 ---
 
-## Recursos do Augustinus e 4 Temas Nativos
+## Recursos do Augustinus v1.1.0 e 6 Temas Nativos
 
-- **Barra rápida (`Ctrl + Espaço`):** busca inteligente (acentos, siglas e palavras soltas), foco automático para sair digitando, arrastar pela área de busca e redimensionar pelos cantos.
-- **5 bancos × 9 slots (45 atalhos):** troque de banco com as setas **`‹ ›`** ou teclas `←`/`→`.
-- **Meus Presets unificados:** lista seus presets do Premiere (`.prfpset` lido automaticamente) junto com presets capturados do clipe selecionado.
+- **Barra rápida (`Ctrl + Espaço`):** busca inteligente (acentos, siglas e palavras soltas), foco automático para sair digitando, ícones SVG unificados, arrastar pela área de busca e redimensionar pelos cantos (borda inferior expande a barra de slots de 1 para 2 linhas).
+- **Até 100 slots dinâmicos:** troque de banco com as setas **`‹ ›`**, teclas `←`/`→` ou **scroll do mouse**; clique com o botão direito em slots ocupados para *Mover / Trocar / Remover vínculo*.
+- **Atalhos globais de teclado e mouse (Win32):** vincule efeitos, presets e macros a `Mouse4`, `Mouse5`, Botão do Meio, `F1–F12`, `Numpad` e combos com `Ctrl`/`Alt` (ativos apenas com o Premiere em foco).
+- **UI Clean + janela sempre visível:** abas por sublinhado, seções retráteis, gerenciador que permanece visível sobre o Premiere (`SWP_NOACTIVATE`), barra de título nativa (DWM) adaptada ao tema e ícone próprio.
+- **Meus Presets modulares + lixeira reversível:** captura seletiva de propriedades do clipe, importação `.prfpset` linear `O(N)` e lixeira reversível via `Ctrl+Z` (presets nativos do Premiere são apenas ocultados com segurança).
+- **`Ctrl+Z` inteligente no Premiere + Desfazer interno:** desfaz em 1 passo efeitos, presets e macros aplicados pelo Augustinus (sem bloquear playback `Espaço`/`J`/`K`/`L`), além de `Ctrl+Z`/`Ctrl+Y` no painel com aviso de 10s.
+- **Visual Macro Builder + 16 cores de Label reais:** criação inteligente de Camada de Ajuste (`HH:MM:SS:FF`) sincronizada ao vivo com as cores de Label do Premiere.
 - **Snapshot:** captura o frame atual (`.png` ou `.jpg`) na pasta escolhida e importa automaticamente para uma Bin separada (padrão: `_Snapshots`).
-- **4 temas nativos compartilhados** (em `Config & Temas`):
+- **Atualização 1-clique pelo HUB:** o HUB consulta `hub/catalog.json` remotamente no GitHub e atualiza os plugins validando SHA-256.
+- **6 temas nativos compartilhados** (em `Config & Temas`):
   1. **Christ is King** *(padrão)* — Obsidiana, Azul de Maria e Roxo Litúrgico
   2. **Christ is King — Aurum** — Preto, Branco Marfim e Dourado Sacro
   3. **Gothic Relic** — Gravura P&B minimalista
   4. **Wireframe Low-Fi** — Visual tracejado do preview inicial
+  5. **Caecilia Rubric** — Pergaminho escuro e rubrica litúrgica
+  6. **Cathedral Vitral** — Vitral sacro azul e âmbar
 - **Artes personalizáveis por tela:** você pode escolher a imagem de fundo da **barra**, de **cada aba do painel**, do **HUB** e da **textura atrás dos slots** (todas com enquadramento automático focado na cabeça/rosto).
 
 ---
@@ -57,12 +70,12 @@ Use o HUB se quiser uma tela gráfica para **instalar, atualizar, recuperar plug
 3. Cole o comando desejado e aperte `Enter`:
 
 ```powershell
-npm.cmd run sync                 # Sincroniza core-bridge e theme-engine para o plugin
+npm.cmd run sync:all             # Sincroniza core-bridge e theme-engine para todos os plugins
 npm.cmd run build:overlay        # Baixa WebView2 (NuGet oficial) e compila AugustinusOverlay.exe
 npm.cmd run hub                  # Inicia o servidor local do HUB e abre no navegador
 npm.cmd test                     # Roda testes de segurança, parser .prfpset, HUB e E2E virtual
 npm.cmd run audit                # Checa sintaxe JS, ES3 do PPRO.jsx, privacidade e segredos
-npm.cmd run package:augustinus   # Gera dist/com.totustuusmariae.augustinus-1.0.0.zip + SHA-256
+npm.cmd run package:augustinus   # Gera dist/com.totustuusmariae.augustinus-1.1.0.zip + SHA-256
 npm.cmd run install:augustinus   # Instala localmente em %APPDATA%\Adobe\CEP\extensions
 ```
 

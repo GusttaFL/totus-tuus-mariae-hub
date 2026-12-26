@@ -1,7 +1,7 @@
 {
   "hub": "Totus Tuus Mariae",
   "schemaVersion": 1,
-  "updatedAt": "2026-12-26T05:30:00Z",
+  "updatedAt": "2026-12-26T17:40:00Z",
   "plugins": [
     {
       "id": "com.totustuusmariae.augustinus",
@@ -11,7 +11,7 @@
       "minPremiere": "24.0",
       "fileName": "com.totustuusmariae.augustinus-1.1.0.zip",
       "description": "Console flutuante (Ctrl+Espaço) com até 100 slots dinâmicos, Atalhos globais de teclado/mouse, Meus Presets modulares, lixeira reversível, Ctrl+Z no Premiere, UI Clean com barra de título temática e snapshot com auto-import.",
-      "downloadUrl": "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/augustinus-v1.1.0/com.totustuusmariae.augustinus-1.1.0.zip",
+      "downloadUrl": "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/augustinus/com.totustuusmariae.augustinus-1.1.0.zip",
       "sizeBytes": 5797894,
       "sha256": "3ce47a0ce28ca1a683d146a8b1a142bd55656a4a8aba04246de46460f492b1ff",
       "changelog": [
@@ -30,7 +30,7 @@
       "minPremiere": "24.0",
       "fileName": "com.totustuusmariae.aquinas-1.0.0.zip",
       "description": "Editor de gráficos de keyframes (Bézier, Speed Graph, Multi-Ponto, Back, Bounce, Elastic) com Smart Baking, Re-edição/Unbake, Mini-Timeline multi-clipe e integração HUB Bus.",
-      "downloadUrl": "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/aquinas-v1.0.0/com.totustuusmariae.aquinas-1.0.0.zip",
+      "downloadUrl": "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/aquinas/com.totustuusmariae.aquinas-1.0.0.zip",
       "sizeBytes": 5532154,
       "sha256": "1253dc546423f0783163f93b107b1c06a50933a1a84970d22b02f6b3782a4709",
       "changelog": [
@@ -48,7 +48,7 @@
       "minPremiere": "24.0",
       "fileName": "com.totustuusmariae.caecilia-1.0.0.zip",
       "description": "Biblioteca segura e atualizada de músicas, SFX, vídeos, fotos, acervo histórico, ícones e logos livres de copyright (com separação clara CC0/PD vs CC BY), Watchdog anti-comprometimento e sugestão por IA híbrida (Local, MCP e Gemini).",
-      "downloadUrl": "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/caecilia-v1.0.0/com.totustuusmariae.caecilia-1.0.0.zip",
+      "downloadUrl": "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/caecilia/com.totustuusmariae.caecilia-1.0.0.zip",
       "sizeBytes": 5555573,
       "sha256": "0e93c777d6f7d936b61744dd07edad761432fa60cd99a93601c18ff01d47f5b9",
       "changelog": [

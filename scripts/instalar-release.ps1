@@ -10,7 +10,7 @@ $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
 $PluginId = "com.totustuusmariae.augustinus"
-$ReleaseUrl = "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/augustinus-v1.1.0/com.totustuusmariae.augustinus-1.1.0.zip"
+$ReleaseUrl = "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/augustinus/com.totustuusmariae.augustinus-1.1.0.zip"
 $ZipName = "com.totustuusmariae.augustinus-1.1.0.zip"
 $MaxUncompressedBytes = 160 * 1024 * 1024
 $MaxEntries = 2000
