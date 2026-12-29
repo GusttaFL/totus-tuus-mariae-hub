@@ -18,7 +18,7 @@ test("link só é de um site quando o endereço é dele", () => {
 test("nenhum arquivo volta a procurar um site em qualquer ponto do link nem a escapar só aspas", () => {
   const bad = [];
   ["plugins", "hub", "packages", "scripts", "tests", "labs"].flatMap(walk).filter((f) => !/tests\/code-scanning/.test(f)).forEach((f) => read(f).split("\n").forEach((line, i) => {
-    if (/\.(indexOf|includes)\("(https?:\/\/)?[a-z0-9-]+(\.[a-z0-9-]+)*\.(com|org|net|io|gov|edu|br)\/?"\)/i.test(line)) bad.push(f + ":" + (i + 1) + " site");
+    if (/\.(indexOf|includes)\("(https?:\/\/)?[a-z0-9-]+(\.[a-z0-9-]+)*\.(com|org|net|io|gov|edu|br)\/?"\)|\.(indexOf|includes)\("https?:\/\/[^"]+\.[^"]+"\)/i.test(line)) bad.push(f + ":" + (i + 1) + " site");
     if (/replace\(\/\\\\\/g, "\/"\)\.replace\(\/"\/g/.test(line)) bad.push(f + ":" + (i + 1) + " aspas");
   }));
   assert.deepEqual(bad, []);

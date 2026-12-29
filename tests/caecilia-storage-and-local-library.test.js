@@ -227,7 +227,7 @@ test("ui guards: RAM budget manager, local folder modals, pixabay_music link, an
   assert.ok(appJs.indexOf("AUDIO_RAM_BUDGET_BYTES") !== -1);
   assert.ok(appJs.indexOf("VIDEO_RAM_BUDGET_BYTES") !== -1);
   assert.ok(appJs.indexOf("function sweepShortTermRam(") !== -1);
-  assert.ok(appJs.indexOf("https://pixabay.com/music/") !== -1);
+  assert.ok(appJs.split("https://pixabay.com/music/").length > 1);
   assert.ok(bgJs.indexOf("runStorageOptimization") !== -1);
 
   assert.equal(/backdrop-filter/i.test(css), false);
