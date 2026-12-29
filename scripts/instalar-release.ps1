@@ -16,21 +16,21 @@ Set-StrictMode -Version 2
 
 # <pacotes> gravado por scripts/prepare-release.js: não edite à mão
 $Pacotes = @{
-  augustinus = @{ Id = "com.totustuusmariae.augustinus"; Nome = "Augustinus"; Versao = "1.2.0"; Arquivo = "com.totustuusmariae.augustinus-1.2.0.zip"; Mb = 6
-    Sha256 = "b49b7c682bd7ae1c7a3b1ea17aeac9bc8739ad9dc1c8339deadab7bca7283643"
-    Url = "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/augustinus/com.totustuusmariae.augustinus-1.2.0.zip" }
-  aquinas = @{ Id = "com.totustuusmariae.aquinas"; Nome = "Aquinas"; Versao = "1.1.0"; Arquivo = "com.totustuusmariae.aquinas-1.1.0.zip"; Mb = 6
-    Sha256 = "f093f804f3db653d5548ac039a9d84b29811468f0b0c528dc17de26b7907796a"
-    Url = "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/aquinas/com.totustuusmariae.aquinas-1.1.0.zip" }
+  augustinus = @{ Id = "com.totustuusmariae.augustinus"; Nome = "Augustinus"; Versao = "1.2.1"; Arquivo = "com.totustuusmariae.augustinus-1.2.1.zip"; Mb = 6
+    Sha256 = "6087ccc82856c2b7c7422a639f65d71284f1b0047fb76bf61278e43e63d9584f"
+    Url = "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/augustinus/com.totustuusmariae.augustinus-1.2.1.zip" }
+  aquinas = @{ Id = "com.totustuusmariae.aquinas"; Nome = "Aquinas"; Versao = "1.1.1"; Arquivo = "com.totustuusmariae.aquinas-1.1.1.zip"; Mb = 6
+    Sha256 = "cc05a63c0baae460c61b65b4fbbdcc70db621d877cf49212493584fe0ad33ea6"
+    Url = "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/aquinas/com.totustuusmariae.aquinas-1.1.1.zip" }
   caecilia = @{ Id = "com.totustuusmariae.caecilia"; Nome = "Caecilia"; Versao = "1.2.0"; Arquivo = "com.totustuusmariae.caecilia-1.2.0.zip"; Mb = 6
     Sha256 = "16b1490059455aafd1146aeea4c8702764b7b77dd2492879d59af49166f7fdef"
     Url = "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/caecilia/com.totustuusmariae.caecilia-1.2.0.zip" }
   motor = @{ Id = "com.totustuusmariae.motor"; Nome = "Motor TTM"; Versao = "1.0.1"; Arquivo = "com.totustuusmariae.motor-1.0.1.ccx"; Mb = 1
     Sha256 = "503b142e6b5ff55a0f3598ceb0b37dcea389266af51166db0dfa98ea795d52e6"
     Url = "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/hub/com.totustuusmariae.motor-1.0.1.ccx" }
-  hub = @{ Id = "hub"; Nome = "HUB"; Versao = "1.1.0"; Arquivo = "totus-tuus-mariae-hub-1.1.0.zip"; Mb = 6
-    Sha256 = "d069cf482715a3dd402273e75b768b92e6975e52e15b142cd21f6fd360cdecc5"
-    Url = "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/hub/totus-tuus-mariae-hub-1.1.0.zip" }
+  hub = @{ Id = "hub"; Nome = "HUB"; Versao = "1.1.1"; Arquivo = "totus-tuus-mariae-hub-1.1.1.zip"; Mb = 6
+    Sha256 = "a5d31494554ab207abbdc2bb101be3a60af0da507f7338c752ba4e4d3fd25a43"
+    Url = "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/hub/totus-tuus-mariae-hub-1.1.1.zip" }
 }
 # </pacotes>
 

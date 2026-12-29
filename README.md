@@ -38,16 +38,16 @@ Windows 10 ou 11 de 64 bits, Premiere Pro 24 ou mais novo e internet durante a i
 
 | Plugin | Versão | Release |
 |---|---|---|
-| **Augustinus** | `v1.2.0` | [Augustinus](https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/tag/augustinus) |
-| **Aquinas** | `v1.1.0` | [Aquinas](https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/tag/aquinas) |
+| **Augustinus** | `v1.2.1` | [Augustinus](https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/tag/augustinus) |
+| **Aquinas** | `v1.1.1` | [Aquinas](https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/tag/aquinas) |
 | **Caecilia** | `v1.2.0` | [Caecilia](https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/tag/caecilia) |
-| **HUB + Motor TTM** | `v1.1.0` / `v1.0.1` | [HUB](https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/tag/hub) |
+| **HUB + Motor TTM** | `v1.1.1` / `v1.0.1` | [HUB](https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/tag/hub) |
 
 Só quer o Augustinus? Na Release dele, use **`Instalar-Augustinus-Windows.zip`**.
 
 ---
 
-## Recursos do Augustinus v1.2.0 e 6 Temas Nativos
+## Recursos do Augustinus v1.2.1 e 6 Temas Nativos
 
 ![Augustinus: barra de busca, presets e atalhos](docs/artes/augustinus.jpg)
 
@@ -56,7 +56,7 @@ Só quer o Augustinus? Na Release dele, use **`Instalar-Augustinus-Windows.zip`*
 - **Atalhos globais de teclado e mouse (Win32):** vincule efeitos, presets e macros a `Mouse4`, `Mouse5`, Botão do Meio, `F1–F12`, `Numpad` e combos com `Ctrl`/`Alt` (ativos apenas com o Premiere em foco).
 - **UI Clean + janela sempre visível:** abas por sublinhado, seções retráteis, gerenciador que permanece visível sobre o Premiere (`SWP_NOACTIVATE`), barra de título nativa (DWM) adaptada ao tema e ícone próprio.
 - **Meus Presets modulares + lixeira reversível:** captura seletiva de propriedades do clipe, importação `.prfpset` linear `O(N)` e lixeira reversível via `Ctrl+Z` (presets nativos do Premiere são apenas ocultados com segurança).
-- **`Ctrl+Z` inteligente no Premiere + Desfazer interno:** desfaz em 1 passo efeitos, presets e macros aplicados pelo Augustinus (sem bloquear playback `Espaço`/`J`/`K`/`L`), além de `Ctrl+Z`/`Ctrl+Y` no painel com aviso de 10s.
+- **`Ctrl+Z` inteligente no Premiere + Desfazer interno:** desfaz em 1 passo efeitos, presets, macros e curvas aplicados pelos plugins, na ordem certa com as suas próprias edições (sem bloquear playback `Espaço`/`J`/`K`/`L`), além de `Ctrl+Z`/`Ctrl+Y` no painel com aviso de 10s.
 - **Visual Macro Builder + 16 cores de Label reais:** criação inteligente de Camada de Ajuste (`HH:MM:SS:FF`) sincronizada ao vivo com as cores de Label do Premiere.
 - **Snapshot:** captura o frame atual (`.png` ou `.jpg`) na pasta escolhida e importa automaticamente para uma Bin separada (padrão: `_Snapshots`).
 - **Atualização 1-clique pelo HUB:** o HUB consulta `hub/catalog.json` remotamente no GitHub e atualiza os plugins validando SHA-256.
@@ -71,14 +71,14 @@ Só quer o Augustinus? Na Release dele, use **`Instalar-Augustinus-Windows.zip`*
 
 ---
 
-## Aquinas v1.1.0
+## Aquinas v1.1.1
 
 ![Aquinas: editor de curvas de animação](docs/artes/aquinas.jpg)
 
 - **Curva nativa exata:** com o Motor TTM, a curva entra nas alças dos seus keyframes, sem criar outros. Sem o motor, o Aquinas usa o modo com keyframes extras.
 - **Modos do gráfico:** Bézier, Velocidade, Valor + Velocidade, Multi-Ponto, Back, Bounce e Elastic.
 - **Vários clipes de uma vez:** escolha na mini-timeline em quais trechos aplicar.
-- **Um só desfazer:** gráfico e timeline voltam na ordem em que você fez.
+- **Um só desfazer:** gráfico e timeline voltam na ordem em que você fez, pelo botão ou por `Ctrl+Z` no Premiere (com o Augustinus instalado).
 
 ## Caecilia v1.2.0
 
@@ -89,7 +89,7 @@ Só quer o Augustinus? Na Release dele, use **`Instalar-Augustinus-Windows.zip`*
 - **Bússola de clima, pasta ao vivo e créditos prontos** quando a licença pede atribuição.
 - **IA opcional (Gemini):** usa a sua chave, guardada criptografada no seu Windows.
 
-## HUB v1.1.0
+## HUB v1.1.1
 
 ![HUB: instalar, atualizar e trocar o tema dos plugins](docs/artes/hub.jpg)
 

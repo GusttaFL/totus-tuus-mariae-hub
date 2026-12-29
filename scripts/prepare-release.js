@@ -4,6 +4,7 @@
  * Prepara a próxima versão SEM publicar nada: gera em dist/ os plugins, o Motor, o HUB e os instaladores, e grava
  * os mesmos SHA-256 em hub/catalog.json, hub/catalog.example.json e scripts/instalar-release.ps1 (tabela <pacotes>).
  * Rode sempre que o código mudar depois do último pacote. Catálogo e pacotes precisam subir juntos para o GitHub.
+ * Com nomes (npm.cmd run prepare:release -- augustinus aquinas), só esses são gerados; os outros ficam como já publicados.
  */
 var fs = require("fs");
 var path = require("path");
@@ -96,8 +97,19 @@ function main() {
     console.error("[release] AugustinusOverlay.exe não compilado. Rode antes: npm.cmd run build:overlay");
     process.exit(1);
   }
+  var only = process.argv.slice(2);
+  var unknown = only.filter(function (s) { return PLUGINS.indexOf(s) === -1; });
+  if (unknown.length) {
+    console.error("[release] Plugin desconhecido: " + unknown.join(", "));
+    process.exit(1);
+  }
+  var published = JSON.parse(fs.readFileSync(path.join(ROOT, "hub", "catalog.json"), "utf8")).plugins;
   var packages = {};
   PLUGINS.forEach(function (slug) {
+    if (only.length && only.indexOf(slug) === -1) {
+      packages[slug] = published.filter(function (p) { return p.id.split(".").pop() === slug; })[0];
+      return;
+    }
     run(process.execPath, [path.join(__dirname, "package-plugin.js"), slug], { TTM_DIST_DIR: DIST });
     packages[slug] = JSON.parse(fs.readFileSync(path.join(DIST, "catalog-entry-" + slug + ".json"), "utf8"));
     packages[slug].downloadUrl = RELEASE_BASE + slug + "/" + packages[slug].fileName;
