@@ -138,6 +138,20 @@ async function findLibrarySequence(project, name) {
   return (await project.getSequences()).filter((s) => s.name === name)[0] || null;
 }
 
+const TEMPLATE_NAME = /^_AugLayer_tpl-[0-9]{10,16}$/;
+const MAX_CLONES = 100;
+/** Clipes de uma sequência, com tipo, trilha e tempos. */
+async function sequenceItems(seq, isAudio) {
+  const out = [], total = isAudio ? await seq.getAudioTrackCount() : await seq.getVideoTrackCount();
+  for (let n = 0; n < total; n++) {
+    const track = isAudio ? await seq.getAudioTrack(n) : await seq.getVideoTrack(n);
+    for (const item of await track.getTrackItems(ppro.Constants.TrackItemType.CLIP, false)) {
+      out.push({ item, isAudio, track: n, start: BigInt((await item.getStartTime()).ticks), end: BigInt((await item.getEndTime()).ticks) });
+    }
+  }
+  return out;
+}
+
 const COMMANDS = {
   async hello() { return { version: VERSION, protocol: PROTOCOL, host: uxp.host.version, capabilities: capabilities() }; },
 
@@ -269,6 +283,40 @@ const COMMANDS = {
     return { wrote: true, wrong: [], undoId: s.id, props: results };
   },
 
+  /**
+   * Copia todos os clipes de um modelo do Augustinus para a sequência ativa, com efeitos, keyframes e som. Uma gravação = um Ctrl+Z.
+   * Nunca cobre nada: se algum destino estiver ocupado, recusa antes de escrever.
+   */
+  async placeLayers({ sequenceId, templateName, startTicks, videoTrack, audioTrack, label }) {
+    if (!isText(templateName, 80) || !TEMPLATE_NAME.test(templateName) || !isTicks(startTicks) || BigInt(startTicks) < 0n || !isIndex(videoTrack) || !isIndex(audioTrack)) fail("BAD_REQUEST", "Pedido inválido.");
+    if (!canPlaceLayers()) fail("NO_CLONE", "Esta versão do Premiere não copia camadas entre sequências.");
+    const project = await activeProject(), seq = await activeSequence(project, sequenceId);
+    const template = await findLibrarySequence(project, templateName);
+    if (!template || guidKey(template.guid) === guidKey(seq.guid)) fail("NO_TEMPLATE", "O modelo da macro não está no projeto.");
+    const source = (await sequenceItems(template, false)).concat(await sequenceItems(template, true));
+    if (!source.length || source.length > MAX_CLONES) fail("BAD_TEMPLATE", "O modelo da macro está vazio ou grande demais.");
+    const counts = { false: await seq.getVideoTrackCount(), true: await seq.getAudioTrackCount() };
+    const at = BigInt(startTicks), want = source.map((s) => ({ isAudio: s.isAudio, trackIndex: s.track + (s.isAudio ? audioTrack : videoTrack), start: s.start + at, end: s.end + at }));
+    const read = async () => (await sequenceItems(seq, false)).concat(await sequenceItems(seq, true));
+    const busy = await read();
+    for (const w of want) {
+      if (w.trackIndex >= counts[w.isAudio]) fail("NO_TRACK", "Faltam trilhas para as camadas.");
+      if (busy.some((b) => b.isAudio === w.isAudio && b.track === w.trackIndex && b.start < w.end && b.end > w.start)) fail("OCCUPIED", "Há um clipe no lugar onde as camadas entrariam.");
+    }
+    const editor = ppro.SequenceEditor.getEditor(seq), offset = tick(startTicks);
+    const done = transact(project, cleanLabel(label), (add) => {
+      for (const s of source) add(editor.createCloneTrackItemAction(s.item, offset, videoTrack, audioTrack, false, false));
+    });
+    if (done.partial) return { wrote: true, missing: want.length, error: message(done.error) };
+    if (!done.ok) fail("REFUSED", "O Premiere recusou as camadas. Nada mudou." + (done.error ? " (" + message(done.error) + ")" : ""));
+    const now = await read();
+    const found = want.map((w) => now.find((b) => b.isAudio === w.isAudio && b.track === w.trackIndex && b.start === w.start && b.end === w.end));
+    return {
+      wrote: true, missing: found.filter((f) => !f).length, extra: now.length - busy.length - want.length,
+      placed: want.map((w) => ({ isAudio: w.isAudio, trackIndex: w.trackIndex, startTicks: String(w.start), endTicks: String(w.end) })),
+    };
+  },
+
   /** Devolve os keyframes originais, com as alças que tinham. Confere antes se ninguém mexeu depois. */
   async undo({ undoId, label }) {
     const n = undoLog.findIndex((u) => u.id === undoId);
@@ -304,12 +352,17 @@ const COMMANDS = {
   },
 };
 
+function canPlaceLayers() {
+  try { return typeof ppro.SequenceEditor.getEditor === "function"; } catch (e) { return false; }
+}
+
 /** O que esta versão do Premiere tem de verdade. Funções do 27 só devem ser usadas quando aparecerem aqui. */
 function capabilities() {
   const has = (o, n) => { try { return Boolean(o) && typeof o[n] === "function"; } catch (e) { return false; } };
   const cls = (n) => { try { return n in ppro && Boolean(ppro[n]); } catch (e) { return false; } };
   return {
     nativeCurves: has(ppro.Project, "getActiveProject"),
+    placeLayers: canPlaceLayers(),
     transcribe: has(ppro.Transcript, "transcribeClipProjectItem"),
     transcriptJson: has(ppro.Transcript, "exportToJSON"),
     mogrtText: cls("MogrtText"), effectPresets: cls("EffectPresets"), projectActions: cls("ProjectActions"), clipSpeed: cls("ClipSpeed"),

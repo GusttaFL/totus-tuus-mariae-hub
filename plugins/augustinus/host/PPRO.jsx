@@ -2537,11 +2537,26 @@ $._TTM_AUGUSTINUS = (function () {
             if (clips.length === 0) return fail("Selecione a camada (ex: Texto/Graphic) na timeline.");
 
             var srcClip = null;
+            var layers = [];
+            var firstSec = 0;
+            var lastSec = 0;
+            var hasAdjustment = false;
             for (var ci = 0; ci < clips.length; ci++) {
-                if (!isAudioTrackItem(clips[ci])) {
-                    srcClip = clips[ci];
-                    break;
-                }
+                var lc = clips[ci];
+                var lcAudio = isAudioTrackItem(lc);
+                var ls = Number(lc.start.seconds);
+                var le = Number(lc.end.seconds);
+                if (!lcAudio && !srcClip) srcClip = lc;
+                if (ci === 0 || ls < firstSec) firstSec = ls;
+                if (le > lastSec) lastSec = le;
+                try { if (typeof lc.isAdjustmentLayer === "function" && lc.isAdjustmentLayer()) hasAdjustment = true; } catch (eAdjL) {}
+                layers.push({
+                    isAudio: lcAudio,
+                    trackIndex: findDomClipTrackIndex(lc, seq, lcAudio),
+                    startTicks: String(lc.start.ticks),
+                    endTicks: String(lc.end.ticks),
+                    clipName: String(lc.name || "Camada")
+                });
             }
             if (!srcClip) return fail("Selecione uma camada de vídeo/texto na timeline.");
 
@@ -2549,13 +2564,7 @@ $._TTM_AUGUSTINUS = (function () {
             if (!outputPath) return fail("Caminho de saída do template .prproj não informado.");
 
             var frameDur = getFrameDurationSec(seq);
-            var srcTrackIdx = findDomClipTrackIndex(srcClip, seq, false);
-            var srcStartTicks = String(srcClip.start.ticks);
-            var srcEndTicks = String(srcClip.end.ticks);
-            var srcStartSec = Number(srcClip.start.seconds);
-            var srcEndSec = Number(srcClip.end.seconds);
-            var srcDurSec = Math.max(frameDur, srcEndSec - srcStartSec);
-            var srcName = String(srcClip.name || "Camada");
+            var srcDurSec = Math.max(frameDur, lastSec - firstSec);
             var seqId = seq.sequenceID ? String(seq.sequenceID) : "";
             var seqWidth = 1920;
             var seqHeight = 1080;
@@ -2598,17 +2607,128 @@ $._TTM_AUGUSTINUS = (function () {
             return ok({
                 path: checkOut.fsName || outputPath,
                 sequenceId: seqId,
-                trackIndex: srcTrackIdx,
-                startTicks: srcStartTicks,
-                endTicks: srcEndTicks,
+                layers: layers,
+                hasAdjustment: hasAdjustment,
+                trackIndex: findDomClipTrackIndex(srcClip, seq, false),
+                startTicks: String(srcClip.start.ticks),
+                endTicks: String(srcClip.end.ticks),
                 durationSec: srcDurSec,
-                clipName: srcName,
+                clipName: String(srcClip.name || "Camada"),
                 width: seqWidth,
                 height: seqHeight,
                 ticksPerFrame: ticksPerFrame,
                 hasGraphicComponent: hasGraphicComponent,
                 templateSeqName: String(payload.templateSeqName || "")
             });
+        } catch (e) {
+            return fail(e.message);
+        }
+    }
+
+    /** Trilha que ainda não existe conta como livre: será criada. */
+    function isTrackFree(tracks, idx, startSec, endSec) {
+        if (idx >= getTrackCount(tracks)) return true;
+        return !isTrackLocked(tracks[idx]) && !trackHasOverlap(tracks[idx], startSec, endSec);
+    }
+
+    /** Primeira trilha de um grupo de "count" trilhas seguidas, todas livres nesse intervalo. */
+    function findFreeBlock(tracks, from, count, startSec, endSec) {
+        for (var base = from < 0 ? 0 : from; ; base++) {
+            var free = true;
+            for (var i = 0; free && i < count; i++) free = isTrackFree(tracks, base + i, startSec, endSec);
+            if (free) return base;
+        }
+    }
+
+    /**
+     * Camadas soltas, passo 1: traz o modelo para o projeto e abre espaço na timeline.
+     * Quem copia os clipes é o Motor TTM (placeLayers); o ExtendScript não copia de uma sequência para outra.
+     */
+    function prepareLayerMacro(payloadJson) {
+        try {
+            var macro = safeParse(payloadJson);
+            var lt = macro.layerTemplate || {};
+            var seq = getActiveSequence();
+            if (!seq) return fail("Nenhuma sequência ativa.");
+            if (lt.missingTemplateFile) return fail("Arquivo da camada modelo não encontrado. Grave a macro de novo.");
+            var sel = getSelectedClips(seq);
+            var ref = null;
+            var top = -1;
+            for (var i = 0; i < sel.length; i++) {
+                if (isAudioTrackItem(sel[i])) continue;
+                if (!ref) ref = sel[i];
+                top = Math.max(top, findDomClipTrackIndex(sel[i], seq, false));
+            }
+            var align = lt.align || "playhead";
+            if (align !== "playhead" && !ref) return fail("Selecione um clipe na timeline (ou altere Posição para 'Na agulha').");
+            var dur = Math.max(getFrameDurationSec(seq), Number(lt.durationSec) || 0);
+            var start = getPlayheadSec(seq);
+            if (align === "clip_start") start = Number(ref.start.seconds);
+            else if (align === "clip_end") start = Number(ref.end.seconds) - dur;
+            else if (align === "cut_center") start = Number(ref.start.seconds) - dur / 2;
+            var at = makeTime(start, seq);
+            start = Number(at.seconds);
+
+            var warnings = [];
+            var item = findOrImportLayerTemplateSeqItem(lt.resolvedTemplatePath, lt.templateSeqName, warnings);
+            if (!item) return fail(warnings[0] || "O modelo da macro não pôde ser carregado no projeto.");
+
+            var nv = Math.max(1, Number(lt.trackCount) || 1);
+            var na = Math.max(0, Number(lt.audioTrackCount) || 0);
+            var video = findFreeBlock(seq.videoTracks, top + 1, nv, start, start + dur);
+            var audio = na ? findFreeBlock(seq.audioTracks, 0, na, start, start + dur) : 0;
+            var needV = Math.max(0, video + nv - getTrackCount(seq.videoTracks));
+            var needA = na ? Math.max(0, audio + na - getTrackCount(seq.audioTracks)) : 0;
+            if (needV || needA) {
+                if (!ensureQE()) return fail("O Premiere não deixou criar trilhas novas.");
+                // 1 = trilha de áudio padrão, que aceita som mono e estéreo
+                qe.project.getActiveSequence().addTracks(needV, getTrackCount(seq.videoTracks), needA, 1, getTrackCount(seq.audioTracks));
+                if (getTrackCount(seq.videoTracks) < video + nv || (na && getTrackCount(seq.audioTracks) < audio + na)) {
+                    return fail("O Premiere não criou as trilhas que faltam. Crie trilhas vazias e tente de novo.");
+                }
+            }
+            return ok({
+                sequenceId: String(seq.sequenceID || ""),
+                templateName: String(lt.templateSeqName || ""),
+                startTicks: String(at.ticks),
+                videoTrack: video,
+                audioTrack: audio
+            });
+        } catch (e) {
+            return fail(e.message);
+        }
+    }
+
+    /** Camadas soltas, passo 3: anota o que entrou, para o botão Desfazer tirar tudo de uma vez. */
+    function finishLayerMacro(payloadJson) {
+        try {
+            var payload = safeParse(payloadJson);
+            var seq = getActiveSequence();
+            if (!seq) return fail("Nenhuma sequência ativa.");
+            var placed = payload.placed || [];
+            var records = [];
+            for (var i = 0; i < placed.length; i++) {
+                var p = placed[i];
+                var tracks = p.isAudio ? seq.audioTracks : seq.videoTracks;
+                var tr = tracks[p.trackIndex];
+                var clip = null;
+                for (var c = 0; tr && c < getCollectionCount(tr.clips); c++) {
+                    if (String(tr.clips[c].start.ticks) === String(p.startTicks)) { clip = tr.clips[c]; break; }
+                }
+                if (!clip) continue;
+                records.push({
+                    seqId: String(seq.sequenceID || ""),
+                    seqName: String(seq.name || ""),
+                    trackIndex: p.trackIndex,
+                    isAudio: Boolean(p.isAudio),
+                    nodeId: String(clip.nodeId || ""),
+                    clipName: String(clip.name || ""),
+                    startTicks: String(clip.start.ticks),
+                    endTicks: String(clip.end.ticks)
+                });
+            }
+            pushApplyUndoEntry({ kind: "macro", name: payload.name || "Macro", clipRecords: [], placedAdjRecords: records });
+            return ok({ recorded: records.length });
         } catch (e) {
             return fail(e.message);
         }
@@ -2629,6 +2749,10 @@ $._TTM_AUGUSTINUS = (function () {
             room = reserveItemDuration(tplItem, desiredDur, Number(lt.durationSec), seq);
         }
         var freeIdx = findOrCreateFreeVideoTrack(seq, minTrackIdx, s, s + room.footprint);
+        // O som do bloco entra na trilha de áudio de mesmo número: sobe até as duas estarem livres
+        while (freeIdx >= 0 && lt.audioCount > 0 && !isTrackFree(seq.audioTracks, freeIdx, s, s + room.footprint)) {
+            freeIdx = findOrCreateFreeVideoTrack(seq, freeIdx + 1, s, s + room.footprint);
+        }
         if (freeIdx < 0) {
             room.restore();
             return { ok: false, error: "Todas as trilhas de vídeo acima estão ocupadas ou travadas." };
@@ -3511,6 +3635,8 @@ $._TTM_AUGUSTINUS = (function () {
         motorUndoImport: motorUndoImport,
         motorUndoStep: motorUndoStep,
         runMacro: runMacro,
+        prepareLayerMacro: prepareLayerMacro,
+        finishLayerMacro: finishLayerMacro,
         undoLastApply: undoLastApply,
         historyMark: historyMark,
         nativeUndo: nativeUndo,

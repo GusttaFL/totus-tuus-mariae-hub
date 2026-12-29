@@ -388,6 +388,7 @@
   </style>
   <script defer src="../shared/theme-engine/theme-engine.js"></script>
   <script defer src="../shared/search.js"></script>
+  <script defer src="keybind-capture.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body class="ttm-panel-shell">
@@ -515,6 +516,11 @@
           </button>
         </div>
 
+        <div id="kb-service-warning" class="mc-feedback is-warn">
+          <span id="kb-service-text"></span>
+          <button id="kb-service-restart" type="button" class="mc-btn mc-btn-sm" style="margin-left:6px;">Ligar de novo</button>
+        </div>
+
         <div id="kb-info-box" class="p-drawer" style="font-size:11px;color:var(--ttm-muted);">
           <p style="margin:0;line-height:1.45;">Aceita <strong>Mouse4</strong>, <strong>Mouse5</strong>, <strong>Botão do Meio</strong>, <strong>F1–F12</strong>, <strong>Numpad</strong> e combos com <strong>Ctrl/Alt</strong> (incluindo scroll). Clique esquerdo/direito e letras soltas são bloqueados para não atrapalhar a edição.</p>
         </div>
@@ -613,10 +619,10 @@
             <button type="button" data-ltkind="prproj" class="mc-chip">Camada como Nest (.prproj)</button>
           </div>
           <div id="pr-lt-mogrt-auto-note" class="ttm-muted" style="font-size:10.5px;line-height:1.4;">
-            Captura o <strong>Texto/Graphic</strong> selecionado <strong>sem mexer na timeline</strong>, gera um arquivo <strong>.mogrt</strong> editável (sem Nest) na pasta padrão abaixo e já cria a Macro pronta para uso.
+            Captura <strong>um</strong> <strong>Texto/Graphic</strong> selecionado <strong>sem mexer na timeline</strong>, gera um arquivo <strong>.mogrt</strong> editável (sem Nest) na pasta padrão abaixo e já cria a Macro pronta para uso.
           </div>
           <div id="pr-lt-prproj-note" class="ttm-muted" style="display:none;font-size:10.5px;line-height:1.4;">
-            Salva uma cópia isolada da camada selecionada em <strong>.prproj</strong> (entra como Nest, ideal para clipes de vídeo/compostos) <strong>sem mexer na timeline</strong>.
+            Salva <strong>todas as camadas selecionadas</strong>, na mesma ordem e nos mesmos tempos, em <strong>.prproj</strong> (entram juntas como um Nest) <strong>sem mexer na timeline</strong>. Serve para Color Matte, Camada de Ajuste, vídeo e texto. Dentro do Nest, a Camada de Ajuste só muda as camadas salvas com ela.
           </div>
           <div id="pr-lt-mogrt-dir-row" style="display:flex;flex-direction:column;gap:6px;">
             <span class="p-label" style="margin:0;">Pasta padrão de templates .mogrt</span>
@@ -699,7 +705,26 @@
             <svg class="p-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 4.9.8c0 1.7-2.4 2-2.4 3.7"/><path d="M12 17h.01"/></svg>
           </button>
         </div>
-        <button id="mc-tpl-toggle" type="button" class="mc-btn mc-btn-sm">Modelos prontos</button>
+        <div style="display:flex;gap:6px;">
+          <button id="mc-quick-toggle" type="button" class="mc-btn mc-btn-sm mc-btn-primary" title="Salvar o que está selecionado na timeline como macro">Gravar seleção</button>
+          <button id="mc-tpl-toggle" type="button" class="mc-btn mc-btn-sm">Modelos prontos</button>
+        </div>
+      </div>
+
+      <div id="mc-quick-drawer" class="p-drawer">
+        <strong style="font-size:12px;">Gravar seleção como macro</strong>
+        <span class="ttm-muted" style="font-size:10.5px;line-height:1.4;">Selecione na timeline as camadas e os áudios que quer guardar. Tudo é salvo com efeitos e keyframes, na mesma ordem e nos mesmos tempos, e volta na agulha com um clique.</span>
+        <label class="p-label">Nome<input id="mc-quick-name" class="ttm-input" maxlength="80" placeholder="Ex: Abertura com flash e som" /></label>
+        <label class="p-label">Como volta para a timeline<select id="mc-quick-insert" class="ttm-select">
+          <option value="layers">Camadas separadas, como eram (recomendado)</option>
+          <option value="nest">Tudo em um bloco só (Nest)</option>
+        </select></label>
+        <label style="display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--ttm-text);cursor:pointer;">
+          <input id="mc-quick-slot" type="checkbox" />
+          <span>Colocar também no primeiro slot livre</span>
+        </label>
+        <button id="mc-quick-save" type="button" class="ttm-btn ttm-btn-primary"><span>Gravar</span></button>
+        <div id="mc-quick-feedback" class="mc-feedback"></div>
       </div>
 
       <div id="mc-info-box" class="mc-intro">
@@ -787,7 +812,7 @@
               </div>
             </div>
             <div id="mc-adj-playhead-note" style="display:none;font-size:10px;color:var(--ttm-muted);padding:4px 7px;border:1px solid var(--ttm-border-soft);border-radius:3px;background:rgba(255,255,255,0.025);">
-              Na agulha (Playhead), cria 1 Camada de Ajuste exatamente onde o cursor azul estiver na timeline.
+              Na agulha (Playhead), cria 1 Camada de Ajuste exatamente onde o cursor azul estiver na timeline. Para guardar várias camadas empilhadas, use o botão <strong>Gravar seleção</strong> no topo desta aba.
             </div>
 
             <label style="display:flex;align-items:center;gap:6px;font-size:10.5px;color:var(--ttm-muted);cursor:pointer;">

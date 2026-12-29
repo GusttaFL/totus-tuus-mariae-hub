@@ -67,6 +67,11 @@
       evalHost: function (name, payload) { return evalHostFunction(name, payload); },
       premiereMajor: PREMIERE_MAJOR
     });
+    var LAYER_MACRO = cepRequire(path.join(pluginRoot, "lib", "layer-macro.js")).createLayerMacro({
+      core: core,
+      evalHost: function (name, payload) { return evalHostFunction(name, payload); },
+      premiereMajor: PREMIERE_MAJOR
+    });
     var themeEngine = cepRequire(path.join(pluginRoot, "client", "shared", "theme-engine", "theme-engine.js"));
 
     var STORAGE = core.createStorage({ pluginId: PLUGIN_ID });
@@ -99,6 +104,7 @@
 
     var overlayProc = null;
     var overlayStatus = "stopped"; // stopped | starting | running | missing_binary | error
+    var overlayHookError = ""; // o que o Windows não deixou a barra ouvir ("o mouse", "o teclado"), ou vazio
     var serverHandle = null;
     var runtimeInfo = null;
     var hostLoadedChecked = false;
@@ -570,6 +576,7 @@
 
       return stopOverlay().then(function () {
         overlayStatus = "starting";
+        overlayHookError = "";
         var cfg = STORAGE.getConfig();
         var startupPayload = {
           port: runtimeInfo.port,
@@ -637,6 +644,14 @@
                   LOGGER.info("Overlay nativo pronto (" + (cfg.hotkey || "Ctrl+Space") + ")");
                 } else if (evt.event === "openPanel") {
                   requestOpenPanel();
+                } else if (evt.event === "hookStatus") {
+                  var deaf = [];
+                  if (evt.keyboard === false) deaf.push("o teclado");
+                  if (evt.mouse === false) deaf.push("o mouse");
+                  overlayHookError = deaf.join(" nem ");
+                  if (overlayHookError) LOGGER.error("O Windows recusou ouvir " + overlayHookError + " (erro " + Number(evt.error) + ")");
+                } else if (evt.event === "capturedBinding") {
+                  dispatchCepEvent(PLUGIN_ID + ".capturedBinding", { binding: String(evt.binding || ""), cancelled: evt.cancelled === true });
                 }
               } catch (_e) {
                 LOGGER.info("[overlay] " + line);
@@ -1041,6 +1056,8 @@
 
     // Se o projeto não tem Camada de Ajuste, gera uma no tamanho da sequência e repete o macro uma vez
     function runMacroOnHost(macro) {
+      var lt = macro.targetMode === "layer_template" ? macro.layerTemplate : null;
+      if (lt && lt.insertAs === "layers" && !lt.missingTemplateFile) return LAYER_MACRO.run(macro);
       macro.canCreateAdjustment = true;
       return evalHostFunction("runMacro", macro).then(function (res) {
         if (!res || res.code !== "NEED_ADJUSTMENT_LAYER") return res;
@@ -1071,6 +1088,7 @@
               version: PLUGIN_VERSION,
               port: runtimeInfo ? runtimeInfo.port : 0,
               overlayStatus: overlayStatus,
+              hookError: overlayHookError,
               catalogCount: cachedCatalog.totalCount,
               host: null,
               hubPlugins: HUB_BUS.listPlugins().length,
@@ -1104,6 +1122,7 @@
               version: PLUGIN_VERSION,
               port: runtimeInfo ? runtimeInfo.port : 0,
               overlayStatus: overlayStatus,
+              hookError: overlayHookError,
               catalogCount: cachedCatalog.totalCount,
               host: pingRes && pingRes.ok ? pingRes.data : null,
               hubPlugins: HUB_BUS.listPlugins().length
@@ -1403,7 +1422,11 @@
             var macroId = "macro-layer-" + Date.now();
             var descText = layerSpec.kind === "mogrt"
               ? "Insere arquivo .mogrt editável na timeline"
-              : "Recria camada exata via .prproj (Nest)";
+              : (layerSpec.insertAs === "layers"
+                ? "Recoloca as camadas e os áudios gravados, com os efeitos"
+                : (layerSpec.layerCount > 1
+                  ? "Recria " + layerSpec.layerCount + " camadas juntas via .prproj (Nest)"
+                  : "Recria camada exata via .prproj (Nest)"));
             var candidate = {
               id: macroId,
               name: mName,
@@ -1493,8 +1516,18 @@
               var durSec = (hostRes.data && typeof hostRes.data.durationSec === "number" && hostRes.data.durationSec > 0)
                 ? hostRes.data.durationSec
                 : 5;
+              var layers = (hostRes.data && Array.isArray(hostRes.data.layers)) ? hostRes.data.layers : [];
+              if (kind === "mogrt_auto" && layers.length > 1) {
+                return {
+                  ok: false,
+                  code: "NEEDS_NEST",
+                  layerCount: layers.length,
+                  error: "O .mogrt guarda uma camada só e você selecionou " + layers.length + ". Use 'Camada como Nest (.prproj)' para salvar todas juntas."
+                };
+              }
               var rawBuf = fs.readFileSync(rawTempPath);
               var extractOpts = {
+                layers: layers,
                 name: mName,
                 templateSeqName: tplSeqName,
                 sequenceId: (hostRes.data && hostRes.data.sequenceId) || "",
@@ -1545,7 +1578,7 @@
                 });
               }
 
-              // kind === "prproj" — clean isolated single-layer Nest .prproj
+              // kind === "prproj" — Nest .prproj só com as camadas selecionadas
               var iso;
               try {
                 iso = core.buildIsolatedPrprojFromExport(rawBuf, extractOpts);
@@ -1561,11 +1594,22 @@
                 kind: "prproj",
                 templateFile: tplFile,
                 templateSeqName: tplSeqName,
+                layerCount: iso.extracted.layerCount,
+                audioCount: iso.extracted.audioCount,
+                trackCount: iso.extracted.trackCount,
+                audioTrackCount: iso.extracted.audioTrackCount,
+                insertAs: ctx.body.insertAs === "layers" ? "layers" : "nest",
                 clipName: (hostRes.data && hostRes.data.clipName) || mName,
                 durationSec: durSec,
                 durationMode: ltDurMode,
                 align: ltAlign,
                 scope: ltScope
+              }, {
+                layerCount: iso.extracted.layerCount,
+                audioCount: iso.extracted.audioCount,
+                warning: ctx.body.insertAs !== "layers" && hostRes.data && hostRes.data.hasAdjustment
+                  ? "Dentro do Nest, a Camada de Ajuste só muda as camadas salvas junto com ela, não os clipes de baixo da timeline."
+                  : ""
               });
             } finally {
               try {
@@ -1573,6 +1617,11 @@
               } catch (_eCleanup) {}
             }
           });
+        },
+        // O painel encaixado não recebe todos os botões do mouse: quem ouve é a barra, que devolve pelo evento capturedBinding
+        "POST /api/keybinds/capture": function (ctx) {
+          var sent = notifyOverlay(ctx.body.active === true ? "CAPTURE_START" : "CAPTURE_STOP");
+          return { ok: true, listening: Boolean(sent && ctx.body.active === true), overlayStatus: overlayStatus };
         },
         "GET /api/keybinds": function () {
           return { ok: true, keybinds: STORAGE.getKeybinds() };

@@ -6,6 +6,9 @@ var path = require("path");
 var zlib = require("zlib");
 
 var MAX_GUNZIP_BYTES = 128 * 1024 * 1024;
+var VIDEO_MEDIA_TYPE = "228cda18-3625-4d2d-951e-348879e4ed93";
+var AUDIO_MEDIA_TYPE = "80b8e3d5-6dca-4195-aefb-cb5f407ab009";
+var MAX_LAYERS = 50; // igual a MAX_TEMPLATE_LAYERS em storage.js
 var DEFAULT_FRAME_RATE_TICKS = 4233600000n;
 var DEFAULT_FRAME_RECT = "0,0,1920,1080";
 var TICKS_PER_SECOND = 254016000000n;
@@ -508,22 +511,27 @@ function getTrackItemName(vtiBlock, byId) {
   return parseSimpleTagValue(scBlk.xml, "Name") || "";
 }
 
+/** Serve para vídeo e áudio (opts.isAudio, com o grupo de trilhas de áudio em vtgBlock). */
 function findMatchingVideoTrackItem(parsed, vtgBlock, opts) {
+  var trackTag = opts.isAudio ? "AudioClipTrack" : "VideoClipTrack";
+  var itemTag = trackTag + "Item";
   var trackUids = extractTrackUidsFromGroup(vtgBlock.xml);
   var targetStart = toBigIntSafe(opts.startTicks, null);
   var targetEnd = toBigIntSafe(opts.endTicks, null);
-  var frameRateTicks = toBigIntSafe(parseSimpleTagValue(vtgBlock.xml, "FrameRate"), DEFAULT_FRAME_RATE_TICKS);
+  // No áudio o "quadro" é uma amostra: a folga continua sendo a do vídeo
+  var frameRateTicks = opts.tolerance || toBigIntSafe(parseSimpleTagValue(vtgBlock.xml, "FrameRate"), DEFAULT_FRAME_RATE_TICKS);
   var wantedTrackIdx = (typeof opts.trackIndex === "number" && opts.trackIndex >= 0) ? opts.trackIndex : -1;
   var wantedName = String(opts.clipName || "").trim();
 
   var candidates = [];
   for (var t = 0; t < trackUids.length; t++) {
     var trBlk = parsed.byUid[trackUids[t]];
-    if (!trBlk || trBlk.tag !== "VideoClipTrack") continue;
+    if (!trBlk || trBlk.tag !== trackTag) continue;
     var itemRefs = extractTrackItemRefsFromTrack(trBlk.xml);
     for (var k = 0; k < itemRefs.length; k++) {
       var vti = parsed.byId[itemRefs[k]];
-      if (!vti || vti.tag !== "VideoClipTrackItem") continue;
+      if (!vti || vti.tag !== itemTag) continue;
+      if (opts.taken && opts.taken[vti.objectId]) continue;
       var sVal = toBigIntSafe(parseSimpleTagValue(vti.xml, "Start"), 0n);
       var eVal = toBigIntSafe(parseSimpleTagValue(vti.xml, "End"), 0n);
       candidates.push({
@@ -573,6 +581,9 @@ function findMatchingVideoTrackItem(parsed, vtgBlock, opts) {
       return near[0];
     }
   }
+
+  // Várias camadas: sem o tempo certo, um palpite traria o clipe errado
+  if (opts.strict) return null;
 
   // 3) Single candidate fallback (e.g. already-isolated sequence export)
   if (candidates.length === 1) return candidates[0];
@@ -656,6 +667,61 @@ function inspectTrackItemSubgraph(parsed, vtiBlock) {
   };
 }
 
+/** Acha no arquivo exportado todas as camadas e áudios pedidos (opts.layers), de baixo para cima. Sem a lista, vale a camada única de sempre. */
+function findSelectedLayers(parsed, vtgBlock, atgBlock, tolerance, opts) {
+  var wanted = Array.isArray(opts.layers) && opts.layers.length > 1 ? opts.layers : null;
+  var taken = Object.create(null);
+  var found = [];
+  if (!wanted) {
+    var only = findMatchingVideoTrackItem(parsed, vtgBlock, opts);
+    if (only) found.push(only);
+  } else {
+    if (wanted.length > MAX_LAYERS) throw new Error("Camadas demais de uma vez (máximo " + MAX_LAYERS + ").");
+    for (var w = 0; w < wanted.length; w++) {
+      var isAudio = wanted[w].isAudio === true;
+      var hit = isAudio && !atgBlock ? null : findMatchingVideoTrackItem(parsed, isAudio ? atgBlock : vtgBlock,
+        Object.assign({}, wanted[w], { isAudio: isAudio, taken: taken, strict: true, tolerance: tolerance }));
+      if (!hit) throw new Error("Camada '" + String(wanted[w].clipName || w + 1) + "' nao encontrada na sequencia exportada.");
+      taken[hit.vti.objectId] = true;
+      hit.isAudio = isAudio;
+      found.push(hit);
+    }
+  }
+  return found.sort(function (a, b) {
+    if (a.trackIndex !== b.trackIndex) return a.trackIndex - b.trackIndex;
+    return a.startTicks < b.startTicks ? -1 : (a.startTicks > b.startTicks ? 1 : 0);
+  });
+}
+
+/** Junta as camadas por trilha, de baixo para cima; trilhas que ficaram sem nada saem. */
+function groupByTrack(layers) {
+  var out = [];
+  layers.forEach(function (l) {
+    var last = out[out.length - 1];
+    if (last && last.uid === l.trackUid) last.items.push(l);
+    else out.push({ uid: l.trackUid, items: [l] });
+  });
+  return out;
+}
+
+function trackRefs(tracks, tag, indent) {
+  return tracks.map(function (t, n) {
+    return "\n" + indent + "<" + tag + " Index=\"" + n + "\" ObjectURef=\"" + t.uid + "\"/>";
+  }).join("");
+}
+
+/** Deixa na trilha só os itens escolhidos e a renumera. */
+function keepTrackItems(xml, n, items, mediaType) {
+  var tail = "\n\t\t\t\t<MediaType>" + mediaType + "</MediaType>\n\t\t\t\t<Index>" + n + "</Index>\n\t\t\t";
+  var list = items.length === 0 ? "" : "\n\t\t\t\t<TrackItems Version=\"1\">" + items.map(function (l, k) {
+    return "\n\t\t\t\t\t<TrackItem Index=\"" + k + "\" ObjectRef=\"" + l.vti.objectId + "\"/>";
+  }).join("") + "\n\t\t\t\t</TrackItems>";
+  var out = replaceSimpleTagValue(xml, "Index", String(n));
+  out = replaceSimpleTagValue(out, "ID", String(n + 2));
+  out = cleanSectionBlock(out, "ClipItems", list + tail);
+  return cleanSectionBlock(out, "TransitionItems", tail);
+}
+
 function extractIsolatedLayerPrproj(prprojInput, opts) {
   opts = opts || {};
   var xml = readPrprojXml(prprojInput);
@@ -690,15 +756,26 @@ function extractIsolatedLayerPrproj(prprojInput, opts) {
   if (frameRateTicks <= 0n) frameRateTicks = DEFAULT_FRAME_RATE_TICKS;
   var rect = parseFrameRect(parseSimpleTagValue(vtgBlock.xml, "FrameRect"));
 
-  var matched = findMatchingVideoTrackItem(parsed, vtgBlock, opts);
-  if (!matched) {
+  var layers = findSelectedLayers(parsed, vtgBlock, atgBlock, frameRateTicks, opts);
+  var videoLayers = layers.filter(function (l) { return !l.isAudio; });
+  var audioLayers = layers.filter(function (l) { return l.isAudio; });
+  if (videoLayers.length === 0) {
     throw new Error("Camada selecionada nao encontrada na sequencia exportada.");
   }
 
-  var durationTicks = matched.endTicks - matched.startTicks;
+  var firstTicks = layers[0].startTicks;
+  var lastTicks = layers[0].endTicks;
+  layers.forEach(function (l) {
+    if (l.startTicks < firstTicks) firstTicks = l.startTicks;
+    if (l.endTicks > lastTicks) lastTicks = l.endTicks;
+  });
+  var durationTicks = lastTicks - firstTicks;
   if (durationTicks <= 0n) durationTicks = frameRateTicks;
 
-  var info = inspectTrackItemSubgraph(parsed, matched.vti);
+  var keptTracks = groupByTrack(videoLayers);
+
+  // Só o .mogrt usa estes dados, e ele guarda uma camada só
+  var info = inspectTrackItemSubgraph(parsed, videoLayers[0].vti);
 
   // Clone mutable XML map keyed by block index
   var editedXml = new Array(parsed.blocks.length);
@@ -818,67 +895,42 @@ function extractIsolatedLayerPrproj(prprojInput, opts) {
   sXml = cleanSequenceProperties(sXml);
   editedXml[targetSeq.index] = sXml;
 
-  // 5) Keep ONLY the single VideoClipTrack containing the target VideoClipTrackItem
+  // 5) Keep ONLY the VideoClipTracks that hold the selected items, renumbered from 0
   var vtgXml = editedXml[vtgBlock.index];
   vtgXml = cleanSectionBlock(
     vtgXml,
     "Tracks",
-    "\n\t\t\t\t<Track Index=\"0\" ObjectURef=\"" + matched.trackUid + "\"/>\n\t\t\t"
+    trackRefs(keptTracks, "Track", "\t\t\t\t") + "\n\t\t\t"
   );
-  vtgXml = replaceSimpleTagValue(vtgXml, "NextTrackID", "3");
+  vtgXml = replaceSimpleTagValue(vtgXml, "NextTrackID", String(keptTracks.length + 2));
   editedXml[vtgBlock.index] = vtgXml;
 
-  var keptVideoTrack = parsed.byUid[matched.trackUid];
-  if (keptVideoTrack) {
-    var vtXml = editedXml[keptVideoTrack.index];
-    vtXml = replaceSimpleTagValue(vtXml, "Index", "0");
-    vtXml = replaceSimpleTagValue(vtXml, "ID", "2");
-    vtXml = cleanSectionBlock(
-      vtXml,
-      "ClipItems",
-      "\n\t\t\t\t<TrackItems Version=\"1\">\n\t\t\t\t\t<TrackItem Index=\"0\" ObjectRef=\"" + matched.vti.objectId + "\"/>\n\t\t\t\t</TrackItems>\n\t\t\t\t<MediaType>228cda18-3625-4d2d-951e-348879e4ed93</MediaType>\n\t\t\t\t<Index>0</Index>\n\t\t\t"
-    );
-    vtXml = cleanSectionBlock(
-      vtXml,
-      "TransitionItems",
-      "\n\t\t\t\t<MediaType>228cda18-3625-4d2d-951e-348879e4ed93</MediaType>\n\t\t\t\t<Index>0</Index>\n\t\t\t"
-    );
-    editedXml[keptVideoTrack.index] = vtXml;
-  }
+  keptTracks.forEach(function (kept, n) {
+    var keptVideoTrack = parsed.byUid[kept.uid];
+    if (!keptVideoTrack) return;
+    editedXml[keptVideoTrack.index] = keepTrackItems(editedXml[keptVideoTrack.index], n, kept.items, VIDEO_MEDIA_TYPE);
+  });
 
-  // 6) Keep ONLY 1 empty AudioClipTrack (zero audio clips/transitions)
+  // 6) Keep the AudioClipTracks with selected audio, or 1 empty one (zero audio clips/transitions)
   if (atgBlock) {
     var audioTrackUids = extractTrackUidsFromGroup(atgBlock.xml);
-    var keptAudioUid = audioTrackUids[0] || "";
-    if (keptAudioUid) {
+    var keptAudio = audioLayers.length ? groupByTrack(audioLayers) : (audioTrackUids[0] ? [{ uid: audioTrackUids[0], items: [] }] : []);
+    if (keptAudio.length) {
       var atgXml = editedXml[atgBlock.index];
       atgXml = cleanSectionBlock(
         atgXml,
         "Tracks",
-        "\n\t\t\t\t<Track Index=\"0\" ObjectURef=\"" + keptAudioUid + "\"/>\n\t\t\t"
+        trackRefs(keptAudio, "Track", "\t\t\t\t") + "\n\t\t\t"
       );
-      atgXml = replaceSimpleTagValue(atgXml, "NextTrackID", "3");
+      atgXml = replaceSimpleTagValue(atgXml, "NextTrackID", String(keptAudio.length + 2));
       editedXml[atgBlock.index] = atgXml;
 
-      var keptAudioTrack = parsed.byUid[keptAudioUid];
-      if (keptAudioTrack) {
-        var atXml = editedXml[keptAudioTrack.index];
-        atXml = replaceSimpleTagValue(atXml, "Index", "0");
-        atXml = replaceSimpleTagValue(atXml, "ID", "2");
-        atXml = cleanSectionBlock(
-          atXml,
-          "ClipItems",
-          "\n\t\t\t\t<MediaType>80b8e3d5-6dca-4195-aefb-cb5f407ab009</MediaType>\n\t\t\t\t<Index>0</Index>\n\t\t\t"
-        );
-        atXml = cleanSectionBlock(
-          atXml,
-          "TransitionItems",
-          "\n\t\t\t\t<MediaType>80b8e3d5-6dca-4195-aefb-cb5f407ab009</MediaType>\n\t\t\t\t<Index>0</Index>\n\t\t\t"
-        );
-        editedXml[keptAudioTrack.index] = atXml;
-      }
+      keptAudio.forEach(function (kept, n) {
+        var keptAudioTrack = parsed.byUid[kept.uid];
+        if (keptAudioTrack) editedXml[keptAudioTrack.index] = keepTrackItems(editedXml[keptAudioTrack.index], n, kept.items, AUDIO_MEDIA_TYPE);
+      });
 
-      // Prune AudioTrackInlet.Sources to ONLY the single kept audio track (otherwise MasterTrack keeps all deleted audio tracks alive!)
+      // Prune AudioTrackInlet.Sources to ONLY the kept audio tracks (otherwise MasterTrack keeps all deleted audio tracks alive!)
       var mtIdx = atgXml.indexOf("<MasterTrack ");
       if (mtIdx !== -1) {
         var mtEnd = atgXml.indexOf("/>", mtIdx);
@@ -893,7 +945,7 @@ function extractIsolatedLayerPrproj(prprojInput, opts) {
             editedXml[inBlk.index] = cleanSectionBlock(
               editedXml[inBlk.index],
               "Sources",
-              "\n\t\t\t<Source Index=\"0\" ObjectURef=\"" + keptAudioUid + "\"/>\n\t\t"
+              trackRefs(keptAudio, "Source", "\t\t\t") + "\n\t\t"
             );
           }
         }
@@ -901,16 +953,23 @@ function extractIsolatedLayerPrproj(prprojInput, opts) {
     }
   }
 
-  // 7) Normalize target VideoClipTrackItem timing to [0, durationTicks]
-  var vtiXml = editedXml[matched.vti.index];
-  vtiXml = removeSimpleTag(vtiXml, "Start");
-  if (vtiXml.indexOf("<End>") !== -1) {
-    vtiXml = replaceSimpleTagValue(vtiXml, "End", durationTicks.toString());
-  } else {
-    vtiXml = vtiXml.replace("</TrackItem>", "\t<End>" + durationTicks.toString() + "</End>\n\t\t\t</TrackItem>");
-  }
-  vtiXml = removeSectionTagBlock(vtiXml, "Markers");
-  editedXml[matched.vti.index] = vtiXml;
+  // 7) Move the items so the earliest one starts at 0, keeping the distance between them
+  layers.forEach(function (l) {
+    var vtiXml = editedXml[l.vti.index];
+    var newStart = l.startTicks - firstTicks;
+    var newEnd = l.endTicks - firstTicks;
+    if (newEnd <= newStart) newEnd = newStart + frameRateTicks;
+    // Sem <Start> o Premiere entende 0; quem começa depois sempre tem a etiqueta no original
+    if (newStart === 0n) vtiXml = removeSimpleTag(vtiXml, "Start");
+    else vtiXml = replaceSimpleTagValue(vtiXml, "Start", newStart.toString());
+    if (vtiXml.indexOf("<End>") !== -1) {
+      vtiXml = replaceSimpleTagValue(vtiXml, "End", newEnd.toString());
+    } else {
+      vtiXml = vtiXml.replace("</TrackItem>", "\t<End>" + newEnd.toString() + "</End>\n\t\t\t</TrackItem>");
+    }
+    vtiXml = removeSectionTagBlock(vtiXml, "Markers");
+    editedXml[l.vti.index] = vtiXml;
+  });
 
   // 8) Reachability BFS from Project (ObjectID="1") using edited XMLs
   var reachable = new Uint8Array(parsed.blocks.length);
@@ -952,6 +1011,10 @@ function extractIsolatedLayerPrproj(prprojInput, opts) {
     gzBuffer: zlib.gzipSync(Buffer.from(finalXml, "utf8")),
     seqUid: targetSeq.objectUid,
     isGraphic: info.isGraphic,
+    layerCount: videoLayers.length,
+    audioCount: audioLayers.length,
+    trackCount: keptTracks.length,
+    audioTrackCount: groupByTrack(audioLayers).length,
     durationTicks: durationTicks,
     frameRateTicks: frameRateTicks,
     width: rect.width,
@@ -1105,6 +1168,9 @@ function buildMogrtFromPrproj(prprojInput, opts) {
   opts = opts || {};
   var name = String(opts.name || opts.clipName || "Augustinus Layer").replace(/\0/g, "").trim() || "Augustinus Layer";
   var safeBase = sanitizeMogrtFileBase(name);
+  if (Array.isArray(opts.layers) && opts.layers.length > 1) {
+    throw new Error("O .mogrt guarda uma camada só. Para salvar as " + opts.layers.length + " camadas juntas, use a opção 'Camada como Nest (.prproj)'.");
+  }
   var extracted = extractIsolatedLayerPrproj(prprojInput, Object.assign({}, opts, { forMogrt: true }));
 
   if (!extracted.isGraphic) {
