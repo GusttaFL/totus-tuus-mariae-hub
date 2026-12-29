@@ -853,6 +853,32 @@ function applyLocalLibraryMcpResponse(store) {
   }
 }
 
+// Formato fixo da resposta: o Gemini fica impedido de inventar campos ou esquecer aspas
+var AI_RESPONSE_SCHEMA = {
+  type: "OBJECT",
+  properties: {
+    items: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        properties: {
+          id: { type: "STRING" },
+          category: { type: "STRING", enum: Object.keys(VALID_CATEGORIES) },
+          bpm: { type: "NUMBER" },
+          moods: { type: "ARRAY", items: { type: "STRING" } },
+          tags: { type: "ARRAY", items: { type: "STRING" } },
+          compass: { type: "OBJECT", properties: { x: { type: "NUMBER" }, y: { type: "NUMBER" } }, required: ["x", "y"] },
+          confidence: { type: "NUMBER" },
+          summaryPtBr: { type: "STRING" }
+        },
+        required: ["id", "category", "moods", "tags", "compass", "confidence", "summaryPtBr"]
+      }
+    }
+  },
+  required: ["items"]
+};
+var AI_MAX_REPEATS = 2;
+
 function categorizeLocalLibraryWithGemini(store, opts) {
   var o = opts || {};
   if (o.confirmed !== true) {
@@ -894,7 +920,10 @@ function categorizeLocalLibraryWithGemini(store, opts) {
   }
 
   // Limite por minuto do plano grátis (429) ou servidor cheio: espera e tenta de novo, até 3 vezes
+  var useSchema = true;
   function sendBatch(promptText, attempt) {
+    var generationConfig = { responseMimeType: "application/json", temperature: 0.25 };
+    if (useSchema) generationConfig.responseSchema = AI_RESPONSE_SCHEMA;
     return sourceSec.secureRequest(url, {
       providerId: "gemini",
       method: "POST",
@@ -905,13 +934,18 @@ function categorizeLocalLibraryWithGemini(store, opts) {
       },
       body: JSON.stringify({
         contents: [{ role: "user", parts: [{ text: promptText }] }],
-        generationConfig: { responseMimeType: "application/json", temperature: 0.25 }
+        generationConfig: generationConfig
       }),
       timeoutMs: 60000,
       abortRef: abortRef,
       transport: o.transport,
       dnsLookup: o.dnsLookup
     }).then(function (res) {
+      // Modelo que não aceita o formato fixo: segue só com as instruções escritas
+      if (res.statusCode === 400 && useSchema) {
+        useSchema = false;
+        return sendBatch(promptText, attempt);
+      }
       if ((res.statusCode === 429 || res.statusCode >= 500) && attempt < 3) {
         if (onProgress) {
           try { onProgress({ waiting: true, processedCount: processedCount, totalCount: targets.length, updatedCount: updatedTotal }); } catch (_w) {}
@@ -924,49 +958,90 @@ function categorizeLocalLibraryWithGemini(store, opts) {
     });
   }
 
+  function buildPrompt(slice) {
+    var compact = slice.map(function (it, n) {
+      return {
+        id: String(n + 1), // número curto: a IA copiava errado o código longo
+        title: String(it.title || "").slice(0, 100),
+        fileName: String(it.fileName || "").slice(0, 140),
+        folder: String(it.relPath || "").split("/").slice(0, -1).join("/").slice(-100),
+        artist: it.author && it.author !== "Meu PC" ? String(it.author).slice(0, 60) : "",
+        sizeKb: Math.round(Number(it.sizeBytes || 0) / 1024),
+        currentCategory: String(it.category || "music"),
+        audio: audioAnalyzer.forAi(usableAudio(it)) || undefined,
+        heard: soundRecognizer.forAi(it.sounds)
+      };
+    });
+    return [
+      "Você organiza a biblioteca de um editor de vídeo brasileiro. Classifique cada arquivo para que ele o ache na busca.",
+      "Responda EXCLUSIVAMENTE em JSON válido no formato:",
+      '{ "items": [{ "id": "1", "category": "music|sfx|ambience|video|image|texture|icon|logo|historical|maps", "bpm": 115, "moods": ["alegre","happy"], "tags": ["rock","guitarra"], "compass": { "x": 0.5, "y": 0.6 }, "confidence": 0.9, "summaryPtBr": "1 frase curta" }] }',
+      "Devolva um item para cada id recebido, com o mesmo id.",
+      "compass: x de -1 (triste/tenso) a 1 (alegre); y de -1 (calmo) a 1 (agitado).",
+      AI_RULES_PT.join("\n"),
+      "Itens: " + JSON.stringify(compact)
+    ].join("\n");
+  }
+
+  // Devolve { missing, patches }: só entram respostas sobre arquivos deste lote
+  function readAnswer(slice, res) {
+    var byKey = Object.create(null);
+    slice.forEach(function (it) { byKey[String(it.id)] = it; });
+    slice.forEach(function (it, n) { byKey[String(n + 1)] = it; });
+    var got = Object.create(null);
+    var patches = [];
+    geminiModel.parseItems(geminiModel.responseText(res.body.toString("utf8"))).forEach(function (p) {
+      var it = p && typeof p === "object" ? byKey[String(p.id)] : null;
+      if (!it || got[it.id]) return;
+      got[it.id] = true;
+      patches.push(Object.assign({}, p, { id: it.id }));
+    });
+    return { patches: patches, missing: slice.filter(function (it) { return !got[it.id]; }) };
+  }
+
+  function isAborted() {
+    return Boolean(abortRef && abortRef.aborted);
+  }
+
+  // Analisa a fatia e repete só o que faltou, em pedaços menores. Devolve quantos arquivos deram certo
+  function analyzeSlice(slice, repeat) {
+    if (isAborted()) return Promise.resolve(0);
+    return sendBatch(buildPrompt(slice), 0).then(function (res) {
+      if (!res) return 0;
+      if (res.statusCode === 429) throw new Error("O Gemini atingiu o limite de uso da sua chave. Continue mais tarde.");
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        throw new Error("O Gemini recusou o pedido (HTTP " + res.statusCode + ").");
+      }
+      var answer = readAnswer(slice, res);
+      var done = answer.patches.length ? applyCategorizationPatchesToStore(store, answer.patches).updatedCount : 0;
+      updatedTotal += done;
+      if (!answer.missing.length || repeat >= AI_MAX_REPEATS) return done;
+      var size = Math.max(5, Math.ceil(answer.missing.length / 2));
+      var again = Promise.resolve(done);
+      for (var at = 0; at < answer.missing.length; at += size) {
+        (function (part) {
+          again = again.then(function (sum) {
+            return analyzeSlice(part, repeat + 1).then(function (n) { return sum + n; });
+          });
+        })(answer.missing.slice(at, at + size));
+      }
+      return again;
+    });
+  }
+
+  var emptyBatches = 0;
   var chain = Promise.resolve();
   for (var b = 0; b < totalBatches; b++) {
     (function (batchIndex) {
       chain = chain.then(function () {
-        if (abortRef && abortRef.aborted) return;
+        if (isAborted()) return;
         var slice = targets.slice(batchIndex * chunkSize, (batchIndex + 1) * chunkSize);
-        var compact = slice.map(function (it) {
-          return {
-            id: String(it.id),
-            title: String(it.title || "").slice(0, 100),
-            fileName: String(it.fileName || "").slice(0, 140),
-            folder: String(it.relPath || "").split("/").slice(0, -1).join("/").slice(-100),
-            artist: it.author && it.author !== "Meu PC" ? String(it.author).slice(0, 60) : "",
-            sizeKb: Math.round(Number(it.sizeBytes || 0) / 1024),
-            currentCategory: String(it.category || "music"),
-            audio: audioAnalyzer.forAi(usableAudio(it)) || undefined,
-            heard: soundRecognizer.forAi(it.sounds)
-          };
-        });
-        var promptText = [
-          "Você organiza a biblioteca de um editor de vídeo brasileiro. Classifique cada arquivo para que ele o ache na busca.",
-          "Responda EXCLUSIVAMENTE em JSON válido no formato:",
-          '{ "items": [{ "id": "...", "category": "music|sfx|ambience|video|image|texture|icon|logo|historical|maps", "bpm": 115, "moods": ["alegre","happy"], "tags": ["rock","guitarra"], "compass": { "x": 0.5, "y": 0.6 }, "confidence": 0.9, "summaryPtBr": "1 frase curta" }] }',
-          "compass: x de -1 (triste/tenso) a 1 (alegre); y de -1 (calmo) a 1 (agitado).",
-          AI_RULES_PT.join("\n"),
-          "Itens: " + JSON.stringify(compact)
-        ].join("\n");
-
-        return sendBatch(promptText, 0).then(function (res) {
-          if (!res) return;
-          if (res.statusCode === 429) throw new Error("O Gemini atingiu o limite de uso da sua chave. O que já foi feito ficou salvo: continue mais tarde.");
-          if (res.statusCode < 200 || res.statusCode >= 300) {
-            throw new Error("Gemini API retornou HTTP " + res.statusCode + ".");
-          }
-          var outer = JSON.parse(res.body.toString("utf8"));
-          var txt = outer && outer.candidates && outer.candidates[0] && outer.candidates[0].content && outer.candidates[0].content.parts && outer.candidates[0].content.parts[0] && outer.candidates[0].content.parts[0].text;
-          if (!txt) throw new Error("Resposta vazia da Gemini API.");
-          var cleaned = String(txt).replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
-          var parsed = JSON.parse(cleaned);
-          var patchArr = (parsed && Array.isArray(parsed.items)) ? parsed.items : [];
-          var applied = applyCategorizationPatchesToStore(store, patchArr);
+        return analyzeSlice(slice, 0).then(function (done) {
+          if (isAborted()) return;
+          emptyBatches = done ? 0 : emptyBatches + 1;
+          // Dois lotes seguidos sem nada aproveitável: insistir só gastaria o limite da chave
+          if (emptyBatches >= 2) throw new Error("O Gemini está mandando respostas que não dá para ler. Tente de novo mais tarde.");
           processedCount += slice.length;
-          updatedTotal += applied.updatedCount;
           if (onProgress) {
             try {
               onProgress({
@@ -986,10 +1061,11 @@ function categorizeLocalLibraryWithGemini(store, opts) {
   return chain.then(function () {
     return {
       ok: true,
-      aborted: Boolean(abortRef && abortRef.aborted),
+      aborted: isAborted(),
       totalCount: targets.length,
       processedCount: processedCount,
       updatedCount: updatedTotal,
+      missingCount: Math.max(0, processedCount - updatedTotal),
       totalBatches: totalBatches
     };
   });

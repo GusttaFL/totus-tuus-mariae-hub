@@ -1,7 +1,7 @@
 "use strict";
 
 // Ouve cada áudio com um modelo que roda no PC (CED-mini) e diz o que é o som: porta, trovão, risada...
-// Precisa do Python local com onnxruntime e do modelo em <dados do Caecilia>/models/ced-mini. Sem eles, o resto funciona igual.
+// Python, modelo e FFmpeg vêm do instalador (pasta runtime/sons do HUB). Sem eles, o resto funciona igual.
 
 var fs = require("fs");
 var os = require("os");
@@ -26,18 +26,20 @@ var MIN_SHOW = 0.2;
 var MIN_AI = 0.12;
 
 function pythonPath() {
-  // Mesmo ambiente do Premiere Super MCP, que já traz numpy e onnxruntime
+  // Sem a pasta do instalador: ambiente do Premiere Super MCP, que já traz numpy e onnxruntime
   var venv = path.join(os.homedir(), ".gemini", "antigravity", "scratch", "premiere-super-mcp", "local-worker", ".venv");
   return process.platform === "win32" ? path.join(venv, "Scripts", "python.exe") : path.join(venv, "bin", "python");
 }
 
 function getStatus(store, opts) {
   var o = opts || {};
-  var modelDir = path.join(store.dataDir, "models", "ced-mini");
-  var py = o.python || pythonPath();
+  var bundled = audioAnalyzer.soundRuntimeDir();
+  var hasBundled = bundled && fs.existsSync(path.join(bundled, "receita.txt")); // o instalador grava por último
+  var modelDir = hasBundled ? path.join(bundled, "ced-mini") : path.join(store.dataDir, "models", "ced-mini");
+  var py = o.python || (hasBundled ? path.join(bundled, "python", "python.exe") : pythonPath());
   var reason = "";
-  if (!fs.existsSync(path.join(modelDir, "model.onnx")) || !fs.existsSync(path.join(modelDir, "class_labels_indices.csv"))) reason = "modelo de sons não instalado";
-  else if (!fs.existsSync(py)) reason = "Python do Premiere Super MCP não encontrado";
+  if (!fs.existsSync(path.join(modelDir, "model.onnx")) || !fs.existsSync(path.join(modelDir, "class_labels_indices.csv"))) reason = "para reconhecer os sons, rode o Instalar-TTM-HUB e aceite a análise de som";
+  else if (!fs.existsSync(py)) reason = "falta o Python da análise de som: rode o Instalar-TTM-HUB";
   else if (!audioAnalyzer.findFfmpeg() && !o.args) reason = "ffmpeg não encontrado";
   return { ready: !reason, reason: reason, modelDir: modelDir, python: py };
 }

@@ -923,7 +923,7 @@ var KEY_SCOPES_PT = {
   nasa: "Espaço, Vídeo e Histórico",
   smithsonian: "Acervo Histórico CC0",
   unsplash: "Fotos (requer crédito)",
-  gemini: "IA Multimodal (Opt-in)"
+  gemini: "IA que organiza seus arquivos e sugere trilhas"
 };
 
 function verifyApiKey(keyName, apiKey, opts) {
@@ -1345,7 +1345,7 @@ function createMediaHub(options) {
     var textCat = isSound ? "ALL" : category;
     var compass = p.compass || null;
     var cfg = store ? store.getConfig() : { enabledProviders: {}, licenseMode: "separated_all" };
-    var secrets = store ? store.getSecrets() : {};
+    var secrets = {};
     var licenseMode = p.licenseMode || cfg.licenseMode || "separated_all";
     var onPartial = typeof p.onPartial === "function" ? p.onPartial : null;
     var masterAbort = (p.abortRef && typeof p.abortRef === "object") ? p.abortRef : null;
@@ -1380,7 +1380,12 @@ function createMediaHub(options) {
           new Promise(function (resolve) { setTimeout(function () { resolve({}); }, 1200); })
         ]);
 
-    return consensusPromise.then(function (consensusMap) {
+    // Abre as chaves em segundo plano na primeira busca; busca só no PC não precisa delas
+    var secretsReady = localOnlyReq || !store || typeof store.prepareSecrets !== "function" ? Promise.resolve() : store.prepareSecrets().catch(function () {});
+
+    return Promise.all([consensusPromise, secretsReady]).then(function (ready) {
+      var consensusMap = ready[0];
+      if (store && !localOnlyReq) secrets = store.getSecrets();
       if (isAborted) {
         return {
           expanded: sentiment.expandSentimentQuery(query, isMyImports ? localSubCat : textCat),

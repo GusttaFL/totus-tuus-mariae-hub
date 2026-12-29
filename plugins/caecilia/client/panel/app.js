@@ -1840,7 +1840,8 @@
     freesound: "https://freesound.org/apiv2/apply/",
     pixabay: "https://pixabay.com/api/docs/",
     pexels: "https://www.pexels.com/api/",
-    jamendo: "https://developer.jamendo.com/v3.0"
+    jamendo: "https://developer.jamendo.com/v3.0",
+    gemini: "https://aistudio.google.com/apikey"
   };
 
   function openOfficialExternalUrl(key) {
@@ -2595,6 +2596,7 @@
     }).then(function (res) {
       finish();
       if (res.aborted) setStatus("Parado. " + formatCount(res.updatedCount) + " arquivo(s) já ficaram salvos: é só continuar depois.", "warn");
+      else if (res.missingCount) setStatus("A IA analisou " + formatCount(res.updatedCount) + " de " + formatCount(res.totalCount) + ". Faltaram " + formatCount(res.missingCount) + ": clique em Continuar para tentar só esses.", "warn");
       else setStatus("Pronto: a IA analisou " + formatCount(res.updatedCount) + " de " + formatCount(res.totalCount) + " arquivo(s).", "ok");
       runSearch(undefined, undefined, { skipCache: true, stopPreview: false });
     }).catch(function (err) {
@@ -3060,9 +3062,44 @@
     $("cc-wd-log").textContent = logLines.length ? logLines.join("\n") : "Watchdog pronto. Nenhum incidente registrado.";
   }
 
+  // Fica junto do campo: onde pegar a chave, para que serve e o que sai do PC
+  function geminiHelpHtml(open) {
+    return '<details class="cc-key-help"' + (open ? " open" : "") + '>' +
+      '<summary>Como conseguir e como é usada</summary>' +
+      '<div class="cc-key-help-body">' +
+        '<strong>Onde pegar</strong>' +
+        '<ol>' +
+          '<li>Clique em <b>Abrir site do Google</b> e entre com sua conta Google.</li>' +
+          '<li>Aceite os termos, se aparecerem, e clique em <b>Criar chave de API</b> (Create API key).</li>' +
+          '<li>Copie a chave, cole no campo acima e clique em <b>Salvar e Testar Chaves</b>. Se a chave for nova e der erro, espere um minuto e teste de novo.</li>' +
+        '</ol>' +
+        '<button type="button" class="ttm-btn cc-btn-sm js-open-ext" data-ext="gemini">Abrir site do Google</button>' +
+        '<strong>Para que serve</strong>' +
+        '<ul>' +
+          '<li><b>Minhas importações:</b> dá tipo, etiquetas e clima aos seus arquivos, para a busca achar melhor.</li>' +
+          '<li><b>IA da Timeline, no modo Gemini:</b> sugere músicas e efeitos para o trecho do vídeo.</li>' +
+        '</ul>' +
+        '<span>Sem a chave, o resto do plugin funciona normalmente.</span>' +
+        '<strong>O que é enviado ao Google</strong>' +
+        '<ul>' +
+          '<li><b>Minhas importações:</b> nome, artista, tamanho, subpasta, medidas do som e o que o PC ouviu, em texto. O arquivo não é enviado.</li>' +
+          '<li><b>IA da Timeline:</b> nomes e dados da sequência e dos clipes, o texto da transcrição e, só se você marcar, até 3 imagens do vídeo.</li>' +
+        '</ul>' +
+        '<span>Nada é enviado antes de você pedir a análise.</span>' +
+        '<strong>Custo e privacidade</strong>' +
+        '<ul>' +
+          '<li>O modelo padrão tem plano grátis, com limite de uso. Se você ativar o faturamento na conta do Google, o uso pode ser cobrado.</li>' +
+          '<li>No plano grátis, o Google pode usar o que recebe para melhorar os produtos dele, e pessoas podem revisar. Evite enviar material confidencial.</li>' +
+          '<li>A chave é pessoal: não compartilhe. Aqui ela fica criptografada pelo Windows.</li>' +
+        '</ul>' +
+      '</div>' +
+    '</details>';
+  }
+
   function renderKeysGrid() {
     if (!STORE) return;
     var st = STORE.getSecretStatus();
+    var locked = STORE.getLockedSecrets();
     var scopes = (providersMod && providersMod.KEY_SCOPES_PT) || {};
     var labels = {
       pixabay: "Pixabay API",
@@ -3080,6 +3117,7 @@
       var badgeCls = st[k] ? "cc-badge-free" : "cc-badge-muted";
       var badgeTxt = st[k] ? "Salva" : "Opcional";
       var detailTxt = "";
+      if (locked.indexOf(k) !== -1) { badgeCls = "cc-badge-by"; badgeTxt = "Cole de novo"; detailTxt = "Esta chave foi salva em outra conta ou outro PC e não abre aqui."; }
       if (vs) {
         if (vs.status === "testing") { badgeCls = "cc-badge-muted"; badgeTxt = "Testando..."; }
         else if (vs.status === "valid") { badgeCls = "cc-badge-free"; badgeTxt = "Conectada"; detailTxt = vs.message || ""; }
@@ -3101,6 +3139,7 @@
           '<button type="button" class="ttm-btn cc-btn-sm js-test-key" data-k="' + k + '">Testar</button>' +
         '</div>' +
         '<div id="key-msg-' + k + '" class="cc-key-status">' + escapeHtml(detailTxt) + '</div>' +
+        (k === "gemini" ? geminiHelpHtml(!st[k]) : "") +
       '</div>';
     });
     $("cc-keys-grid").innerHTML = html;
@@ -3115,6 +3154,18 @@
     $("cfg-still-dur").value = String(state.config.defaultStillDurationSec || 5);
     $("cfg-add-marker").checked = Boolean(state.config.addLicenseMarker);
     $("sel-license-mode").value = state.config.licenseMode || "separated_all";
+  }
+
+  function prepareSavedKeys() {
+    if (!STORE) return;
+    STORE.prepareSecrets().then(function (res) {
+      if (res.sealedNow || res.failed.length) renderKeysGrid();
+      if (res.failed.length) setStatus("O Windows não abriu " + (res.failed.length === 1 ? "uma chave de API" : res.failed.length + " chaves de API") + ". Se o aviso continuar ao reabrir o painel, cole de novo em Segurança & Config.", "warn");
+      else if (res.sealedNow) setStatus("Por segurança, suas chaves de API (" + res.sealedNow + ") agora ficam criptografadas pelo Windows. Você não precisa fazer nada.", "ok");
+    }).catch(function (err) {
+      writePanelError(err);
+      setStatus("Suas chaves de API continuam funcionando, mas não deu para criptografar agora: " + err.message, "warn");
+    });
   }
 
   function applyKeyBadge(k, vs) {
@@ -4341,6 +4392,7 @@
     syncPlayerVolumeUi();
     syncAiModeUi();
     renderKeysGrid();
+    prepareSavedKeys();
     renderWatchdog();
     renderDownloadDirUi();
     renderStorageOptimizerUi();

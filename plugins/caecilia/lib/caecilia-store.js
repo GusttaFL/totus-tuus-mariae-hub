@@ -294,40 +294,135 @@ function createCaeciliaStore(options) {
     return { ok: true, value: res.value };
   }
 
-  // ---- Separate secrets store (NEVER exported or logged!) ----
+  // ---- Chaves de API: arquivo próprio, trancado pelo Windows. Nunca vão para backup, exportação ou log ----
+  var secretBox = opts.secretBox || require("./secret-box");
+  var SECRETS_FILE = "caecilia-secrets.json";
+  var RETRY_BOX_MS = 60000;
+  var opened = null; // último cofre aberto nesta sessão, só na memória
+  var warming = null;
+
+  // plain = formato antigo, em texto; sealed = trancadas
+  function readSecretFile() {
+    var raw = readJsonSafe(SECRETS_FILE, function () { return {}; });
+    var box = raw.sealed && typeof raw.sealed === "object" && !Array.isArray(raw.sealed) ? raw.sealed : {};
+    var out = { plain: {}, sealed: {} };
+    Object.keys(ALLOWED_SECRET_KEYS).forEach(function (k) {
+      if (typeof box[k] === "string" && /^[A-Za-z0-9+/=]{16,8192}$/.test(box[k])) out.sealed[k] = box[k];
+      else if (typeof raw[k] === "string" && raw[k].trim()) out.plain[k] = raw[k].trim().slice(0, 256);
+    });
+    return out;
+  }
+
+  function writeSecretFile(file) {
+    writeJsonAtomic(SECRETS_FILE, Object.assign({ format: 2, sealed: file.sealed }, file.plain));
+  }
+
+  function openedFor(sealed) {
+    var id = JSON.stringify(sealed);
+    return opened && opened.id === id && (!opened.retryAt || Date.now() < opened.retryAt) ? opened : null;
+  }
+
+  function rememberOpened(sealed, res) {
+    opened = { id: JSON.stringify(sealed), values: res.values, failed: res.failed, retryAt: res.retryAt || 0 };
+    return opened;
+  }
+
+  // O Windows não respondeu: não apaga nada e tenta de novo daqui a pouco
+  function boxOffline(sealed) {
+    return { values: {}, failed: Object.keys(sealed), retryAt: Date.now() + RETRY_BOX_MS };
+  }
+
   function getSecrets() {
-    var raw = readJsonSafe("caecilia-secrets.json", function () { return {}; });
-    var clean = {};
-    var keys = Object.keys(ALLOWED_SECRET_KEYS);
-    for (var i = 0; i < keys.length; i++) {
-      var k = keys[i];
-      if (typeof raw[k] === "string" && raw[k].trim()) {
-        clean[k] = raw[k].trim().slice(0, 256);
-      }
+    var file = readSecretFile();
+    if (!Object.keys(file.sealed).length) return file.plain;
+    var now = openedFor(file.sealed);
+    if (!now) {
+      var res;
+      try { res = secretBox.runSync("unprotect", file.sealed); } catch (_e) { res = boxOffline(file.sealed); }
+      now = rememberOpened(file.sealed, res);
     }
-    return clean;
+    return Object.assign({}, now.values, file.plain);
+  }
+
+  // Abre o cofre sem travar o painel e tranca o que ainda estiver em texto. Devolve { sealedNow, failed }
+  function prepareSecrets() {
+    if (warming) return warming;
+    var file = readSecretFile();
+    var plainNames = secretBox.isAvailable() ? Object.keys(file.plain) : [];
+    var sealedNow = 0;
+    if (!plainNames.length && (!Object.keys(file.sealed).length || openedFor(file.sealed))) {
+      return Promise.resolve({ sealedNow: 0, failed: opened && Object.keys(file.sealed).length ? opened.failed : [] });
+    }
+    warming = (plainNames.length ? secretBox.runAsync("protect", file.plain) : Promise.resolve({ values: {} })).then(function (res) {
+      // Relê: a pessoa pode ter trocado uma chave enquanto o Windows trabalhava
+      var fresh = readSecretFile();
+      Object.keys(res.values).forEach(function (k) {
+        if (fresh.plain[k] !== file.plain[k]) return;
+        fresh.sealed[k] = res.values[k];
+        delete fresh.plain[k];
+        sealedNow++;
+      });
+      if (sealedNow) writeSecretFile(fresh);
+      if (!Object.keys(fresh.sealed).length) return { failed: [] };
+      return secretBox.runAsync("unprotect", fresh.sealed).catch(function () { return boxOffline(fresh.sealed); }).then(function (o) { return rememberOpened(fresh.sealed, o); });
+    }).then(function (o) {
+      warming = null;
+      return { sealedNow: sealedNow, failed: o.failed };
+    }, function (err) {
+      warming = null;
+      throw err;
+    });
+    return warming;
   }
 
   function saveSecret(keyName, value) {
     var k = String(keyName || "").trim().toLowerCase();
-    if (!ALLOWED_SECRET_KEYS[k]) return { ok: false, error: "Chave de API não suportada." };
-    var sec = getSecrets();
+    if (!Object.prototype.hasOwnProperty.call(ALLOWED_SECRET_KEYS, k)) return { ok: false, error: "Chave de API não suportada." };
     var v = String(value || "").trim();
-    if (!v) {
-      delete sec[k];
-    } else {
-      if (v.length > 256 || /[\r\n\0]/.test(v)) return { ok: false, error: "Formato de chave inválido." };
-      sec[k] = v;
+    if (v.length > 256 || /[\r\n\0]/.test(v)) return { ok: false, error: "Formato de chave inválido." };
+    var file = readSecretFile();
+    var before = openedFor(file.sealed);
+    delete file.sealed[k];
+    delete file.plain[k];
+    if (v) {
+      if (secretBox.isAvailable()) {
+        var one = {};
+        one[k] = v;
+        var res;
+        try { res = secretBox.runSync("protect", one); } catch (e) { return { ok: false, error: e.message + " A chave não foi salva." }; }
+        if (!res.values[k]) return { ok: false, error: "O Windows não conseguiu criptografar a chave. Ela não foi salva." };
+        file.sealed[k] = res.values[k];
+      } else {
+        file.plain[k] = v;
+      }
     }
-    writeJsonAtomic("caecilia-secrets.json", sec);
-    return { ok: true, hasKey: Boolean(sec[k]) };
+    writeSecretFile(file);
+    if (before || Object.keys(file.sealed).length === (file.sealed[k] ? 1 : 0)) {
+      // As outras já estavam abertas: não precisa chamar o Windows outra vez
+      var values = {};
+      Object.keys(file.sealed).forEach(function (n) {
+        if (n === k) values[n] = v;
+        else if (before.values[n]) values[n] = before.values[n];
+      });
+      rememberOpened(file.sealed, { values: values, failed: Object.keys(file.sealed).filter(function (n) { return !values[n]; }), retryAt: before ? before.retryAt : 0 });
+    }
+    return { ok: true, hasKey: Boolean(v) };
+  }
+
+  // Trancadas por outra conta ou outro PC: precisam ser coladas de novo
+  function getLockedSecrets() {
+    var file = readSecretFile();
+    var now = openedFor(file.sealed);
+    return now ? now.failed.slice() : [];
   }
 
   function getSecretStatus() {
-    var sec = getSecrets();
+    var file = readSecretFile();
+    var locked = getLockedSecrets();
     var out = {};
-    var keys = Object.keys(ALLOWED_SECRET_KEYS);
-    for (var i = 0; i < keys.length; i++) out[keys[i]] = Boolean(sec[keys[i]]);
+    Object.keys(ALLOWED_SECRET_KEYS).forEach(function (k) {
+      out[k] = Boolean(file.plain[k] || (file.sealed[k] && locked.indexOf(k) === -1));
+    });
     return out;
   }
 
@@ -932,6 +1027,8 @@ function createCaeciliaStore(options) {
     getSecrets: getSecrets,
     saveSecret: saveSecret,
     getSecretStatus: getSecretStatus,
+    getLockedSecrets: getLockedSecrets,
+    prepareSecrets: prepareSecrets,
     getFavorites: getFavorites,
     toggleFavoriteItem: toggleFavoriteItem,
     saveMoodSearch: saveMoodSearch,

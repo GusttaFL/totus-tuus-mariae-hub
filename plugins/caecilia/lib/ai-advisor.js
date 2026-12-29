@@ -254,11 +254,11 @@ function analyzeWithGemini(options) {
     if (res.statusCode < 200 || res.statusCode >= 300) {
       throw new Error("Gemini API retornou HTTP " + res.statusCode + ".");
     }
-    var outer = JSON.parse(res.body.toString("utf8"));
-    var text = outer && outer.candidates && outer.candidates[0] && outer.candidates[0].content && outer.candidates[0].content.parts && outer.candidates[0].content.parts[0] && outer.candidates[0].content.parts[0].text;
+    var text = geminiModel.responseText(res.body.toString("utf8"));
     if (!text) throw new Error("Resposta vazia da Gemini API.");
-    var cleaned = String(text).replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
-    var parsed = JSON.parse(cleaned);
+    var parsed = null;
+    try { parsed = JSON.parse(text); } catch (_je) {}
+    if (!parsed || typeof parsed !== "object") throw new Error("O Gemini mandou uma resposta incompleta. Clique em Analisar Cena de novo.");
     return {
       mode: "gemini",
       dominantMood: String(parsed.dominantMood || "Analisado via Gemini").slice(0, 80),

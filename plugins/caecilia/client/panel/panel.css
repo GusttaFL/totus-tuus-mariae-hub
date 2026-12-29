@@ -1098,3 +1098,34 @@ button.cc-thumb:focus-visible { outline: 2px solid var(--ttm-accent); outline-of
   .cc-wd-grid { grid-template-columns: 1fr; }
   .cc-compass-wrap.is-open { grid-template-columns: 1fr; }
 }
+
+.cc-key-help {
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--ttm-text);
+}
+.cc-key-help summary {
+  cursor: pointer;
+  padding: 3px 0;
+  font-weight: 600;
+  color: var(--ttm-accent);
+}
+.cc-key-help summary:focus-visible {
+  outline: 1px solid var(--ttm-accent);
+  outline-offset: 2px;
+}
+.cc-key-help-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 4px 0 2px;
+}
+.cc-key-help-body ol,
+.cc-key-help-body ul {
+  margin: 0;
+  padding-left: 18px;
+}
+.cc-key-help-body > strong {
+  margin-top: 5px;
+}

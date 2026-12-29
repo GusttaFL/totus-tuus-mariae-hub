@@ -21,11 +21,17 @@ var VERSION = 1;
 
 var cachedFfmpeg;
 
+// Pasta que o instalador cria com Python, FFmpeg e o modelo de sons
+function soundRuntimeDir() {
+  return process.platform === "win32" && process.env.APPDATA ? path.join(process.env.APPDATA, "TotusTuusMariaeHub", "runtime", "sons") : "";
+}
+
 function findFfmpeg() {
   if (cachedFfmpeg !== undefined) return cachedFfmpeg;
   cachedFfmpeg = "";
   var exe = process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg";
   var dirs = String(process.env.PATH || process.env.Path || "").split(path.delimiter);
+  if (soundRuntimeDir()) dirs.unshift(path.join(soundRuntimeDir(), "ffmpeg"));
   if (process.env.LOCALAPPDATA) dirs.push(path.join(process.env.LOCALAPPDATA, "Microsoft", "WinGet", "Links"));
   for (var i = 0; i < dirs.length; i++) {
     var d = dirs[i].replace(/^"|"$/g, "");
@@ -340,6 +346,7 @@ function analyzeLibrary(store, opts) {
 
 module.exports = {
   findFfmpeg: findFfmpeg,
+  soundRuntimeDir: soundRuntimeDir,
   analyzeSamples: analyzeSamples,
   analyzeFile: analyzeFile,
   analyzeLibrary: analyzeLibrary,

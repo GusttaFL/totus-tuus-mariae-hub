@@ -116,7 +116,7 @@ test("re-escanear a pasta não faz o que já foi analisado voltar a faltar", asy
 });
 
 test("Gemini no limite por minuto: espera, tenta de novo e termina; limite do dia avisa", async function () {
-  await withStore([item("a"), item("b")], async function (st) {
+  await withStore([item("a")], async function (st) {
     var calls = 0;
     var waits = 0;
     var answer = { candidates: [{ content: { parts: [{ text: JSON.stringify({ items: [{ id: "a", category: "sfx", tags: ["porta"] }] }) }] } }] };
@@ -133,6 +133,7 @@ test("Gemini no limite por minuto: espera, tenta de novo e termina; limite do di
     assert.equal(calls, 3);
     assert.equal(waits, 2);
     calls = 0;
+    opts.scope = "all";
     opts.transport = function () { calls++; return { statusCode: 429, headers: {}, body: "{}" }; };
     await assert.rejects(localLib.categorizeLocalLibraryWithGemini(st, opts), /limite de uso/);
     assert.equal(calls, 4);
