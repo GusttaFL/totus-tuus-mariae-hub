@@ -139,10 +139,17 @@
     return v;
   }
 
+  // url() dentro de uma variável CSS é resolvida a partir do arquivo .css que USA a variável, não da página.
+  // Com base relativa, base.css procurava as gravuras em client/shared/shared/. Por isso vira URL absoluta aqui.
+  function resolveFromPage(baseUrl) {
+    if (typeof document === "undefined" || typeof document.baseURI !== "string" || typeof URL !== "function") return baseUrl;
+    try { return new URL(baseUrl, document.baseURI).href; } catch (_e) { return baseUrl; }
+  }
+
   function buildAssetCssUrl(baseUrl, relPath) {
     var clean = sanitizeAssetPath(relPath);
     if (!clean) return "none";
-    var cleanBase = String(baseUrl || "").replace(/\/+$/, "");
+    var cleanBase = resolveFromPage(String(baseUrl || "").replace(/\/+$/, ""));
     var encoded = clean.split("/").map(encodeURIComponent).join("/");
     return "url(\"" + cleanBase + "/" + encoded + "\")";
   }

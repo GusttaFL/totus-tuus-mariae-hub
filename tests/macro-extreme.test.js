@@ -1555,7 +1555,7 @@ test("extreme-macro 6: zero emojis in Macros UI, full headless builder flow & ov
     ovDom.elements["slots-grid"].children[0].dispatch("click");
     await new Promise(function (r) { setTimeout(r, 80); });
     assert.equal(ovDom.elements["status-text"].className, "ttm-status-warn");
-    assert.match(ovDom.elements["status-text"].textContent, /1 aviso/);
+    assert.match(ovDom.elements["status-text"].textContent, /Aviso teste/);
   } finally {
     bg.stop();
   }

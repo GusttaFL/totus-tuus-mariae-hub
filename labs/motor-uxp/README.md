@@ -24,4 +24,5 @@ A ideia de reaproveitar keyframes lidos de outra sequência, e o cuidado com nú
 O motor que vale está em `packages/motor-uxp`. Com o Premiere fechado:
 
 - `prova-motor.ps1`: instala o motor, abre um projeto descartável, mede tudo e limpa. `-DeixarAberto` mantém aberto; `-SoLimpar` fecha e remove a ponte de teste.
+- `prova-motor.ps1 -Prova prova-augustinus.js`: aplica cada preset com curva do seu Premiere (só leitura) pelo Augustinus e compara com as alças salvas; testa também desfazer, clipe acelerado, vários clipes e macro.
 - `node estresse.js 250`: repete aplicações e desfazer no projeto deixado aberto, para achar erros raros.

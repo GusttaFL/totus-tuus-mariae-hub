@@ -35,6 +35,14 @@
     rawCatalog: null,
     externalCommands: [],
     premierePresets: [],
+    premierePresetAliases: {},
+    pendingPremiereCount: 0,
+    premierePresetsFolder: "",
+    mogrtDir: "",
+    mogrtFiles: [],
+    renamingPresetKey: null,
+    prCaptureMode: "preset",
+    prLayerKind: "mogrt_auto",
     hiddenPremierePresets: [],
     hiddenPremiereCount: 0,
     presets: [],
@@ -354,6 +362,8 @@
   }
 
   var TRASH_SVG = "<svg class=\"p-ico-sm\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 6h18\"/><path d=\"M8 6V4h8v2\"/><path d=\"M6 6l1 14h10l1-14\"/><path d=\"M10 11v6\"/><path d=\"M14 11v6\"/></svg>";
+  var EDIT_SVG = "<svg class=\"p-ico-sm\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 20h9\"/><path d=\"M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z\"/></svg>";
+  var EXPORT_SVG = "<svg class=\"p-ico-sm\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 3v12\"/><path d=\"m7 8 5-5 5 5\"/><path d=\"M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2\"/></svg>";
 
   function cloneJson(v) {
     return JSON.parse(JSON.stringify(v));
@@ -401,14 +411,18 @@
     state.slotCtxTarget = null;
   }
 
-  function openSlotCtxMenu(ev, bankIdx, slotIdx) {
+  function openSlotCtxMenu(ev, bankIdx, slotIdx, isOccupied) {
     var menu = document.getElementById("sl-ctx-menu");
     if (!menu) return;
-    state.slotCtxTarget = { bankIdx: bankIdx, slotIdx: slotIdx };
+    state.slotCtxTarget = { bankIdx: bankIdx, slotIdx: slotIdx, isOccupied: Boolean(isOccupied) };
+    var moveBtn = document.getElementById("sl-ctx-move");
+    var clearBtn = document.getElementById("sl-ctx-clear");
+    if (moveBtn) moveBtn.style.display = isOccupied ? "flex" : "none";
+    if (clearBtn) clearBtn.style.display = isOccupied ? "flex" : "none";
     var x = (ev && typeof ev.clientX === "number") ? ev.clientX : 20;
     var y = (ev && typeof ev.clientY === "number") ? ev.clientY : 20;
     var maxW = (typeof window !== "undefined" && window.innerWidth) ? window.innerWidth - 190 : x;
-    var maxH = (typeof window !== "undefined" && window.innerHeight) ? window.innerHeight - 90 : y;
+    var maxH = (typeof window !== "undefined" && window.innerHeight) ? window.innerHeight - 120 : y;
     menu.style.left = Math.max(8, Math.min(x, maxW)) + "px";
     menu.style.top = Math.max(8, Math.min(y, maxH)) + "px";
     menu.classList.add("is-open");
@@ -565,7 +579,8 @@
       banks: cloneJson(state.banks || []),
       presets: cloneJson(state.presets || []),
       hiddenPremierePresets: cloneJson(state.hiddenPremierePresets || []),
-      premierePresets: cloneJson(state.premierePresets || [])
+      premierePresets: cloneJson(state.premierePresets || []),
+      premierePresetAliases: cloneJson(state.premierePresetAliases || {})
     });
     if (state.undoStack.length > 30) state.undoStack.shift();
     state.redoStack.length = 0;
@@ -577,6 +592,7 @@
     state.presets = snap.presets;
     state.hiddenPremierePresets = snap.hiddenPremierePresets;
     state.premierePresets = snap.premierePresets;
+    state.premierePresetAliases = snap.premierePresetAliases || {};
     renderSlotsTab();
     renderBankNameInputs();
     renderPresetSlotSelectors();
@@ -585,7 +601,8 @@
     return Promise.all([
       apiCall("POST", "/api/slots", { banks: state.banks }),
       apiCall("POST", "/api/presets", { items: state.presets }),
-      apiCall("POST", "/api/presets/hidden", { hiddenPremierePresets: state.hiddenPremierePresets })
+      apiCall("POST", "/api/presets/hidden", { hiddenPremierePresets: state.hiddenPremierePresets }),
+      apiCall("POST", "/api/config", { premierePresetAliases: state.premierePresetAliases })
     ]).then(function (rs) {
       var hidResp = rs[2];
       if (hidResp && hidResp.ok && Array.isArray(hidResp.premierePresets)) {
@@ -605,7 +622,8 @@
       banks: cloneJson(state.banks || []),
       presets: cloneJson(state.presets || []),
       hiddenPremierePresets: cloneJson(state.hiddenPremierePresets || []),
-      premierePresets: cloneJson(state.premierePresets || [])
+      premierePresets: cloneJson(state.premierePresets || []),
+      premierePresetAliases: cloneJson(state.premierePresetAliases || {})
     });
     applyHistorySnapshot(snap);
     updateUndoToastUI("Desfeito: " + snap.label);
@@ -620,7 +638,8 @@
       banks: cloneJson(state.banks || []),
       presets: cloneJson(state.presets || []),
       hiddenPremierePresets: cloneJson(state.hiddenPremierePresets || []),
-      premierePresets: cloneJson(state.premierePresets || [])
+      premierePresets: cloneJson(state.premierePresets || []),
+      premierePresetAliases: cloneJson(state.premierePresetAliases || {})
     });
     applyHistorySnapshot(snap);
     updateUndoToastUI("Refeito: " + snap.label);
@@ -709,6 +728,24 @@
       state.hiddenPremiereCount = data.hiddenPremiereCount;
     }
     state.externalCommands = data.externalCommands || [];
+    if (typeof data.pendingPremiereCount === "number") {
+      state.pendingPremiereCount = data.pendingPremiereCount;
+    }
+    if (typeof data.premierePresetsFolder === "string") {
+      state.premierePresetsFolder = data.premierePresetsFolder;
+    }
+    if (typeof data.mogrtDir === "string") {
+      state.mogrtDir = data.mogrtDir;
+    }
+    if (Array.isArray(data.mogrtFiles)) {
+      state.mogrtFiles = data.mogrtFiles;
+    }
+    renderMogrtPicker();
+    if (data.premierePresetAliases && typeof data.premierePresetAliases === "object") {
+      state.premierePresetAliases = Object.assign({}, data.premierePresetAliases);
+    } else if (data.config && data.config.premierePresetAliases && typeof data.config.premierePresetAliases === "object") {
+      state.premierePresetAliases = Object.assign({}, data.config.premierePresetAliases);
+    }
     if (data.config && Array.isArray(data.config.hiddenPremierePresets)) {
       state.hiddenPremierePresets = data.config.hiddenPremierePresets.slice();
     }
@@ -729,6 +766,8 @@
       if (keepTopEl) keepTopEl.checked = data.config.keepManagerOnTop !== false;
       var smartUndoEl = document.getElementById("cfg-smart-undo");
       if (smartUndoEl) smartUndoEl.checked = data.config.smartPremiereUndo !== false;
+      var bakeBezierEl = document.getElementById("cfg-bake-bezier");
+      if (bakeBezierEl) bakeBezierEl.checked = Boolean(data.config.bakeBezier);
       updatePinBadge(data.config.keepManagerOnTop !== false);
       updateMacroTemplateStatus();
     }
@@ -847,11 +886,11 @@
           renderSlotsTab();
         });
         btn.addEventListener("contextmenu", function (ev) {
-          if (!s.type || s.type === "EMPTY") return;
+          var occupied = Boolean(s.type && s.type !== "EMPTY");
           if (ev && ev.preventDefault) ev.preventDefault();
           state.selectedSlot = idx;
           renderSlotsTab();
-          openSlotCtxMenu(ev, state.activeBank, idx);
+          openSlotCtxMenu(ev, state.activeBank, idx, occupied);
         });
         frag.appendChild(btn);
       })(i);
@@ -900,7 +939,7 @@
       empty.style.fontSize = "11.5px";
       var msg = document.createElement("span");
       if (q) {
-        var catNames = { ALL: "Todos", MY_PRESETS: "Meus Presets", FX_VIDEO: "Video", FX_AUDIO: "Audio", TRANS: "Transicoes", MACRO: "Macros" };
+        var catNames = { ALL: "Todos", MY_PRESETS: "Meus Presets", FX_VIDEO: "Vídeo", FX_AUDIO: "Áudio", TRANS: "Transições", MACRO: "Macros" };
         msg.textContent = "Nenhum item em \"" + (catNames[state.pickerCategory] || state.pickerCategory) + "\" para \"" + q + "\".";
         empty.appendChild(msg);
         var clearBtn = document.createElement("button");
@@ -1192,13 +1231,13 @@
     if (disp) {
       disp.classList.toggle("is-listening", state.kbCapturing);
       if (state.kbCapturing) {
-        disp.textContent = "Aguardando tecla ou botao do mouse (Esc cancela)...";
+        disp.textContent = "Aguardando tecla ou botão do mouse (Esc cancela)...";
       } else {
         disp.textContent = state.kbPendingBinding || "Nenhum gatilho gravado";
       }
     }
     if (recBtn) {
-      recBtn.textContent = state.kbCapturing ? "Cancelar Gravacao" : "Gravar Tecla ou Botao";
+      recBtn.textContent = state.kbCapturing ? "Cancelar Gravação" : "Gravar Tecla ou Botão";
     }
     if (isWebView2) {
       nativeAction(state.kbCapturing ? "startKeybindCapture" : "stopKeybindCapture");
@@ -1220,7 +1259,7 @@
       empty.className = "ttm-muted";
       empty.style.padding = "10px";
       empty.style.fontSize = "11px";
-      empty.textContent = "Nenhuma acao encontrada.";
+      empty.textContent = "Nenhuma ação encontrada.";
       listEl.appendChild(empty);
       return;
     }
@@ -1267,7 +1306,7 @@
       empty.style.fontSize = "11px";
       empty.style.border = "1px dashed var(--ttm-border)";
       empty.style.borderRadius = "3px";
-      empty.textContent = "Nenhum atalho vinculado ainda. Grave uma tecla ou botao do mouse acima e escolha uma acao.";
+      empty.textContent = "Nenhum atalho vinculado ainda. Grave uma tecla ou botão do mouse acima e escolha uma ação.";
       listEl.appendChild(empty);
       return;
     }
@@ -1355,11 +1394,230 @@
     });
   }
 
+  function renamePresetInline(target, newName) {
+    var clean = String(newName || "").trim();
+    if (!clean) return;
+    if (clean === target.name) {
+      state.renamingPresetKey = null;
+      renderPresets();
+      return;
+    }
+    pushPanelUndo('Renomear "' + target.name + '"');
+    state.renamingPresetKey = null;
+    apiCall("POST", "/api/presets/rename", {
+      type: target.type,
+      id: target.id,
+      originalName: target.originalName || "",
+      newName: clean
+    }).then(function (r) {
+      if (r && r.ok) {
+        if (r.presets && Array.isArray(r.presets.items)) state.presets = r.presets.items;
+        if (Array.isArray(r.premierePresets)) state.premierePresets = r.premierePresets;
+        if (r.premierePresetAliases) state.premierePresetAliases = r.premierePresetAliases;
+        if (r.slots && Array.isArray(r.slots.banks)) state.banks = r.slots.banks;
+        if (r.keybinds && Array.isArray(r.keybinds.items)) state.keybinds = r.keybinds;
+        if (r.macros && Array.isArray(r.macros.items)) state.macros = r.macros.items;
+        renderSlotsTab();
+        renderKeybindsTab();
+        renderMacros();
+        syncCatalogAndPickers();
+        renderPresets();
+        updateUndoToastUI('Preset renomeado para "' + clean + '".');
+        logLine('Preset renomeado: "' + target.name + '" → "' + clean + '".');
+      } else {
+        logLine("Erro ao renomear preset: " + ((r && r.error) || "falha"));
+      }
+    });
+  }
+
+  function exportPresetToPremiereUI(p) {
+    if (!p || !p.id) return;
+    apiCall("POST", "/api/presets/export-premiere", { id: p.id, queueInject: true }).then(function (r) {
+      if (r && r.ok) {
+        if (typeof r.pendingPremiereCount === "number") state.pendingPremiereCount = r.pendingPremiereCount;
+        if (r.folderPath) state.premierePresetsFolder = r.folderPath;
+        p.exportedPrfpsetPath = r.filePath || p.exportedPrfpsetPath;
+        p.premiereQueued = Boolean(r.queuedForPremiereClose);
+        renderPresets();
+        var msg = r.queuedForPremiereClose
+          ? ('Exportado "' + p.name + '" (.prfpset) e agendado para entrar no Premiere ao fechar!')
+          : ('Exportado "' + p.name + '" (.prfpset) na pasta Augustinus Presets.');
+        updateUndoToastUI(msg);
+        logLine(msg + (r.warnings && r.warnings.length ? (" Avisos: " + r.warnings.join(" | ")) : ""));
+      } else {
+        var errTxt = (r && r.error) || "falha ao exportar";
+        updateUndoToastUI("Erro: " + errTxt);
+        logLine("Erro ao enviar p/ Premiere: " + errTxt);
+      }
+    });
+  }
+
+  function updatePresetCaptureModeUI() {
+    var isLayer = state.prCaptureMode === "layer";
+    var fxBox = document.getElementById("pr-effects-mode-box");
+    var ltBox = document.getElementById("pr-layer-macro-box");
+    var ancWrap = document.getElementById("pr-anchor-wrap");
+    var btnPreset = document.getElementById("pr-capture");
+    var btnLayer = document.getElementById("pr-capture-layer-macro");
+    if (fxBox) fxBox.style.display = isLayer ? "none" : "flex";
+    if (ltBox) ltBox.style.display = isLayer ? "flex" : "none";
+    if (ancWrap) ancWrap.style.display = isLayer ? "none" : "flex";
+    if (btnPreset) btnPreset.style.display = isLayer ? "none" : "";
+    if (btnLayer) btnLayer.style.display = isLayer ? "" : "none";
+    Array.prototype.forEach.call(document.querySelectorAll("[data-prmode]"), function (b) {
+      b.classList.toggle("is-active", b.getAttribute("data-prmode") === state.prCaptureMode);
+    });
+    var kind = state.prLayerKind || "mogrt_auto";
+    var isMogrtAuto = kind === "mogrt_auto";
+    var isMogrtExisting = kind === "mogrt";
+    var isPrproj = kind === "prproj";
+    var autoNote = document.getElementById("pr-lt-mogrt-auto-note");
+    var prNote = document.getElementById("pr-lt-prproj-note");
+    var dirRow = document.getElementById("pr-lt-mogrt-dir-row");
+    var existingBox = document.getElementById("pr-lt-mogrt-existing-box");
+    if (autoNote) autoNote.style.display = isMogrtAuto ? "block" : "none";
+    if (prNote) prNote.style.display = isPrproj ? "block" : "none";
+    if (dirRow) dirRow.style.display = (isMogrtAuto || isMogrtExisting) ? "flex" : "none";
+    if (existingBox) existingBox.style.display = isMogrtExisting ? "flex" : "none";
+    if (btnLayer) {
+      var lblSpan = btnLayer.querySelector ? btnLayer.querySelector("span") : null;
+      var txt = isMogrtAuto ? "Criar .mogrt e Salvar Macro" : "Salvar Camada como Macro";
+      if (lblSpan) lblSpan.textContent = txt;
+      else btnLayer.textContent = txt;
+    }
+    Array.prototype.forEach.call(document.querySelectorAll("[data-ltkind]"), function (b) {
+      b.classList.toggle("is-active", b.getAttribute("data-ltkind") === kind);
+    });
+  }
+
+  function renderPresetListRow(list, p, isPremiere) {
+    var key = (isPremiere ? "PREMIERE_PRESET:" : "PRESET:") + p.id;
+    var row = document.createElement("div");
+    row.className = "p-list-item";
+
+    if (state.renamingPresetKey === key) {
+      var inp = document.createElement("input");
+      inp.className = "ttm-input";
+      inp.style.flex = "1";
+      inp.style.padding = "4px 7px";
+      inp.style.fontSize = "11.5px";
+      inp.value = p.name || "";
+      inp.setAttribute("data-rename-input", key);
+
+      var saveBtn = document.createElement("button");
+      saveBtn.type = "button";
+      saveBtn.className = "mc-btn mc-btn-sm mc-btn-primary";
+      saveBtn.textContent = "Salvar";
+      var cancelBtn = document.createElement("button");
+      cancelBtn.type = "button";
+      cancelBtn.className = "mc-btn mc-btn-sm";
+      cancelBtn.textContent = "Cancelar";
+
+      var commit = function () {
+        renamePresetInline({
+          type: isPremiere ? "PREMIERE_PRESET" : "PRESET",
+          id: p.id,
+          name: p.name,
+          originalName: p.originalName || ""
+        }, inp.value);
+      };
+      saveBtn.addEventListener("click", commit);
+      cancelBtn.addEventListener("click", function () {
+        state.renamingPresetKey = null;
+        renderPresets();
+      });
+      inp.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter") { ev.preventDefault(); commit(); }
+        else if (ev.key === "Escape") { ev.preventDefault(); state.renamingPresetKey = null; renderPresets(); }
+      });
+
+      row.appendChild(inp);
+      row.appendChild(saveBtn);
+      row.appendChild(cancelBtn);
+      list.appendChild(row);
+      setTimeout(function () { try { inp.focus(); inp.select(); } catch (_e) {} }, 0);
+      return;
+    }
+
+    var left = document.createElement("div");
+    left.style.display = "flex";
+    left.style.alignItems = "center";
+    left.style.gap = "7px";
+    left.style.minWidth = "0";
+    left.style.flex = "1";
+    var info = document.createElement("span");
+    info.style.overflow = "hidden";
+    info.style.textOverflow = "ellipsis";
+    info.style.whiteSpace = "nowrap";
+    info.textContent = p.name;
+    var tag = document.createElement("span");
+    tag.className = "ttm-badge";
+    tag.style.flexShrink = "0";
+    if (isPremiere) {
+      tag.textContent = p.originalName ? "Premiere • Renomeado" : "Premiere";
+    } else {
+      tag.textContent = p.exportedPrfpsetPath ? "Augustinus • .prfpset" : "Augustinus";
+    }
+    left.appendChild(info);
+    left.appendChild(tag);
+
+    var right = document.createElement("div");
+    right.style.display = "flex";
+    right.style.alignItems = "center";
+    right.style.gap = "4px";
+    right.style.flexShrink = "0";
+
+    var renBtn = document.createElement("button");
+    renBtn.type = "button";
+    renBtn.className = "p-icon-btn";
+    renBtn.setAttribute("data-rename-preset", key);
+    renBtn.title = "Renomear preset (reversível com Ctrl+Z)";
+    renBtn.innerHTML = EDIT_SVG;
+    renBtn.addEventListener("click", function () {
+      state.renamingPresetKey = key;
+      renderPresets();
+    });
+    right.appendChild(renBtn);
+
+    if (!isPremiere) {
+      var expBtn = document.createElement("button");
+      expBtn.type = "button";
+      expBtn.className = "p-icon-btn";
+      expBtn.setAttribute("data-export-premiere", String(p.id));
+      expBtn.title = p.exportedPrfpsetPath
+        ? "Re-exportar .prfpset para a pasta do Premiere e fila pós-fechamento"
+        : "Enviar para o Premiere Base (.prfpset na pasta padrão + fila ao fechar)";
+      expBtn.innerHTML = EXPORT_SVG;
+      expBtn.addEventListener("click", function () {
+        exportPresetToPremiereUI(p);
+      });
+      right.appendChild(expBtn);
+    }
+
+    var del = document.createElement("button");
+    del.type = "button";
+    del.className = "p-icon-btn is-danger";
+    del.title = isPremiere ? "Ocultar no Augustinus (reversível com Ctrl+Z)" : "Remover preset (reversível com Ctrl+Z)";
+    del.innerHTML = TRASH_SVG;
+    del.addEventListener("click", function () {
+      removeOrHidePreset(isPremiere
+        ? { type: "PREMIERE_PRESET", source: "premiere_user", id: p.id, targetId: p.id, name: p.name }
+        : { type: "PRESET", id: p.id, targetId: p.id, name: p.name });
+    });
+    right.appendChild(del);
+
+    row.appendChild(left);
+    row.appendChild(right);
+    list.appendChild(row);
+  }
+
   function renderPresets() {
     var list = document.getElementById("pr-list");
     var countEl = document.getElementById("pr-count");
     var restoreBtn = document.getElementById("pr-restore-hidden");
     var searchEl = document.getElementById("pr-search");
+    var pendingBanner = document.getElementById("pr-pending-banner");
+    var pendingText = document.getElementById("pr-pending-text");
     if (!list) return;
     list.innerHTML = "";
     var q = searchEl ? String(searchEl.value || "").trim().toLowerCase() : "";
@@ -1368,7 +1626,7 @@
       return p && (!q || String(p.name || "").toLowerCase().indexOf(q) !== -1);
     });
     var pproItems = state.premierePresets.filter(function (p) {
-      return p && (!q || String(p.name || "").toLowerCase().indexOf(q) !== -1);
+      return p && (!q || String(p.name || "").toLowerCase().indexOf(q) !== -1 || String(p.originalName || "").toLowerCase().indexOf(q) !== -1);
     });
 
     var total = customItems.length + pproItems.length;
@@ -1378,73 +1636,16 @@
       restoreBtn.style.display = hCount > 0 ? "inline-flex" : "none";
       restoreBtn.textContent = "Restaurar ocultos (" + hCount + ")";
     }
+    if (pendingBanner && pendingText) {
+      var pCount = Number(state.pendingPremiereCount) || 0;
+      pendingBanner.classList.toggle("is-open", pCount > 0);
+      pendingText.textContent = pCount + " preset(s) na fila para entrar no Premiere ao fechar.";
+    }
 
-    customItems.forEach(function (p) {
-      var row = document.createElement("div");
-      row.className = "p-list-item";
-      var left = document.createElement("div");
-      left.style.display = "flex";
-      left.style.alignItems = "center";
-      left.style.gap = "7px";
-      left.style.minWidth = "0";
-      var info = document.createElement("span");
-      info.style.overflow = "hidden";
-      info.style.textOverflow = "ellipsis";
-      info.style.whiteSpace = "nowrap";
-      info.textContent = p.name;
-      var tag = document.createElement("span");
-      tag.className = "ttm-badge";
-      tag.style.flexShrink = "0";
-      tag.textContent = "Augustinus";
-      left.appendChild(info);
-      left.appendChild(tag);
-
-      var del = document.createElement("button");
-      del.type = "button";
-      del.className = "p-icon-btn is-danger";
-      del.title = "Remover preset (reversível com Ctrl+Z)";
-      del.innerHTML = TRASH_SVG;
-      del.addEventListener("click", function () {
-        removeOrHidePreset({ type: "PRESET", id: p.id, targetId: p.id, name: p.name });
-      });
-      row.appendChild(left);
-      row.appendChild(del);
-      list.appendChild(row);
-    });
+    customItems.forEach(function (p) { renderPresetListRow(list, p, false); });
 
     var limit = 80;
-    pproItems.slice(0, limit).forEach(function (p) {
-      var row = document.createElement("div");
-      row.className = "p-list-item";
-      var left = document.createElement("div");
-      left.style.display = "flex";
-      left.style.alignItems = "center";
-      left.style.gap = "7px";
-      left.style.minWidth = "0";
-      var info = document.createElement("span");
-      info.style.overflow = "hidden";
-      info.style.textOverflow = "ellipsis";
-      info.style.whiteSpace = "nowrap";
-      info.textContent = p.name;
-      var tag = document.createElement("span");
-      tag.className = "ttm-badge";
-      tag.style.flexShrink = "0";
-      tag.textContent = "Premiere";
-      left.appendChild(info);
-      left.appendChild(tag);
-
-      var del = document.createElement("button");
-      del.type = "button";
-      del.className = "p-icon-btn is-danger";
-      del.title = "Ocultar no Augustinus (reversível com Ctrl+Z)";
-      del.innerHTML = TRASH_SVG;
-      del.addEventListener("click", function () {
-        removeOrHidePreset({ type: "PREMIERE_PRESET", source: "premiere_user", id: p.id, targetId: p.id, name: p.name });
-      });
-      row.appendChild(left);
-      row.appendChild(del);
-      list.appendChild(row);
-    });
+    pproItems.slice(0, limit).forEach(function (p) { renderPresetListRow(list, p, true); });
     if (pproItems.length > limit) {
       var more = document.createElement("div");
       more.className = "ttm-muted";
@@ -1546,7 +1747,7 @@
       ]
     },
     voice: {
-      name: "Voz Limpa (Audio)",
+      name: "Voz Limpa (Áudio)",
       targetMode: "clip",
       adjustment: { durationMode: "clip", durationValue: 15, durationUnit: "frames", align: "clip_start", scope: "per_clip", fallbackToClip: false },
       steps: [
@@ -1592,7 +1793,7 @@
     if (!el) return;
     var tpl = (state.config && state.config.templatesPrproj) ? String(state.config.templatesPrproj).trim() : "";
     if (!tpl) {
-      el.textContent = "Modelo .prproj: nao definido";
+      el.textContent = "Modelo .prproj: não definido";
       return;
     }
     var parts = tpl.split(/[\\/]/);
@@ -1678,13 +1879,13 @@
         return { ok: false, error: "Use HH:MM:SS:FF valido (ex: 00:00:01:05)." };
       }
     } else {
-      return { ok: false, error: "Formato invalido. Use 00:00:00:00 (horas:minutos:segundos:frames)." };
+      return { ok: false, error: "Formato inválido. Use 00:00:00:00 (horas:minutos:segundos:frames)." };
     }
     if (hh > 6 || (hh === 6 && (mm > 0 || ss > 0 || ff > 0))) {
-      return { ok: false, error: "Duracao maxima permitida: 06:00:00:00 (6 horas)." };
+      return { ok: false, error: "Duração máxima permitida: 06:00:00:00 (6 horas)." };
     }
     if (hh === 0 && mm === 0 && ss === 0 && ff === 0) {
-      return { ok: false, error: "A duracao deve ser maior que 00:00:00:00." };
+      return { ok: false, error: "A duração deve ser maior que 00:00:00:00." };
     }
     var totalWhole = hh * 3600 + mm * 60 + ss;
     var formatted = pad2Time(hh) + ":" + pad2Time(mm) + ":" + pad2Time(ss) + ":" + pad2Time(ff);
@@ -1810,12 +2011,12 @@
   function getMacroStepTargetLabel(st) {
     var isAdj = state.macroDraft.targetMode === "adjustment";
     if (st.type === "applyEffect" || st.type === "applyPreset") {
-      if (st.mediaType === "audio") return "Alvo: Clipe de Audio";
-      return isAdj ? "Alvo: Camada de Ajuste" : "Alvo: Clipe de Video";
+      if (st.mediaType === "audio") return "Alvo: Clipe de Áudio";
+      return isAdj ? "Alvo: Camada de Ajuste" : "Alvo: Clipe de Vídeo";
     }
     if (st.type === "applyTransition") {
-      if (st.mediaType === "audio") return "Alvo: Corte do Audio";
-      return isAdj ? "Alvo: Corte da Camada de Ajuste" : "Alvo: Corte do Video";
+      if (st.mediaType === "audio") return "Alvo: Corte do Áudio";
+      return isAdj ? "Alvo: Corte da Camada de Ajuste" : "Alvo: Corte do Vídeo";
     }
     if (st.type === "setMotion") {
       var ctrlName = st.property === "Opacity" ? "Opacity" : "Motion";
@@ -1831,11 +2032,11 @@
     if (st.type === "applyEffect") return "aplica o efeito " + (st.displayName || st.name || st.matchName);
     if (st.type === "applyPreset") return "aplica o preset " + (st.name || st.targetId);
     if (st.type === "applyTransition") {
-      var pos = st.position === "end" ? "no fim" : (st.position === "both" ? "no inicio e no fim" : "no inicio");
-      return "adiciona transicao " + st.name + " (" + st.durationFrames + " frames) " + pos;
+      var pos = st.position === "end" ? "no fim" : (st.position === "both" ? "no início e no fim" : "no início");
+      return "adiciona transição " + st.name + " (" + st.durationFrames + " frames) " + pos;
     }
     if (st.type === "setMotion") {
-      var pLabel = st.property === "Opacity" ? "a Opacidade" : (st.property === "Rotation" ? "a Rotacao" : "a Escala");
+      var pLabel = st.property === "Opacity" ? "a Opacidade" : (st.property === "Rotation" ? "a Rotação" : "a Escala");
       var unit = st.property === "Rotation" ? " graus" : "%";
       return "ajusta " + pLabel + " para " + st.value + unit;
     }
@@ -1852,12 +2053,12 @@
     var d = state.macroDraft;
     var active = d.steps.filter(function (s) { return s.enabled !== false && s.type !== "adjustmentLayer"; });
     if (!active.length && d.targetMode !== "adjustment") {
-      el.textContent = "Nenhuma etapa ativa ainda. Clique em uma das acoes acima para montar o fluxo.";
+      el.textContent = "Nenhuma etapa ativa ainda. Clique em uma das ações acima para montar o fluxo.";
       return;
     }
     var targetPhrase = "Direto no(s) clipe(s) selecionado(s) na timeline";
     if (d.targetMode === "adjustment") {
-      var durTxt = "mesma duracao do clipe";
+      var durTxt = "mesma duração do clipe";
       if (d.adjustment.durationMode === "fixed") {
         if (d.adjustment.durationUnit === "timecode" || d.adjustment.durationUnit === "seconds") {
           var tcShow = d.adjustment.durationTimecode || formatSecondsToTimecode(d.adjustment.durationValue);
@@ -1867,12 +2068,12 @@
         }
       }
       var alignMap = {
-        clip_start: "no inicio do clipe",
+        clip_start: "no início do clipe",
         cut_center: "centralizada no corte",
         clip_end: "no final do clipe",
         playhead: "na agulha (Playhead)"
       };
-      targetPhrase = "Cria/reaproveita Camada de Ajuste (" + durTxt + ", " + (alignMap[d.adjustment.align] || "no inicio") + ")";
+      targetPhrase = "Cria/reaproveita Camada de Ajuste (" + durTxt + ", " + (alignMap[d.adjustment.align] || "no início") + ")";
       if (d.adjustment.align !== "playhead" && d.adjustment.scope === "span_selection") {
         targetPhrase += " cobrindo todos os clipes";
       }
@@ -1893,7 +2094,7 @@
     var search = document.getElementById("mc-picker-search");
     if (!drawer || !title || !search) return;
     title.textContent = kind === "effect" ? "Escolher efeito do painel Effects" :
-      (kind === "preset" ? "Escolher um dos seus presets" : "Escolher transicao");
+      (kind === "preset" ? "Escolher um dos seus presets" : "Escolher transição");
     search.value = "";
     drawer.classList.add("is-open");
     Array.prototype.forEach.call(document.querySelectorAll("[data-mcadd]"), function (b) {
@@ -1957,7 +2158,7 @@
       nm.style.whiteSpace = "nowrap";
       var tag = document.createElement("span");
       tag.className = "mc-tag";
-      tag.textContent = it.detail || (it.mediaType === "audio" ? "Audio" : "Video");
+      tag.textContent = it.detail || (it.mediaType === "audio" ? "Áudio" : "Vídeo");
       btn.appendChild(nm);
       btn.appendChild(tag);
       btn.addEventListener("click", function () {
@@ -2013,7 +2214,7 @@
       empty.style.border = "1px dashed var(--ttm-border)";
       empty.style.borderRadius = "3px";
       empty.className = "ttm-muted";
-      empty.textContent = "Nenhuma etapa adicionada ainda. Clique em uma acao no passo 2 ou escolha um modelo pronto acima.";
+      empty.textContent = "Nenhuma etapa adicionada ainda. Clique em uma ação no passo 2 ou escolha um modelo pronto acima.";
       listEl.appendChild(empty);
       updateMacroSummary();
       return;
@@ -2044,9 +2245,9 @@
       title.className = "mc-step-title";
       if (st.type === "applyEffect") title.textContent = "Efeito: " + (st.displayName || st.name || st.matchName);
       else if (st.type === "applyPreset") title.textContent = "Meu Preset: " + (st.name || st.targetId);
-      else if (st.type === "applyTransition") title.textContent = "Transicao: " + st.name;
+      else if (st.type === "applyTransition") title.textContent = "Transição: " + st.name;
       else if (st.type === "setMotion") {
-        var propTitle = st.property === "Opacity" ? "Opacidade: " : (st.property === "Rotation" ? "Rotacao: " : "Escala: ");
+        var propTitle = st.property === "Opacity" ? "Opacidade: " : (st.property === "Rotation" ? "Rotação: " : "Escala: ");
         title.textContent = propTitle + st.value + (st.property === "Rotation" ? " deg" : "%");
       } else if (st.type === "setColorLabel") {
         var lc = getLabelColor(st.colorIndex);
@@ -2130,7 +2331,7 @@
         posSel.className = "ttm-select";
         posSel.style.width = "120px";
         posSel.style.borderRadius = "3px";
-        [["start", "Inicio"], ["end", "Final"], ["both", "Inicio e fim"]].forEach(function (pair) {
+        [["start", "Início"], ["end", "Final"], ["both", "Início e fim"]].forEach(function (pair) {
           var opt = document.createElement("option");
           opt.value = pair[0];
           opt.textContent = pair[1];
@@ -2171,7 +2372,7 @@
         propSel.className = "ttm-select";
         propSel.style.width = "112px";
         propSel.style.borderRadius = "3px";
-        [["Scale", "Escala (%)"], ["Opacity", "Opacidade (%)"], ["Rotation", "Rotacao (graus)"]].forEach(function (pair) {
+        [["Scale", "Escala (%)"], ["Opacity", "Opacidade (%)"], ["Rotation", "Rotação (graus)"]].forEach(function (pair) {
           var opt = document.createElement("option");
           opt.value = pair[0];
           opt.textContent = pair[1];
@@ -2193,7 +2394,7 @@
           var n = Number(valInp.value);
           if (!isNaN(n) && isFinite(n)) {
             st.value = n;
-            title.textContent = (st.property === "Opacity" ? "Opacidade: " : (st.property === "Rotation" ? "Rotacao: " : "Escala: ")) + n + (st.property === "Rotation" ? " deg" : "%");
+            title.textContent = (st.property === "Opacity" ? "Opacidade: " : (st.property === "Rotation" ? "Rotação: " : "Escala: ")) + n + (st.property === "Rotation" ? " deg" : "%");
             updateMacroSummary();
           }
         });
@@ -2256,7 +2457,7 @@
         srcBadge.className = "mc-tag";
         srcBadge.textContent = state.labelSource === "premiere_live"
           ? "Premiere ao vivo"
-          : (state.labelSource === "prefs_file" ? "Preferencias" : "Padrao");
+          : (state.labelSource === "prefs_file" ? "Preferências" : "Padrão");
         var refreshBtn = document.createElement("button");
         refreshBtn.type = "button";
         refreshBtn.className = "mc-btn mc-btn-sm";
@@ -2339,7 +2540,7 @@
         var frEl = document.getElementById("mc-adj-dur-val");
         var frRaw = frEl ? Number(frEl.value) : durVal;
         if (isNaN(frRaw) || !isFinite(frRaw) || Math.floor(frRaw) !== frRaw || frRaw < 1 || frRaw > 36000) {
-          return { ok: false, error: "Frames devem ser numero inteiro entre 1 e 36000." };
+          return { ok: false, error: "Frames devem ser número inteiro entre 1 e 36000." };
         }
         durVal = frRaw;
         durTc = "";
@@ -2425,10 +2626,15 @@
       meta.className = "ttm-muted";
       meta.style.fontSize = "10px";
       var stCount = Array.isArray(m.steps) ? m.steps.filter(function (s) { return s.type !== "adjustmentLayer"; }).length : 0;
-      var tLabel = (m.targetMode === "adjustment" || (Array.isArray(m.steps) && m.steps.some(function (s) { return s.type === "adjustmentLayer" && s.enabled !== false; })))
-        ? "Camada de Ajuste"
-        : "Direto no clipe";
-      meta.textContent = tLabel + " • " + stCount + " etapa(s)";
+      var isLayerTpl = m.targetMode === "layer_template" && m.layerTemplate;
+      var tLabel = isLayerTpl
+        ? (m.layerTemplate.kind === "mogrt" ? "MOGRT (editável)" : "Camada Exata (Nest)")
+        : ((m.targetMode === "adjustment" || (Array.isArray(m.steps) && m.steps.some(function (s) { return s.type === "adjustmentLayer" && s.enabled !== false; })))
+          ? "Camada de Ajuste"
+          : "Direto no clipe");
+      meta.textContent = isLayerTpl
+        ? (tLabel + (m.layerTemplate.durationSec ? (" • " + Number(m.layerTemplate.durationSec).toFixed(1) + "s") : ""))
+        : (tLabel + " • " + stCount + " etapa(s)");
       info.appendChild(nm);
       info.appendChild(meta);
       top.appendChild(info);
@@ -2461,6 +2667,7 @@
       editBtn.className = "mc-btn mc-btn-sm";
       editBtn.textContent = "Editar";
       editBtn.addEventListener("click", function () { loadMacroIntoDraft(m); });
+      if (isLayerTpl) editBtn.style.display = "none";
 
       var slotBtn = document.createElement("button");
       slotBtn.type = "button";
@@ -2587,7 +2794,7 @@
             sBtn.appendChild(sn);
             sBtn.addEventListener("click", function () {
               var chosenBank = state.banks[state.slotPickerBank];
-              if (!chosenBank) return showMacroFeedback("Banco de slots indisponivel.", "err");
+              if (!chosenBank) return showMacroFeedback("Banco de slots indisponível.", "err");
               var finalCode = (codeInp.value || state.slotPickerCode || "MAC").trim().toUpperCase().slice(0, 4) || "MAC";
               pushPanelUndo("Macro no Banco " + (state.slotPickerBank + 1) + " • Slot #" + (slotIdx + 1));
               chosenBank.slots[slotIdx] = {
@@ -2641,7 +2848,7 @@
         closeMacroPicker();
         updateMacroTargetUI();
         renderMacroSteps();
-        showMacroFeedback(key === "blank" ? "Rascunho limpo para comecar do zero." : ("Modelo carregado: " + tpl.name));
+        showMacroFeedback(key === "blank" ? "Rascunho limpo para começar do zero." : ("Modelo carregado: " + tpl.name));
       });
     });
 
@@ -3085,7 +3292,7 @@
   if (slAddSlot) slAddSlot.addEventListener("click", function () {
     var bank = state.banks[state.activeBank];
     if (!bank) return;
-    if (getTotalSlotsCount() >= 100) return logLine("Limite maximo de 100 slots atingido.");
+    if (getTotalSlotsCount() >= 100) return logLine("Limite máximo de 100 slots atingido.");
     pushPanelUndo("Adicionar slot");
     var nextN = bank.slots.length + 1;
     bank.slots.push({ code: "SL" + nextN, type: "EMPTY", mediaType: "video", targetId: "", label: "Slot livre " + nextN, bgImage: "" });
@@ -3104,8 +3311,8 @@
   });
   var slAddBank = document.getElementById("sl-add-bank");
   if (slAddBank) slAddBank.addEventListener("click", function () {
-    if (state.banks.length >= 20) return logLine("Limite maximo de 20 bancos atingido.");
-    if (getTotalSlotsCount() >= 100) return logLine("Limite maximo de 100 slots atingido.");
+    if (state.banks.length >= 20) return logLine("Limite máximo de 20 bancos atingido.");
+    if (getTotalSlotsCount() >= 100) return logLine("Limite máximo de 100 slots atingido.");
     pushPanelUndo("Adicionar banco");
     var addCount = Math.min(9, 100 - getTotalSlotsCount());
     var newSlots = [];
@@ -3210,7 +3417,9 @@
   document.getElementById("pr-capture").addEventListener("click", function () {
     var name = document.getElementById("pr-name").value.trim() || "Preset Capturado";
     var anchor = document.getElementById("pr-anchor").value;
-    var payload = { saveAsName: name, anchorMode: anchor };
+    var saveTargetEl = document.getElementById("pr-save-target");
+    var saveTarget = saveTargetEl ? saveTargetEl.value : "augustinus";
+    var payload = { saveAsName: name, anchorMode: anchor, saveTarget: saveTarget };
     if (state.inspectedPreset) {
       var picked = collectModularComponents();
       if (!picked || !picked.length) {
@@ -3235,7 +3444,16 @@
     apiCall("POST", "/api/preset/capture", payload).then(function (r) {
       if (r && r.ok) {
         var extra = (r.slotResult && r.slotResult.slotAssigned) ? (" e enviado ao Banco " + (r.slotResult.bankIndex + 1) + " • Slot #" + (r.slotResult.slotIndex + 1)) : "";
-        logLine("Preset '" + name + "' salvo" + extra + ".");
+        var pExp = "";
+        if (r.premiereExport) {
+          if (r.premiereExport.ok) {
+            pExp = r.premiereExport.queuedForPremiereClose ? " + .prfpset na fila do Premiere" : " + .prfpset exportado";
+          } else {
+            pExp = " (aviso Premiere: " + r.premiereExport.error + ")";
+          }
+        }
+        logLine("Preset '" + name + "' salvo" + extra + pExp + ".");
+        updateUndoToastUI("Preset '" + name + "' salvo" + pExp + ".");
         state.inspectedPreset = null;
         renderModularPresetBox();
       } else {
@@ -3243,6 +3461,191 @@
       }
       refreshAll();
     });
+  });
+
+  Array.prototype.forEach.call(document.querySelectorAll("[data-prmode]"), function (btn) {
+    btn.addEventListener("click", function () {
+      state.prCaptureMode = btn.getAttribute("data-prmode") === "layer" ? "layer" : "preset";
+      updatePresetCaptureModeUI();
+      renderPresetSlotSelectors();
+    });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll("[data-ltkind]"), function (btn) {
+    btn.addEventListener("click", function () {
+      var val = btn.getAttribute("data-ltkind");
+      if (val !== "mogrt_auto" && val !== "mogrt" && val !== "prproj") val = "mogrt_auto";
+      state.prLayerKind = val;
+      updatePresetCaptureModeUI();
+    });
+  });
+  function renderMogrtPicker() {
+    var dirInp = document.getElementById("pr-mogrt-dir");
+    if (dirInp && state.mogrtDir) dirInp.value = state.mogrtDir;
+    var sel = document.getElementById("pr-mogrt-select");
+    if (!sel) return;
+    var pathInp = document.getElementById("pr-mogrt-path");
+    var currentPath = pathInp ? pathInp.value : "";
+    sel.innerHTML = "";
+    var list = Array.isArray(state.mogrtFiles) ? state.mogrtFiles : [];
+    var placeholder = document.createElement("option");
+    placeholder.value = "";
+    placeholder.textContent = list.length
+      ? ("Escolha um .mogrt (" + list.length + " encontrado(s))")
+      : "Nenhum .mogrt encontrado nesta pasta";
+    sel.appendChild(placeholder);
+    list.forEach(function (it) {
+      var opt = document.createElement("option");
+      opt.value = it.fullPath;
+      opt.textContent = it.relPath || it.fileName || it.name;
+      sel.appendChild(opt);
+    });
+    if (currentPath) sel.value = currentPath;
+  }
+
+  function refreshMogrtList(saveDir) {
+    var dirInp = document.getElementById("pr-mogrt-dir");
+    var targetDir = (saveDir !== undefined ? String(saveDir || "") : (dirInp ? dirInp.value : state.mogrtDir)).trim();
+    var req = saveDir !== undefined
+      ? apiCall("POST", "/api/mogrt/dir", { dir: targetDir })
+      : apiCall("GET", "/api/mogrt/list" + (targetDir ? ("?dir=" + encodeURIComponent(targetDir)) : ""));
+    return req.then(function (r) {
+      if (r && r.ok) {
+        if (typeof r.dir === "string") state.mogrtDir = r.dir;
+        state.mogrtFiles = Array.isArray(r.items) ? r.items : [];
+        renderMogrtPicker();
+        if (saveDir !== undefined) {
+          logLine("Pasta padrão de .mogrt atualizada (" + state.mogrtFiles.length + " template(s)).");
+          updateUndoToastUI("Pasta .mogrt salva (" + state.mogrtFiles.length + " encontrado(s)).");
+        }
+      } else if (r && r.error) {
+        logLine("Erro na pasta .mogrt: " + r.error);
+        updateUndoToastUI("Erro: " + r.error);
+      }
+    });
+  }
+
+  var prMogrtBrowseDir = document.getElementById("pr-mogrt-browse-dir");
+  if (prMogrtBrowseDir) prMogrtBrowseDir.addEventListener("click", function () {
+    if (isWebView2) {
+      nativeAction("browseFolder", {
+        description: "Selecione a pasta onde ficam seus arquivos .mogrt",
+        initialDir: state.mogrtDir || ""
+      }).then(function (r) {
+        if (r && r.body && r.body.path) refreshMogrtList(r.body.path);
+      });
+    } else if (window.cep && window.cep.fs && typeof window.cep.fs.showOpenDialogEx === "function") {
+      var res = window.cep.fs.showOpenDialogEx(false, true, "Selecionar pasta de .mogrt", state.mogrtDir || "", []);
+      if (res && res.err === 0 && res.data && res.data[0]) refreshMogrtList(res.data[0]);
+    } else {
+      logLine("Informe o caminho da pasta .mogrt manualmente e clique em Atualizar.");
+    }
+  });
+  var prMogrtDirInp = document.getElementById("pr-mogrt-dir");
+  if (prMogrtDirInp) prMogrtDirInp.addEventListener("change", function () {
+    refreshMogrtList(prMogrtDirInp.value);
+  });
+  var prMogrtRefresh = document.getElementById("pr-mogrt-refresh");
+  if (prMogrtRefresh) prMogrtRefresh.addEventListener("click", function () {
+    refreshMogrtList(prMogrtDirInp ? prMogrtDirInp.value : undefined);
+  });
+  var prMogrtSelect = document.getElementById("pr-mogrt-select");
+  if (prMogrtSelect) prMogrtSelect.addEventListener("change", function () {
+    if (!prMogrtSelect.value) return;
+    var pathInp = document.getElementById("pr-mogrt-path");
+    if (pathInp) pathInp.value = prMogrtSelect.value;
+    var nameInp = document.getElementById("pr-name");
+    if (nameInp && !nameInp.value.trim()) {
+      var parts = prMogrtSelect.value.split(/[\\/]/);
+      nameInp.value = String(parts[parts.length - 1] || "").replace(/\.mogrt$/i, "");
+    }
+  });
+  var prMogrtBrowse = document.getElementById("pr-mogrt-browse");
+  if (prMogrtBrowse) prMogrtBrowse.addEventListener("click", function () {
+    if (isWebView2) {
+      nativeAction("browseFile", {
+        filter: "Motion Graphics Template (*.mogrt)|*.mogrt|Todos (*.*)|*.*",
+        initialDir: state.mogrtDir || ""
+      }).then(function (r) {
+        if (r && r.body && r.body.path) {
+          document.getElementById("pr-mogrt-path").value = r.body.path;
+          var nameInp = document.getElementById("pr-name");
+          if (nameInp && !nameInp.value.trim()) {
+            var parts = r.body.path.split(/[\\/]/);
+            nameInp.value = String(parts[parts.length - 1] || "").replace(/\.mogrt$/i, "");
+          }
+        }
+      });
+    } else if (window.cep && window.cep.fs && typeof window.cep.fs.showOpenDialogEx === "function") {
+      var res = window.cep.fs.showOpenDialogEx(false, false, "Selecionar .mogrt", state.mogrtDir || "", ["mogrt"]);
+      if (res && res.err === 0 && res.data && res.data[0]) {
+        document.getElementById("pr-mogrt-path").value = res.data[0];
+      }
+    } else {
+      logLine("Informe o caminho completo do arquivo .mogrt manualmente.");
+    }
+  });
+  var prCapLayerBtn = document.getElementById("pr-capture-layer-macro");
+  if (prCapLayerBtn) prCapLayerBtn.addEventListener("click", function () {
+    var name = (document.getElementById("pr-name").value || "").trim();
+    if (!name) {
+      logLine("Informe um nome para a macro de camada antes de salvar.");
+      return;
+    }
+    var payload = {
+      name: name,
+      kind: state.prLayerKind || "mogrt_auto",
+      align: (document.getElementById("pr-lt-align") && document.getElementById("pr-lt-align").value) || "playhead",
+      durationMode: (document.getElementById("pr-lt-duration") && document.getElementById("pr-lt-duration").value) || "original",
+      scope: "single"
+    };
+    if (payload.kind === "mogrt") {
+      payload.mogrtPath = (document.getElementById("pr-mogrt-path") && document.getElementById("pr-mogrt-path").value.trim()) || "";
+    }
+    var sendToggle = document.getElementById("pr-send-slot-toggle");
+    if (sendToggle && sendToggle.checked) {
+      var bEl = document.getElementById("pr-slot-bank");
+      var sEl = document.getElementById("pr-slot-idx");
+      var cEl = document.getElementById("pr-slot-code");
+      payload.assignSlot = {
+        bankIndex: bEl ? Number(bEl.value) : 0,
+        slotIndex: sEl ? Number(sEl.value) : 0,
+        code: cEl ? cEl.value.trim().toUpperCase().slice(0, 4) : ""
+      };
+    }
+    prCapLayerBtn.disabled = true;
+    apiCall("POST", "/api/macro/capture-layer", payload).then(function (r) {
+      prCapLayerBtn.disabled = false;
+      if (r && r.ok) {
+        if (typeof r.mogrtDir === "string") state.mogrtDir = r.mogrtDir;
+        if (Array.isArray(r.mogrtFiles)) {
+          state.mogrtFiles = r.mogrtFiles;
+          renderMogrtPicker();
+        }
+        var extra = (r.slotResult && r.slotResult.slotAssigned) ? (" e enviada ao Banco " + (r.slotResult.bankIndex + 1) + " • Slot #" + (r.slotResult.slotIndex + 1)) : "";
+        var genNote = "";
+        if (r.generatedMogrtPath) {
+          var gParts = String(r.generatedMogrtPath).split(/[\\/]/);
+          genNote = " (.mogrt criado: " + gParts[gParts.length - 1] + ")";
+        }
+        var okMsg = "Macro de camada '" + name + "' salva" + extra + genNote + ".";
+        logLine(okMsg);
+        updateUndoToastUI(okMsg);
+        refreshAll();
+      } else {
+        var eMsg = (r && r.error) || "falha ao capturar camada";
+        logLine("Erro: " + eMsg);
+        updateUndoToastUI("Erro: " + eMsg);
+      }
+    });
+  });
+  var prOpenExpBtn = document.getElementById("pr-open-export-dir");
+  if (prOpenExpBtn) prOpenExpBtn.addEventListener("click", function () {
+    if (!state.premierePresetsFolder) return;
+    if (isWebView2) {
+      nativeAction("openFolder", { path: state.premierePresetsFolder });
+    } else {
+      logLine("Pasta .prfpset: " + state.premierePresetsFolder);
+    }
   });
 
   // Keybinds tab events
@@ -3272,8 +3675,8 @@
   });
   var kbSave = document.getElementById("kb-save");
   if (kbSave) kbSave.addEventListener("click", function () {
-    if (!state.kbPendingBinding) return showKeybindFeedback("Grave uma tecla ou botao do mouse primeiro.", "err");
-    if (!state.kbPendingAction) return showKeybindFeedback("Selecione uma acao na lista acima.", "err");
+    if (!state.kbPendingBinding) return showKeybindFeedback("Grave uma tecla ou botão do mouse primeiro.", "err");
+    if (!state.kbPendingAction) return showKeybindFeedback("Selecione uma ação na lista acima.", "err");
     var nextItems = (state.keybinds.items || []).slice();
     nextItems.unshift({
       id: "kb-" + Date.now(),
@@ -3324,8 +3727,10 @@
   document.getElementById("cfg-save").addEventListener("click", function () {
     var keepTopEl = document.getElementById("cfg-keep-on-top");
     var smartUndoEl = document.getElementById("cfg-smart-undo");
+    var bakeBezierEl = document.getElementById("cfg-bake-bezier");
     var keepTopVal = keepTopEl ? Boolean(keepTopEl.checked) : true;
     var smartUndoVal = smartUndoEl ? Boolean(smartUndoEl.checked) : true;
+    var bakeBezierVal = bakeBezierEl ? Boolean(bakeBezierEl.checked) : false;
     var cfg = {
       snapshot: {
         autoImport: document.getElementById("cfg-auto-import").checked,
@@ -3337,7 +3742,8 @@
       },
       templatesPrproj: document.getElementById("cfg-templates").value.trim(),
       keepManagerOnTop: keepTopVal,
-      smartPremiereUndo: smartUndoVal
+      smartPremiereUndo: smartUndoVal,
+      bakeBezier: bakeBezierVal
     };
     Promise.all([
       apiCall("POST", "/api/config", cfg),
@@ -3431,6 +3837,10 @@
   if (cfgSmartUndoEl) cfgSmartUndoEl.addEventListener("change", function () {
     apiCall("POST", "/api/config", { smartPremiereUndo: Boolean(cfgSmartUndoEl.checked) });
   });
+  var cfgBakeBezierEl = document.getElementById("cfg-bake-bezier");
+  if (cfgBakeBezierEl) cfgBakeBezierEl.addEventListener("change", function () {
+    apiCall("POST", "/api/config", { bakeBezier: Boolean(cfgBakeBezierEl.checked) });
+  });
 
   var toastUndoBtn = document.getElementById("p-btn-undo");
   if (toastUndoBtn) toastUndoBtn.addEventListener("click", performPanelUndo);
@@ -3444,6 +3854,25 @@
     });
   }
 
+  var slCtxEditBtn = document.getElementById("sl-ctx-edit");
+  if (slCtxEditBtn) slCtxEditBtn.addEventListener("click", function () {
+    if (!state.slotCtxTarget) return;
+    state.activeBank = state.slotCtxTarget.bankIdx;
+    state.selectedSlot = state.slotCtxTarget.slotIdx;
+    closeSlotCtxMenu();
+    renderSlotsTab();
+    var cToggle = document.getElementById("sl-custom-toggle");
+    var cDrawer = document.getElementById("sl-custom-drawer");
+    if (cDrawer) cDrawer.classList.add("is-open");
+    if (cToggle) cToggle.classList.add("is-open");
+    if (cDrawer && typeof cDrawer.scrollIntoView === "function") {
+      try { cDrawer.scrollIntoView({ behavior: "smooth", block: "nearest" }); } catch (_e) {}
+    }
+    var codeInp = document.getElementById("sl-code");
+    if (codeInp && typeof codeInp.focus === "function") {
+      try { codeInp.focus(); } catch (_e2) {}
+    }
+  });
   var slCtxMoveBtn = document.getElementById("sl-ctx-move");
   if (slCtxMoveBtn) slCtxMoveBtn.addEventListener("click", function () {
     if (!state.slotCtxTarget) return;

@@ -4,7 +4,7 @@ var DEFAULT_MAX_BYTES = 25 * 1024 * 1024; // 25 MB
 var DEFAULT_MAX_DEPTH = 64;
 var MAX_PRESETS = 2000;
 var MAX_COMPONENTS_PER_PRESET = 64;
-var MAX_PARAMS_PER_COMPONENT = 256;
+var MAX_PARAMS_PER_COMPONENT = 1024; // equalizadores de áudio passam de 256
 var MAX_OBJECTS = 100000;
 var PREMIERE_TICKS_PER_SECOND = 254016000000;
 
@@ -15,6 +15,7 @@ var RELEVANT_OBJECT_TAGS = {
   VideoFilterComponent: true,
   AudioFilterComponent: true,
   VideoComponentParam: true,
+  PointComponentParam: true,
   AudioComponentParam: true,
   ArbVideoComponentParam: true
 };
@@ -78,6 +79,12 @@ function getTagText(block, tagName) {
 }
 
 // Strictly linear O(N) collector for ObjectRef="..." on <tagName ...>
+var UNNAMED_PARAM_NAMES = {
+  "AE.ADBE Geometry2": { 2: "Uniform Scale", 9: "Use Composition’s Shutter Angle" },
+  "AE.ADBE Motion": { 3: "Uniform Scale" },
+  "AE.ADBE Graphic Group": { 3: "Uniform Scale" }
+};
+
 function getAllRefs(block, tagName) {
   var out = [];
   var needle = "<" + tagName;
@@ -173,6 +180,26 @@ function estimateMaxDepth(xml) {
   return maxDepth;
 }
 
+var COLOR_PARAM_CLASS_ID = "0fde4e9f-f895-4ba3-b0fe-9a6feafda583";
+
+function decodePremiereColor64(rawDecimal) {
+  if (rawDecimal === undefined || rawDecimal === null) return null;
+  var s = String(rawDecimal).trim();
+  if (!/^\d+$/.test(s)) return null;
+  try {
+    var v = BigInt(s);
+    if (v < 0n || v > 18446744073709551615n) return null;
+    // Premiere Pro 64-bit color layout: 0xAA00RR00GG00BB00
+    var a = Number((v >> 56n) & 0xffn);
+    var r = Number((v >> 40n) & 0xffn);
+    var g = Number((v >> 24n) & 0xffn);
+    var b = Number((v >> 8n) & 0xffn);
+    return [a, r, g, b];
+  } catch (_e) {
+    return null;
+  }
+}
+
 function parseParamValue(raw) {
   if (raw === undefined || raw === null) return null;
   var s = String(raw).trim();
@@ -210,12 +237,29 @@ function parseKeyframeString(raw) {
     if (isNaN(ticks)) continue;
     var value = parseParamValue(fields[1]);
     var interp = fields.length > 2 ? Number(fields[2]) : 0;
-    frames.push({
+    var kfOut = {
       ticks: ticks,
       timeSec: ticks / PREMIERE_TICKS_PER_SECOND,
       value: value,
       interpolation: isNaN(interp) ? 0 : interp
-    });
+    };
+    if (fields.length > 4 && fields[4] !== "") {
+      var inTy = Number(fields[4]);
+      if (isFinite(inTy)) kfOut.inTangentY = inTy;
+    }
+    if (fields.length > 5 && fields[5] !== "") {
+      var inTx = Number(fields[5]);
+      if (isFinite(inTx)) kfOut.inTangentX = inTx;
+    }
+    if (fields.length > 6 && fields[6] !== "") {
+      var outTy = Number(fields[6]);
+      if (isFinite(outTy)) kfOut.outTangentY = outTy;
+    }
+    if (fields.length > 7 && fields[7] !== "") {
+      var outTx = Number(fields[7]);
+      if (isFinite(outTx)) kfOut.outTangentX = outTx;
+    }
+    frames.push(kfOut);
   }
   return frames;
 }
@@ -334,8 +378,13 @@ function parseObjectGraphPresets(xml, sourceLabel) {
             hasComplex = true;
             continue;
           }
-          var pName = getTagText(pObj.body, "Name");
-          if (!pName) continue;
+          var pCtrlType = getTagText(pObj.body, "ParameterControlType");
+          var pName = String(getTagText(pObj.body, "Name") || "").trim();
+          if (!pName) {
+            // Caixas de seleção sem nome no arquivo existem no Premiere e mudam o resultado (ex.: Uniform Scale)
+            if (pCtrlType !== "4") continue;
+            pName = (UNNAMED_PARAM_NAMES[matchName] && UNNAMED_PARAM_NAMES[matchName][p]) || "";
+          }
           var startKf = getTagText(pObj.body, "StartKeyframe");
           var kfsRaw = getTagText(pObj.body, "Keyframes");
           var rawFrames = parseKeyframeString(kfsRaw);
@@ -345,7 +394,7 @@ function parseObjectGraphPresets(xml, sourceLabel) {
             if (kf.interpolation === 5) hasBezier = true;
             var offsetIn = anchorIn > 0 ? Math.max(0, (kf.ticks - anchorIn) / PREMIERE_TICKS_PER_SECOND) : kf.timeSec;
             var offsetOut = anchorOut > 0 ? Math.max(0, (anchorOut - kf.ticks) / PREMIERE_TICKS_PER_SECOND) : Math.max(0, fpDurationSec - offsetIn);
-            keyframes.push({
+            var kfEntry = {
               ticks: kf.ticks,
               timeSec: kf.timeSec,
               offsetFromIn: offsetIn,
@@ -353,14 +402,30 @@ function parseObjectGraphPresets(xml, sourceLabel) {
               normalizedRatio: fpDurationSec > 0 ? Math.min(1, Math.max(0, offsetIn / fpDurationSec)) : 0,
               value: kf.value,
               interpolation: kf.interpolation
-            });
+            };
+            if (typeof kf.inTangentY === "number") kfEntry.inTangentY = kf.inTangentY;
+            if (typeof kf.inTangentX === "number") kfEntry.inTangentX = kf.inTangentX;
+            if (typeof kf.outTangentY === "number") kfEntry.outTangentY = kf.outTangentY;
+            if (typeof kf.outTangentX === "number") kfEntry.outTangentX = kf.outTangentX;
+            keyframes.push(kfEntry);
           }
           var staticVal = startKf ? (startKf.split(",")[1] || "") : getTagText(pObj.body, "CurrentValue");
-          params.push({
+          var pIsColor = pCtrlType === "5" || (pObj.raw && pObj.raw.indexOf(COLOR_PARAM_CLASS_ID) !== -1) || pObj.body.indexOf(COLOR_PARAM_CLASS_ID) !== -1;
+          var pEntry = {
             name: pName,
+            // O nome muda no Premiere (Scale Height vira "Scale"); a posição não
+            propIndex: p,
+            propCount: paramRefs.length,
+            controlType: pCtrlType ? Number(pCtrlType) : null,
+            paramId: Number(getTagText(pObj.body, "ParameterID")) || null,
             value: parseParamValue(staticVal),
             keyframes: keyframes
-          });
+          };
+          if (pIsColor && staticVal) {
+            var decodedColor = decodePremiereColor64(staticVal);
+            if (decodedColor) pEntry.colorRgba = decodedColor;
+          }
+          params.push(pEntry);
         }
       }
 
@@ -368,12 +433,20 @@ function parseObjectGraphPresets(xml, sourceLabel) {
         hasComplex = true;
       }
 
-      components.push({
+      var compEntry = {
         mediaType: mediaType,
         matchName: matchName,
         displayName: displayName,
         params: params
-      });
+      };
+      if (mediaType === "audio" && compObj) {
+        var chText = getTagText(compObj.body, "ChannelType");
+        if (chText !== "") compEntry.channelType = Number(chText);
+      }
+      // Transições também podem ser salvas como preset; não existem na lista de efeitos
+      var trTicks = Number(getTagText(fpObj.body, "TransitionDuration")) || 0;
+      if (trTicks > 0) compEntry.transitionDurationSec = trTicks / PREMIERE_TICKS_PER_SECOND;
+      if (!addAsChannelVariant(components[components.length - 1], compEntry)) components.push(compEntry);
     }
 
     var compatibility = "full";
@@ -383,10 +456,12 @@ function parseObjectGraphPresets(xml, sourceLabel) {
       compatibilityNote = "Contém Lumetri/Máscara ou parâmetro complexo: recomendado Clipe-Template (.prproj) para fidelidade total.";
     } else if (hasBezier) {
       compatibility = "partial_bezier";
-      compatibilityNote = "Contém keyframes Bézier: aplicação via script entra linear.";
+      compatibilityNote = "Contém keyframes Bézier: o Motor TTM grava a mesma curva. Sem ele, a curva fica aproximada.";
     }
 
     var mediaHint = components.length && components[0].mediaType === "audio" ? "audio" : "video";
+    // O arquivo guarda os efeitos na ordem inversa à do clipe (conferido em projetos do Premiere)
+    components.reverse();
     results.push({
       id: presetUid ? ("ppro-" + presetUid) : ("ppro-obj-" + obj.id),
       source: sourceLabel || "prfpset",
@@ -403,6 +478,18 @@ function parseObjectGraphPresets(xml, sourceLabel) {
   return results;
 }
 
+// O Premiere grava cada efeito de áudio 3 vezes (mono, estéreo e 5.1), em sequência. É um efeito só:
+// as outras versões ficam em channelVariants e quem aplica escolhe a do clipe.
+function addAsChannelVariant(prev, entry) {
+  if (!prev || typeof prev.channelType !== "number" || typeof entry.channelType !== "number") return false;
+  if (prev.displayName !== entry.displayName || prev.channelType === entry.channelType) return false;
+  var list = prev.channelVariants || [];
+  for (var i = 0; i < list.length; i++) if (list[i].channelType === entry.channelType) return false;
+  list.push({ channelType: entry.channelType, matchName: entry.matchName, params: entry.params });
+  prev.channelVariants = list;
+  return true;
+}
+
 function parseParamBlock(pb) {
   var pName = getTagText(pb, "Name");
   if (!pName) return null;
@@ -414,13 +501,20 @@ function parseParamBlock(pb) {
     if (keyframes[j].interpolation === 5) hasBezier = true;
   }
   var staticVal = startKf ? (startKf.split(",")[1] || "") : getTagText(pb, "CurrentValue");
+  var pCtrlType = getTagText(pb, "ParameterControlType");
+  var pIsColor = pCtrlType === "5" || pb.indexOf(COLOR_PARAM_CLASS_ID) !== -1;
+  var pObjOut = {
+    name: pName,
+    value: parseParamValue(staticVal),
+    keyframes: keyframes
+  };
+  if (pIsColor && staticVal) {
+    var decodedColor = decodePremiereColor64(staticVal);
+    if (decodedColor) pObjOut.colorRgba = decodedColor;
+  }
   return {
     hasBezier: hasBezier,
-    param: {
-      name: pName,
-      value: parseParamValue(staticVal),
-      keyframes: keyframes
-    }
+    param: pObjOut
   };
 }
 

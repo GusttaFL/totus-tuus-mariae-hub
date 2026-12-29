@@ -9,12 +9,13 @@ var TTMPROVA = {
     try {
       TTMPROVA.dentro(pasta);
       if (nome.indexOf("aquinas.") === 0) { return $._TTM_AQUINAS[nome.substring(8)](json); }
+      if (nome.indexOf("augustinus.") === 0) { return $._TTM_AUGUSTINUS[nome.substring(11)](json); }
       return JSON.stringify({ ok: true, data: TTMPROVA.f[nome](JSON.parse(json || "{}")) });
     } catch (e) { return JSON.stringify({ ok: false, error: String(e.message) + " (linha " + e.line + ")" }); }
   },
   tempo: function (ticks) { var t = new Time(); t.ticks = String(ticks); return t; },
-  clipe: function (n) { return app.project.activeSequence.videoTracks[0].clips[n]; },
-  prop: function (a) { return TTMPROVA.clipe(a.clipe).components[a.comp].properties[a.prop]; },
+  clipe: function (n, trilha) { var s = app.project.activeSequence; return (trilha === "audio" ? s.audioTracks[0] : s.videoTracks[trilha || 0]).clips[n]; },
+  prop: function (a) { return TTMPROVA.clipe(a.clipe, a.trilha).components[a.comp].properties[a.prop]; },
   f: {
     monta: function (a) {
       var i, item = null, r = app.project.rootItem;
@@ -37,8 +38,13 @@ var TTMPROVA = {
       for (i = 0; i < q.numItems; i++) { if (String(q.getItemAt(i).type) !== "Empty") { if (n === a.clipe) { q.getItemAt(i).addVideoEffect(qe.project.getVideoEffectByName(a.nome)); break; } n++; } }
       return TTMPROVA.f.efeitos(a);
     },
+    efeitoAudio: function (a) {
+      var q = qe.project.getActiveSequence().getAudioTrackAt(0), n = 0, i;
+      for (i = 0; i < q.numItems; i++) { if (String(q.getItemAt(i).type) !== "Empty") { if (n === a.clipe) { q.getItemAt(i).addAudioEffect(qe.project.getAudioEffectByName(a.nome)); break; } n++; } }
+      return TTMPROVA.f.efeitos({ clipe: a.clipe, trilha: "audio" });
+    },
     efeitos: function (a) {
-      var o = [], cs = TTMPROVA.clipe(a.clipe).components, i, j, ps;
+      var o = [], cs = TTMPROVA.clipe(a.clipe, a.trilha).components, i, j, ps;
       for (i = 0; i < cs.numItems; i++) { ps = []; for (j = 0; j < cs[i].properties.numItems; j++) { ps.push(String(cs[i].properties[j].displayName)); } o.push({ match: String(cs[i].matchName), props: ps }); }
       return o;
     },
@@ -55,7 +61,7 @@ var TTMPROVA = {
       return o;
     },
     seleciona: function (a) {
-      var tr = app.project.activeSequence.videoTracks[0], i, j;
+      var tr = a.trilha === "audio" ? app.project.activeSequence.audioTracks[0] : app.project.activeSequence.videoTracks[0], i, j;
       for (i = 0; i < tr.clips.numItems; i++) { for (j = 0; j < a.clipes.length; j++) { if (a.clipes[j] === i) { break; } } tr.clips[i].setSelected(j < a.clipes.length, true); }
       return app.project.activeSequence.getSelection().length;
     },
@@ -64,6 +70,16 @@ var TTMPROVA = {
       var o = { raiz: [], seqs: [], ativa: String(app.project.activeSequence.name), sel: app.project.activeSequence.getSelection().length, hist: qe.project.undoStackIndex() }, i, r = app.project.rootItem.children;
       for (i = 0; i < r.numItems; i++) { o.raiz.push(String(r[i].name)); }
       for (i = 0; i < app.project.sequences.numSequences; i++) { o.seqs.push(String(app.project.sequences[i].name)); }
+      return o;
+    },
+    importa: function (a) {
+      app.project.importFiles([a.arquivo], true, app.project.rootItem, false);
+      for (var i = 0; i < app.project.sequences.numSequences; i++) { if (String(app.project.sequences[i].name) === a.nome) { app.project.openSequence(app.project.sequences[i].sequenceID); } }
+      return String(app.project.activeSequence.name);
+    },
+    valores: function (a) {
+      var o = [], c = TTMPROVA.clipe(a.clipe, a.trilha).components[a.comp], i;
+      for (i = 0; i < c.properties.numItems; i++) { o.push([String(c.properties[i].displayName), c.properties[i].isTimeVarying(), c.properties[i].getValue()]); }
       return o;
     },
     salva: function () { app.project.save(); return true; }

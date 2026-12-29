@@ -7,6 +7,9 @@ $._TTM_AUGUSTINUS = (function () {
     var UNDEAD_KEY = "knights_of_the_editing_table.undead";
     var TICKS_PER_SEC = 254016000000;
     var applyUndoStack = [];
+    var pendingPresetParams = [];
+    var pendingCurves = []; // trechos com curva que só o Motor TTM grava
+    var addedCounter = {}; // efeitos que a ação atual pôs em cada clipe (nodeId)
     var MAX_APPLY_UNDO = 15;
 
     function ok(data) {
@@ -80,45 +83,97 @@ $._TTM_AUGUSTINUS = (function () {
         return false;
     }
 
-    function findDomClipTrackIndex(domClip, seq, isAudio) {
-        if (!domClip || !seq) return -1;
-        var tracks = isAudio ? seq.audioTracks : seq.videoTracks;
-        if (!tracks) return -1;
-        var targetStart = String(domClip.start.ticks);
-        var targetEnd = String(domClip.end.ticks);
-        var targetNodeId = "";
-        try { targetNodeId = String(domClip.nodeId || ""); } catch (e0) {}
-        var targetName = "";
-        try { targetName = String(domClip.name || ""); } catch (e1) {}
+    // Os itens de uma trilha vêm em ordem de tempo: acha pelo começo sem ler a trilha inteira.
+    // Devolve -1 se não achar (quem chama ainda pode varrer tudo).
+    function indexByStart(count, getItem, startTicks) {
+        var target = Number(startTicks);
+        if (startTicks === "" || isNaN(target)) return -1;
+        var lo = 0;
+        var hi = count - 1;
+        try {
+            while (lo <= hi) {
+                var mid = Math.floor((lo + hi) / 2);
+                var at = Number(getItem(mid).start.ticks);
+                if (isNaN(at)) return -1;
+                if (at === target) return mid;
+                if (at < target) lo = mid + 1;
+                else hi = mid - 1;
+            }
+        } catch (e) {}
+        return -1;
+    }
 
-        var numTracks = typeof tracks.numTracks === "number" ? tracks.numTracks : (typeof tracks.length === "number" ? tracks.length : 0);
-        var fallbackIdx = -1;
-        for (var t = 0; t < numTracks; t++) {
+    // Localiza um clipe na timeline. Gravadores com 2 faixas criam clipes gêmeos (A1 e A2 com o mesmo nome,
+    // começo e fim): só o nodeId diz qual é qual. Horário e nome servem apenas quando nenhum id bate.
+    function locateDomClip(tracks, ref) {
+        var out = { track: -1, item: null };
+        if (!tracks || !ref) return out;
+        var numTracks = getTrackCount(tracks);
+        var hint = (typeof ref.hint === "number" && ref.hint >= 0 && ref.hint < numTracks) ? ref.hint : -1;
+        var bestScore = -1;
+        if (ref.nodeId) {
+            for (var q = 0; q < numTracks; q++) {
+                var qClips = tracks[q] && tracks[q].clips;
+                if (!qClips) continue;
+                var qi = indexByStart(getCollectionCount(qClips), function (i) { return qClips[i]; }, ref.start);
+                try {
+                    if (qi >= 0 && String(qClips[qi].nodeId || "") === ref.nodeId) return { track: q, item: qClips[qi] };
+                } catch (eFast) {}
+            }
+        }
+        for (var n = (hint >= 0 ? -1 : 0); n < numTracks; n++) {
+            var t = n < 0 ? hint : n;
+            if (n >= 0 && t === hint) continue;
             var tr = tracks[t];
             if (!tr || !tr.clips) continue;
-            var numClips = typeof tr.clips.numItems === "number" ? tr.clips.numItems : (typeof tr.clips.length === "number" ? tr.clips.length : 0);
+            var numClips = getCollectionCount(tr.clips);
             for (var c = 0; c < numClips; c++) {
                 var item = tr.clips[c];
                 if (!item) continue;
-                if (item === domClip) return t;
+                if (ref.clip && item === ref.clip) return { track: t, item: item };
                 try {
-                    if (targetNodeId && String(item.nodeId || "") === targetNodeId) return t;
-                } catch (e2) {}
+                    if (ref.nodeId && String(item.nodeId || "") === ref.nodeId) return { track: t, item: item };
+                } catch (eId) {}
                 try {
-                    if (String(item.start.ticks) === targetStart && String(item.end.ticks) === targetEnd) {
-                        var itemName = "";
-                        try { itemName = String(item.name || ""); } catch (e3) {}
-                        if (targetName && itemName === targetName) return t;
-                        if (fallbackIdx < 0) fallbackIdx = t;
-                    }
-                } catch (e4) {}
+                    // strict: nunca trocar por outro clipe só porque ocupa o mesmo espaço
+                    if (ref.strict && (t !== hint || String(item.name || "") !== ref.name)) continue;
+                    if (!ref.start || !ref.end || String(item.start.ticks) !== ref.start || String(item.end.ticks) !== ref.end) continue;
+                } catch (eTk) { continue; }
+                var score = t === hint ? 4 : 0;
+                try { if (ref.name && String(item.name || "") === ref.name) score += 2; } catch (eNm) {}
+                try { if (typeof item.isSelected === "function" && item.isSelected()) score += 1; } catch (eSel) {}
+                if (score > bestScore) {
+                    bestScore = score;
+                    out = { track: t, item: item };
+                }
             }
         }
-        return fallbackIdx;
+        return out;
+    }
+
+    function domClipRef(clip, hint) {
+        var ref = { clip: clip, nodeId: "", start: "", end: "", name: "", hint: hint };
+        try { if (clip.nodeId !== undefined && clip.nodeId !== null) ref.nodeId = String(clip.nodeId); } catch (e0) {}
+        try { ref.start = String(clip.start.ticks); } catch (e1) {}
+        try { ref.end = String(clip.end.ticks); } catch (e2) {}
+        try { ref.name = String(clip.name || ""); } catch (e3) {}
+        return ref;
+    }
+
+    function findDomClipTrackIndex(domClip, seq, isAudio) {
+        if (!domClip || !seq) return -1;
+        return locateDomClip(isAudio ? seq.audioTracks : seq.videoTracks, domClipRef(domClip, -1)).track;
     }
 
     function findQeClipOnTrack(tr, targetStart, targetEnd) {
         if (!tr) return null;
+        var fast = indexByStart(tr.numItems, function (i) { return tr.getItemAt(i); }, targetStart);
+        if (fast >= 0) {
+            var hit = tr.getItemAt(fast);
+            try {
+                if (hit.type !== "Empty" && String(hit.end.ticks) === targetEnd) return hit;
+            } catch (eFast) {}
+        }
         for (var c = 0; c < tr.numItems; c++) {
             var item = tr.getItemAt(c);
             if (!item || item.type === "Empty") continue;
@@ -254,7 +309,8 @@ $._TTM_AUGUSTINUS = (function () {
             // Handle 1-frame tick rounding after trimming a newly inserted Adjustment Layer
             var frameTicks = Math.round(getFrameDurationSec(seq) * TICKS_PER_SEC);
             var fuzzyMatch = findQeClipOnTrackFuzzy(exactTrack, targetStart, targetEnd, frameTicks);
-            if (fuzzyMatch) return fuzzyMatch;
+            // A trilha é conhecida: procurar em outra só poderia achar um clipe gêmeo
+            return fuzzyMatch;
         }
 
         // Fallback full scan only when track index could not be resolved
@@ -316,7 +372,76 @@ $._TTM_AUGUSTINUS = (function () {
         for (var i = 0; i < known.length; i++) {
             if (m === known[i]) return true;
         }
+        // O volume do próprio clipe vem no preset como "Internal Volume" e não pode ser adicionado como efeito
+        if (/^Internal (Channel )?(Volume|Panner)/.test(m)) return true;
         return d === "Motion" || d === "Opacity" || d === "Time Remapping";
+    }
+
+    // O ExtendScript grava o tipo do keyframe mas não tem função para ler. Descobre pela forma da animação:
+    // mede o valor a 25% e 75% de cada trecho. Trecho sem variação fica sem tipo (não dá para saber).
+    function readKeyInterpolations(prop, keyList) {
+        var i;
+        if (typeof prop.getInterpolationTypeAtKey === "function") {
+            for (i = 0; i < keyList.length; i++) {
+                try { keyList[i].interpolation = normalizePremiereInterpType(prop.getInterpolationTypeAtKey(keyList[i].ref)); } catch (eG) {}
+            }
+            return;
+        }
+        if (typeof prop.getValueAtTime !== "function" || keyList.length > 400) return;
+        function axisOf(a, b) {
+            if (typeof a === "number") return -1;
+            var best = 0;
+            for (var x = 1; a && b && x < a.length; x++) {
+                if (Math.abs(b[x] - a[x]) > Math.abs(b[best] - a[best])) best = x;
+            }
+            return best;
+        }
+        function pick(v, axis) { return axis < 0 ? Number(v) : Number(v[axis]); }
+        var last = null;
+        for (i = 0; i < keyList.length - 1; i++) {
+            try {
+                var a = keyList[i];
+                var b = keyList[i + 1];
+                var axis = axisOf(a.value, b.value);
+                var v0 = pick(a.value, axis);
+                var delta = pick(b.value, axis) - v0;
+                last = null;
+                if (isNaN(delta) || Math.abs(delta) < 0.000001) continue;
+                var span = b.timeSec - a.timeSec;
+                var q1 = (pick(prop.getValueAtTime(exactTime(a.timeSec + span * 0.25)), axis) - v0) / delta;
+                var q3 = (pick(prop.getValueAtTime(exactTime(a.timeSec + span * 0.75)), axis) - v0) / delta;
+                if (isNaN(q1) || isNaN(q3)) continue;
+                if (Math.abs(q1) < 0.0001 && Math.abs(q3) < 0.0001) last = 4;
+                else if (Math.abs(q1 - 0.25) < 0.01 && Math.abs(q3 - 0.75) < 0.01) last = 0;
+                else last = 5;
+                a.interpolation = last;
+            } catch (eS) { last = null; }
+        }
+        if (last !== null && keyList.length > 1) keyList[keyList.length - 1].interpolation = last;
+    }
+
+    // Alças não têm função de leitura: mede cada trecho e o serviço calcula as alças (preset-curves.js)
+    function sampleKeySpans(prop, keyList) {
+        if (typeof prop.getValueAtTime !== "function" || keyList.length > 100) return;
+        for (var i = 0; i < keyList.length - 1; i++) {
+            var a = keyList[i];
+            var b = keyList[i + 1];
+            if (a.interpolation === 4) continue;
+            if (typeof a.value !== "number" && !(a.value && typeof a.value === "object" && a.value.length === 2)) return;
+            var list = [];
+            try {
+                for (var s = 1; s <= 24; s++) list.push(prop.getValueAtTime(exactTime(a.timeSec + (b.timeSec - a.timeSec) * s / 25)));
+                a.samples = list;
+            } catch (e) { return; }
+        }
+    }
+
+    function exactTime(sec) {
+        try {
+            var t = new Time();
+            t.seconds = sec;
+            return t;
+        } catch (e) { return { seconds: sec, ticks: String(Math.round(sec * TICKS_PER_SEC)) }; }
     }
 
     function captureIntrinsicParamSnapshot(comp) {
@@ -347,12 +472,15 @@ $._TTM_AUGUSTINUS = (function () {
                         for (var k = 0; k < keys.length; k++) {
                             var kt = (keys[k] && typeof keys[k].seconds === "number") ? keys[k].seconds : Number(keys[k]);
                             var kv = (typeof prop.getValueAtKey === "function") ? prop.getValueAtKey(keys[k]) : null;
-                            kfArr.push({ timeSec: kt, value: kv });
+                            kfArr.push({ timeSec: kt, value: kv, ref: keys[k] });
                         }
+                        readKeyInterpolations(prop, kfArr);
+                        for (k = 0; k < kfArr.length; k++) delete kfArr[k].ref;
                     }
                     params.push({
                         name: pName,
                         propIndex: p,
+                        propCount: pCount,
                         isTimeVarying: true,
                         value: null,
                         keys: kfArr
@@ -362,6 +490,7 @@ $._TTM_AUGUSTINUS = (function () {
                     params.push({
                         name: pName,
                         propIndex: p,
+                        propCount: pCount,
                         isTimeVarying: false,
                         value: val,
                         keys: []
@@ -370,6 +499,132 @@ $._TTM_AUGUSTINUS = (function () {
             } catch (eSnap) {}
         }
         return params;
+    }
+
+    function sameParamValue(a, b) {
+        if (a === b) return true;
+        if (a === null || b === null || a === undefined || b === undefined) return false;
+        if (typeof a === "number" && typeof b === "number") {
+            return Math.abs(a - b) <= 0.0001 * Math.max(1, Math.abs(a), Math.abs(b));
+        }
+        if (typeof a === "object" && typeof b === "object" && typeof a.length === "number" && a.length === b.length) {
+            for (var i = 0; i < a.length; i++) {
+                if (!sameParamValue(a[i], b[i])) return false;
+            }
+            return true;
+        }
+        return false;
+    }
+
+    // Volta uma propriedade ao estado do snapshot mexendo SÓ no que mudou. O ExtendScript não expõe as
+    // alças Bézier dos keyframes: apagar e recriar um keyframe intocado destruiria a suavização do usuário.
+    function restoreParamFromSnapshot(prop, snap) {
+        var isTV = false;
+        try { if (typeof prop.isTimeVarying === "function") isTV = Boolean(prop.isTimeVarying()); } catch (eTv) {}
+
+        if (!snap.isTimeVarying) {
+            if (isTV && typeof prop.setTimeVarying === "function") {
+                prop.setTimeVarying(false);
+            } else if (typeof prop.getValue === "function" && sameParamValue(prop.getValue(), snap.value)) {
+                return false;
+            }
+            if (typeof prop.setValue === "function") prop.setValue(snap.value, true);
+            return true;
+        }
+
+        var wanted = snap.keys || [];
+        var live = [];
+        var i, j;
+        if (isTV) {
+            var liveKeys = (typeof prop.getKeys === "function") ? prop.getKeys() : [];
+            for (i = 0; liveKeys && i < liveKeys.length; i++) {
+                live.push({
+                    ref: liveKeys[i],
+                    timeSec: (liveKeys[i] && typeof liveKeys[i].seconds === "number") ? liveKeys[i].seconds : Number(liveKeys[i]),
+                    matched: false
+                });
+                live[i].value = prop.getValueAtKey(liveKeys[i]);
+            }
+            readKeyInterpolations(prop, live);
+        }
+
+        var writes = [];
+        for (i = 0; i < wanted.length; i++) {
+            var hit = null;
+            for (j = 0; j < live.length; j++) {
+                if (!live[j].matched && Math.abs(live[j].timeSec - wanted[i].timeSec) < 0.002) { hit = live[j]; break; }
+            }
+            if (!hit) {
+                writes.push({ key: wanted[i], ref: null });
+                continue;
+            }
+            hit.matched = true;
+            var interpChanged = (wanted[i].interpolation !== undefined && hit.interpolation !== undefined &&
+                hit.interpolation !== wanted[i].interpolation);
+            if (interpChanged || !sameParamValue(prop.getValueAtKey(hit.ref), wanted[i].value)) {
+                writes.push({ key: wanted[i], ref: hit.ref, interpChanged: interpChanged });
+            }
+        }
+        var extras = [];
+        for (j = 0; j < live.length; j++) {
+            if (!live[j].matched) extras.push(live[j]);
+        }
+        if (isTV && writes.length === 0 && extras.length === 0) return false;
+
+        if (extras.length > 0 && typeof prop.removeKey !== "function") {
+            // Sem removeKey não dá para tirar só os keyframes novos: recria a animação inteira
+            prop.setTimeVarying(false);
+            isTV = false;
+            extras = [];
+            writes = [];
+            for (i = 0; i < wanted.length; i++) writes.push({ key: wanted[i], ref: null });
+        }
+        if (!isTV && typeof prop.setTimeVarying === "function") prop.setTimeVarying(true);
+
+        for (i = 0; i < extras.length; i++) {
+            try {
+                prop.removeKey(extras[i].ref);
+            } catch (eRk) {
+                prop.removeKey(extras[i].timeSec);
+            }
+        }
+        if (writes.length === 0) {
+            // Regrava o valor de um keyframe que ficou só para o Premiere redesenhar os Controles de Efeito
+            for (j = 0; j < live.length; j++) {
+                if (live[j].matched) {
+                    prop.setValueAtKey(live[j].ref, prop.getValueAtKey(live[j].ref), true);
+                    break;
+                }
+            }
+        }
+        for (i = 0; i < writes.length; i++) {
+            var isLastWrite = (i === writes.length - 1);
+            var w = writes[i];
+            var mustSetInterp = (w.key.interpolation !== undefined) && (!w.ref || w.interpChanged) &&
+                typeof prop.setInterpolationTypeAtKey === "function";
+            var keyRef = w.ref;
+            if (keyRef) {
+                prop.setValueAtKey(keyRef, w.key.value, isLastWrite && !mustSetInterp);
+            } else {
+                keyRef = safeAddAndSetKey(prop, w.key.timeSec, w.key.timeSec, w.key.value, isLastWrite && !mustSetInterp);
+            }
+            if (mustSetInterp) safeSetInterp(prop, keyRef, w.key.timeSec, w.key.interpolation, isLastWrite);
+        }
+        return true;
+    }
+
+    // Uma ação só pode ser desfeita na sequência onde foi feita
+    function findUndoSequenceMismatch(entry, seq) {
+        var activeId = "";
+        try { activeId = seq.sequenceID ? String(seq.sequenceID) : ""; } catch (eSid) {}
+        if (!activeId) return null;
+        var recs = (entry.clipRecords || []).concat(entry.placedAdjRecords || []);
+        for (var i = 0; i < recs.length; i++) {
+            if (recs[i] && recs[i].seqId && recs[i].seqId !== activeId) {
+                return recs[i].seqName || "original";
+            }
+        }
+        return null;
     }
 
     function captureClipUndoRecord(clip, seq, knownTrackIdx) {
@@ -416,47 +671,23 @@ $._TTM_AUGUSTINUS = (function () {
         };
     }
 
-    function findClipOnDomTrack(tr, nodeId, startTicks, endTicks) {
-        if (!tr || !tr.clips) return null;
-        var numClips = getCollectionCount(tr.clips);
-        for (var c = 0; c < numClips; c++) {
-            var item = tr.clips[c];
-            if (!item) continue;
-            if (nodeId) {
-                try {
-                    if (String(item.nodeId || "") === nodeId) return item;
-                } catch (eN) {}
-            }
-            if (startTicks && endTicks) {
-                try {
-                    if (String(item.start.ticks) === startTicks && String(item.end.ticks) === endTicks) {
-                        return item;
-                    }
-                } catch (eT) {}
-            }
-        }
-        return null;
+    function locateFromUndoRecord(seq, rec) {
+        if (!seq || !rec) return { track: -1, item: null };
+        return locateDomClip(rec.isAudio ? seq.audioTracks : seq.videoTracks, {
+            nodeId: rec.nodeId, start: rec.startTicks, end: rec.endTicks, name: rec.clipName || "", hint: rec.trackIndex, strict: Boolean(rec.nodeId)
+        });
     }
 
     function findClipFromUndoRecord(seq, rec) {
-        if (!seq || !rec) return null;
-        var tracks = rec.isAudio ? seq.audioTracks : seq.videoTracks;
-        if (!tracks) return null;
-        var numTracks = getTrackCount(tracks);
-        if (typeof rec.trackIndex === "number" && rec.trackIndex >= 0 && rec.trackIndex < numTracks) {
-            var hit = findClipOnDomTrack(tracks[rec.trackIndex], rec.nodeId, rec.startTicks, rec.endTicks);
-            if (hit) return hit;
-        }
-        for (var t = 0; t < numTracks; t++) {
-            if (t === rec.trackIndex) continue;
-            var hit2 = findClipOnDomTrack(tracks[t], rec.nodeId, rec.startTicks, rec.endTicks);
-            if (hit2) return hit2;
-        }
-        return null;
+        return locateFromUndoRecord(seq, rec).item;
     }
 
     function pushApplyUndoEntry(entry) {
         if (!entry) return;
+        for (var i = 0; entry.clipRecords && i < entry.clipRecords.length; i++) {
+            var rec = entry.clipRecords[i];
+            if (rec && rec.nodeId) rec.addedCount = addedCounter[rec.nodeId] || 0;
+        }
         applyUndoStack.push(entry);
         while (applyUndoStack.length > MAX_APPLY_UNDO) {
             applyUndoStack.shift();
@@ -501,50 +732,81 @@ $._TTM_AUGUSTINUS = (function () {
         return /^(adjustment\s*layer|camada\s*de\s*ajuste|capa\s*de\s*ajuste|calque\s*d['\u2019]effets|einstellungsebene)(\s*\d+)?$/i.test(nm);
     }
 
-    function findAdjustmentLayerInBin(bin, depth) {
-        if (!bin || !bin.children || depth > 25) return null;
-        var count = getCollectionCount(bin.children);
-        for (var i = 0; i < count; i++) {
-            var ch = bin.children[i];
-            if (!ch) continue;
-            var isBin = false;
-            try {
-                isBin = (typeof ProjectItemType !== "undefined" && ch.type === ProjectItemType.BIN);
-            } catch (eBin) {}
-            if (isBin) {
-                var nested = findAdjustmentLayerInBin(ch, depth + 1);
-                if (nested) return nested;
-            } else if (isAdjustmentLayerProjectItem(ch)) {
-                return ch;
+    // 2 = cobre a sequência, 1 = tamanho desconhecido, 0 = menor que a sequência (o efeito pegaria só parte da imagem)
+    function rateLayerSize(item, seq) {
+        try {
+            var w = Number(seq.frameSizeHorizontal);
+            var h = Number(seq.frameSizeVertical);
+            var m = String(item.getProjectMetadata()).match(/Column\.Intrinsic\.VideoInfo>\s*(\d+)\s*x\s*(\d+)/);
+            if (m && w > 0 && h > 0) return (Number(m[1]) >= w && Number(m[2]) >= h) ? 2 : 0;
+        } catch (e) {}
+        return 1;
+    }
+
+    function findAdjustmentLayerInBin(bin, depth, seq, best) {
+        var top = best || { item: null, rate: -1 };
+        if (bin && bin.children && depth <= 25) {
+            var count = getCollectionCount(bin.children);
+            for (var i = 0; i < count && top.rate < 2; i++) {
+                var ch = bin.children[i];
+                if (!ch) continue;
+                var isBin = false;
+                try {
+                    isBin = (typeof ProjectItemType !== "undefined" && ch.type === ProjectItemType.BIN);
+                } catch (eBin) {}
+                if (isBin) {
+                    findAdjustmentLayerInBin(ch, depth + 1, seq, top);
+                } else if (isAdjustmentLayerProjectItem(ch)) {
+                    var rate = rateLayerSize(ch, seq);
+                    if (rate > top.rate) {
+                        top.item = ch;
+                        top.rate = rate;
+                    }
+                }
+            }
+        }
+        return top.item;
+    }
+
+    // Camada renomeada: o nome não ajuda, mas o clipe na timeline sabe dizer o que é
+    function findAdjustmentLayerInSequence(seq) {
+        var checked = 0;
+        for (var t = getCollectionCount(seq && seq.videoTracks) - 1; t > 0; t--) {
+            var tClips = seq.videoTracks[t].clips;
+            for (var c = 0; c < getCollectionCount(tClips) && checked < 400; c++) {
+                checked++;
+                try {
+                    if (typeof tClips[c].isAdjustmentLayer === "function" && tClips[c].isAdjustmentLayer() && tClips[c].projectItem) return tClips[c].projectItem;
+                } catch (e) {}
             }
         }
         return null;
     }
 
-    function findOrImportAdjustmentLayer(templatesPrproj, warnings) {
+    function findOrImportAdjustmentLayer(templatesPrproj, warnings, seq) {
         if (!app || !app.project || !app.project.rootItem) return null;
-        var existing = findAdjustmentLayerInBin(app.project.rootItem, 0);
-        if (existing) return existing;
-
+        var existing = findAdjustmentLayerInBin(app.project.rootItem, 0, seq);
+        if (!existing && seq) existing = findAdjustmentLayerInSequence(seq);
         var tplPath = String(templatesPrproj || "").replace(/^\s+|\s+$/g, "");
+        if (existing && (!tplPath || rateLayerSize(existing, seq) > 0)) return existing;
         if (!tplPath) return null;
 
         var tplFile = new File(tplPath);
         if (!tplFile.exists) {
             if (warnings) warnings.push("Arquivo .prproj modelo não encontrado: " + tplPath);
-            return null;
+            return existing;
         }
         try {
             var augBin = findOrCreateBin("_Augustinus", true);
             app.project.importFiles([tplFile.fsName || tplPath], true, augBin, false);
-            var imported = findAdjustmentLayerInBin(augBin, 0) || findAdjustmentLayerInBin(app.project.rootItem, 0);
+            var imported = findAdjustmentLayerInBin(augBin, 0, seq) || findAdjustmentLayerInBin(app.project.rootItem, 0, seq);
             if (!imported && warnings) {
                 warnings.push("Arquivo .prproj importado, mas nenhuma Camada de Ajuste foi encontrada nele.");
             }
-            return imported;
+            return imported || existing;
         } catch (eImp) {
             if (warnings) warnings.push("Falha ao importar .prproj modelo: " + eImp.message);
-            return null;
+            return existing;
         }
     }
 
@@ -611,15 +873,64 @@ $._TTM_AUGUSTINUS = (function () {
         return -1;
     }
 
-    function placeAdjustmentLayer(seq, adjItem, minTrackIdx, startSec, endSec, frameDur, warnings) {
+    // O clipe na timeline copia a cor do item do projeto NO MOMENTO em que entra; mudar o item depois só
+    // afeta os próximos. Por isso a cor é trocada antes de inserir e devolvida em seguida.
+    function overwriteWithLabel(tr, item, time, label) {
+        var before = null;
+        if (label >= 0 && item && typeof item.setColorLabel === "function") {
+            try { if (typeof item.getColorLabel === "function") before = Number(item.getColorLabel()); } catch (eGl) {}
+            try { if (before !== label) item.setColorLabel(label); } catch (eSl) {}
+        }
+        try {
+            tr.overwriteClip(item, time);
+        } finally {
+            if (before !== null && !isNaN(before) && before !== label) {
+                try { item.setColorLabel(before); } catch (eRl) {}
+            }
+        }
+    }
+
+    function timeToSec(t) {
+        if (t === null || t === undefined) return NaN;
+        return typeof t === "object" ? Number(t.seconds) : NaN;
+    }
+
+    function getItemSpan(item) {
+        try {
+            var a = timeToSec(item.getInPoint());
+            var b = timeToSec(item.getOutPoint());
+            if (b > a) return { inSec: a, outSec: b, dur: b - a };
+        } catch (e) {}
+        return null;
+    }
+
+    // overwriteClip coloca o item com a duração INTEIRA dele antes de ser encurtado, e isso apagaria o que
+    // estiver logo depois na mesma trilha. Encurta o item antes; se o Premiere não aceitar, a trilha
+    // escolhida precisa ter espaço para ele inteiro.
+    function reserveItemDuration(item, wantedSec, knownSec, seq) {
+        var span = getItemSpan(item);
+        var res = { footprint: Math.max(wantedSec, span ? span.dur : (knownSec > 0 ? knownSec : wantedSec)), restore: function () {} };
+        if (!span || span.dur <= wantedSec + 0.0005 || typeof item.setOutPoint !== "function") return res;
+        res.restore = function () {
+            try { item.setOutPoint(exactTime(span.outSec), 4); } catch (eBack) {}
+        };
+        try { item.setOutPoint(makeTime(span.inSec + wantedSec, seq), 4); } catch (eSet) {}
+        var now = getItemSpan(item);
+        if (now && now.dur < span.dur) res.footprint = Math.max(wantedSec, now.dur);
+        return res;
+    }
+
+    function placeAdjustmentLayer(seq, adjItem, minTrackIdx, startSec, endSec, frameDur, warnings, label) {
         var s = Number(startSec);
         var e = Number(endSec);
         if (isNaN(s) || !isFinite(s) || s < 0) s = 0;
         if (isNaN(e) || !isFinite(e) || e < s + frameDur) e = s + frameDur;
         var desiredDur = Math.max(frameDur, e - s);
 
-        var freeIdx = findOrCreateFreeVideoTrack(seq, minTrackIdx, s, e);
+        var room = reserveItemDuration(adjItem, desiredDur, 0, seq);
+        var freeIdx = findOrCreateFreeVideoTrack(seq, minTrackIdx, s, s + room.footprint);
         if (freeIdx < 0) {
+            room.restore();
             return {
                 ok: false,
                 error: "Todas as trilhas de vídeo acima estão ocupadas ou travadas. Crie uma trilha vazia e tente novamente."
@@ -627,9 +938,14 @@ $._TTM_AUGUSTINUS = (function () {
         }
         var tr = seq.videoTracks[freeIdx];
         if (!tr || typeof tr.overwriteClip !== "function") {
+            room.restore();
             return { ok: false, error: "Trilha de vídeo não suporta inserção automática de Camada de Ajuste." };
         }
-        tr.overwriteClip(adjItem, makeTime(s, seq));
+        try {
+            overwriteWithLabel(tr, adjItem, makeTime(s, seq), label);
+        } finally {
+            room.restore();
+        }
 
         // Find newly inserted clip by closest start time within 1.5 frames (NEVER assume last index!)
         var clipCount = getCollectionCount(tr.clips);
@@ -779,38 +1095,462 @@ $._TTM_AUGUSTINUS = (function () {
         return { ok: true };
     }
 
+    function refreshDomClipRef(seq, origClip, isAudio, knownTrackIdx) {
+        if (!seq || !origClip) return origClip;
+        // Sem ref.clip: o objeto antigo pode não mostrar os efeitos recém-criados
+        var ref = domClipRef(origClip, knownTrackIdx);
+        ref.clip = null;
+        return locateDomClip(isAudio ? seq.audioTracks : seq.videoTracks, ref).item || origClip;
+    }
+
+    // 0 = mono, 1 = estéreo, 2 = 5.1 (mesmos números do .prfpset); -1 = não deu para saber
+    function getClipChannelType(clip) {
+        var bare = false;
+        var count = getCollectionCount(clip && clip.components);
+        for (var i = 0; i < count; i++) {
+            var m = String((clip.components[i] && clip.components[i].matchName) || "");
+            if (!/^Internal (Channel )?Volume/.test(m)) continue;
+            if (/stereo/i.test(m)) return 1;
+            if (/mono/i.test(m)) return 0;
+            if (/5\.?1/.test(m)) return 2;
+            bare = true;
+        }
+        try {
+            var map = clip.projectItem.getAudioChannelMapping;
+            if (typeof map === "function") map = clip.projectItem.getAudioChannelMapping();
+            var type = Number(map.audioChannelsType);
+            if (type === 0 || type === 1 || type === 2) return type;
+        } catch (eMap) {}
+        return bare ? 0 : -1;
+    }
+
+    // O preset guarda cada efeito de áudio em versões mono, estéreo e 5.1; o Premiere usa só a do clipe
+    function pickChannelVariant(spec, channelType) {
+        var list = (spec && spec.channelVariants) ? spec.channelVariants : [];
+        if (channelType < 0 || spec.channelType === channelType) return spec;
+        for (var i = 0; i < list.length; i++) {
+            if (list[i] && list[i].channelType === channelType) {
+                var params = list[i].params;
+                if (list[i].partial) {
+                    // O serviço manda só os valores que diferem da versão principal
+                    var byIndex = {};
+                    for (var d = 0; d < params.length; d++) byIndex[String(params[d].propIndex)] = params[d];
+                    params = [];
+                    for (d = 0; d < spec.params.length; d++) params.push(byIndex[String(spec.params[d].propIndex)] || spec.params[d]);
+                }
+                return { mediaType: spec.mediaType, displayName: spec.displayName, matchName: list[i].matchName || spec.matchName,
+                    params: params, transitionDurationSec: spec.transitionDurationSec };
+            }
+        }
+        return spec;
+    }
+
+    function isSameEffect(comp, spec) {
+        if (!comp || !spec) return false;
+        if (spec.matchName && comp.matchName) return comp.matchName === spec.matchName;
+        return Boolean(spec.displayName) && comp.displayName === spec.displayName;
+    }
+
+    function listSameEffect(clip, spec) {
+        var out = [];
+        var count = getCollectionCount(clip && clip.components);
+        for (var i = 0; i < count; i++) {
+            if (isSameEffect(clip.components[i], spec)) out.push(clip.components[i]);
+        }
+        return out;
+    }
+
+    function normalizePremiereInterpType(rawInterp) {
+        if (rawInterp === undefined || rawInterp === null || rawInterp === "") return 0;
+        var n = Number(rawInterp);
+        if (isNaN(n)) return 0;
+        // Official Premiere ExtendScript enum: 0=Linear, 4=Hold, 5=Bezier
+        if (n === 4) return 4;
+        if (n === 1 || n === 2 || n === 3 || n === 5) return 5;
+        return 0;
+    }
+
+    function safeAddAndSetKey(prop, secVal, tObjFallback, val, updateUI) {
+        // Premiere Pro ComponentParam.addKey/setValueAtKey accepts numeric seconds (and stays compatible with numeric host mocks);
+        // fallback to Time object if a host context requires it.
+        try {
+            prop.addKey(secVal);
+            prop.setValueAtKey(secVal, val, updateUI);
+            return secVal;
+        } catch (eSec) {
+            prop.addKey(tObjFallback);
+            prop.setValueAtKey(tObjFallback, val, updateUI);
+            return tObjFallback;
+        }
+    }
+
+    // A API pede o objeto Time do próprio keyframe: com número em segundos o Premiere ignora o tipo sem avisar
+    function findKeyTime(prop, sec) {
+        try {
+            var keys = (typeof prop.getKeys === "function") ? prop.getKeys() : null;
+            var best = null;
+            var bestDist = 0.02;
+            for (var i = 0; keys && i < keys.length; i++) {
+                var ks = (keys[i] && typeof keys[i].seconds === "number") ? keys[i].seconds : Number(keys[i]);
+                var d = Math.abs(ks - sec);
+                if (d < bestDist) { bestDist = d; best = keys[i]; }
+            }
+            return best;
+        } catch (e) { return null; }
+    }
+
+    function safeSetInterp(prop, keyRef, tObjFallback, interpType, updateUI) {
+        if (typeof prop.setInterpolationTypeAtKey !== "function") return;
+        if (typeof keyRef === "number") {
+            var realKey = findKeyTime(prop, keyRef);
+            if (realKey !== null) keyRef = realKey;
+            else if (tObjFallback && typeof tObjFallback === "object") { var swap = keyRef; keyRef = tObjFallback; tObjFallback = swap; }
+        }
+        try {
+            var ok1 = prop.setInterpolationTypeAtKey(keyRef, interpType, updateUI);
+            if ((ok1 === false || (typeof ok1 === "number" && ok1 !== 0)) && tObjFallback !== undefined && tObjFallback !== keyRef) {
+                try { prop.setInterpolationTypeAtKey(tObjFallback, interpType, updateUI); } catch (eFb) {}
+            }
+        } catch (e1) {
+            if (tObjFallback !== undefined && tObjFallback !== keyRef) {
+                try { prop.setInterpolationTypeAtKey(tObjFallback, interpType, updateUI); } catch (e2) {}
+            }
+        }
+    }
+
+    function clampUnit(v) {
+        if (typeof v !== "number" || isNaN(v) || !isFinite(v)) return 0;
+        if (v < 0) return 0;
+        if (v > 1) return 1;
+        return v;
+    }
+
+    function evalPremiereBezierSegment(u, v0, v1, outTx, outTy, inTx, inTy, dtSpanSec) {
+        var x1 = clampUnit(typeof outTx === "number" ? outTx : (1 / 3));
+        var inX = clampUnit(typeof inTx === "number" ? inTx : (1 / 3));
+        var x2 = 1 - inX;
+        var lo = 0;
+        var hi = 1;
+        var s = clampUnit(u);
+        for (var it = 0; it < 28; it++) {
+            s = 0.5 * (lo + hi);
+            var mt0 = 1 - s;
+            var bx = (3 * mt0 * mt0 * s * x1) + (3 * mt0 * s * s * x2) + (s * s * s);
+            if (bx < u) lo = s;
+            else hi = s;
+        }
+        var mt = 1 - s;
+        var w0 = mt * mt * mt;
+        var w1 = 3 * mt * mt * s;
+        var w2 = 3 * mt * s * s;
+        var w3 = s * s * s;
+
+        if (typeof v0 === "number" && typeof v1 === "number") {
+            var oTy = (typeof outTy === "number" && isFinite(outTy)) ? outTy : 0;
+            var iTy = (typeof inTy === "number" && isFinite(inTy)) ? inTy : 0;
+            var y1 = v0 + (oTy * x1 * dtSpanSec);
+            var y2 = v1 - (iTy * inX * dtSpanSec);
+            return (w0 * v0) + (w1 * y1) + (w2 * y2) + (w3 * v1);
+        }
+        if (v0 && v1 && typeof v0 === "object" && typeof v1 === "object" && v0.length >= 2 && v1.length >= 2) {
+            // Em ponto a alça é velocidade ao longo da reta: calcula a distância andada e aplica nos dois eixos
+            var dist = spanDistance(v0, v1);
+            var frac = (dist > 0 && typeof outTy === "number" && typeof inTy === "number")
+                ? clampUnit(evalPremiereBezierSegment(u, 0, dist, outTx, outTy, inTx, inTy, dtSpanSec) / dist)
+                : (w2 + w3);
+            var arrOut = [];
+            for (var d = 0; d < v0.length; d++) {
+                arrOut.push(Number(v0[d]) + (Number(v1[d]) - Number(v0[d])) * frac);
+            }
+            return arrOut;
+        }
+        return u < 0.5 ? v0 : v1;
+    }
+
+    function spanDistance(v0, v1) {
+        if (typeof v0 === "number" && typeof v1 === "number") return v1 - v0;
+        if (v0 && v1 && typeof v0 === "object" && v0.length === 2 && v1.length === 2) {
+            return Math.sqrt(Math.pow(v1[0] - v0[0], 2) + Math.pow(v1[1] - v0[1], 2));
+        }
+        return NaN;
+    }
+
+    // Alças de um trecho para a duração que ele tem agora. A alça do arquivo é velocidade: trecho mais curto = mais rápida.
+    // null = sem alças conhecidas ou Hold (não há curva a gravar)
+    function spanHandles(k0, k1, seconds) {
+        var dist = spanDistance(k0.value, k1.value);
+        if (isNaN(dist) || !(seconds > 0) || k0.interpolation === 4) return null;
+        var mean = dist / seconds;
+        var scale = (k0.spanSec > 0) ? k0.spanSec / seconds : 1;
+        // Medido no 26.5.4: só é reta quando as DUAS pontas são lineares; com uma curva, vale a alça guardada na linear também
+        var straight = (k0.interpolation === 0 && k1.interpolation === 0);
+        function side(interp, vy, vx) {
+            var known = typeof vy === "number" && typeof vx === "number" && isFinite(vy) && isFinite(vx);
+            if (straight || (interp === 0 && !known)) return { v: mean, x: 1 / 6 };
+            return known ? { v: vy * scale, x: vx } : null;
+        }
+        var o = side(k0.interpolation, k0.outTangentY, k0.outTangentX);
+        var n = side(k1.interpolation, k1.inTangentY, k1.inTangentX);
+        if (!o || !n) return null;
+        var tol = Math.max(Math.abs(mean), Math.abs(o.v), Math.abs(n.v)) * 0.001 + 0.0000001;
+        return { out: o, "in": n, curved: Math.abs(o.v - mean) > tol || Math.abs(n.v - mean) > tol };
+    }
+
+    function hasCustomBezierHandles(k0, k1) {
+        if (!k0 || !k1) return false;
+        var h = spanHandles(k0, k1, k0.spanSec || k1.time - k0.time || 1);
+        return Boolean(h && h.curved);
+    }
+
+    function expandCustomBezierKeys(dedupList, frameDur) {
+        if (!dedupList || dedupList.length < 2) return dedupList;
+        var safeFrame = (typeof frameDur === "number" && frameDur > 0) ? frameDur : (1 / 60);
+        var out = [];
+        for (var i = 0; i < dedupList.length - 1; i++) {
+            var a = dedupList[i];
+            var b = dedupList[i + 1];
+            var dtSpan = b.time - a.time;
+            var h = spanHandles(a, b, dtSpan);
+            if (!h || !h.curved || dtSpan <= safeFrame * 1.5) {
+                out.push(a);
+                continue;
+            }
+            var totalFrames = Math.round(dtSpan / safeFrame);
+            var step = totalFrames > 180 ? Math.ceil(totalFrames / 180) : 1;
+            out.push({ time: a.time, value: a.value, interpolation: 0 });
+            for (var f = step; f < totalFrames; f += step) {
+                var u = f / totalFrames;
+                var val = evalPremiereBezierSegment(u, a.value, b.value, h.out.x, h.out.v, h["in"].x, h["in"].v, dtSpan);
+                out.push({ time: a.time + (f * safeFrame), value: val, interpolation: 0 });
+            }
+            if (i === dedupList.length - 2) {
+                out.push({ time: b.time, value: b.value, interpolation: 0 });
+            }
+        }
+        var lastOrig = dedupList[dedupList.length - 1];
+        if (out.length === 0 || Math.abs(out[out.length - 1].time - lastOrig.time) > safeFrame * 0.25) {
+            out.push(lastOrig);
+        }
+        return out;
+    }
+
+    // Acha, no clipe já atualizado, o efeito que ESTA etapa criou. Nunca devolve um efeito de outra etapa:
+    // gravar duas vezes no mesmo efeito deixava o segundo zerado.
+    // Medido no 26.5.4: em vídeo o efeito novo entra ANTES dos que já existiam; em áudio, depois.
+    function findAddedComponentIndex(clip, job) {
+        var count = getCollectionCount(clip && clip.components);
+        var same = [];
+        for (var i = 0; i < count; i++) {
+            if (isSameEffect(clip.components[i], job.spec)) same.push(i);
+        }
+        // Falta algum: o Premiere ainda não mostrou os novos, e a posição apontaria para um efeito antigo
+        if (same.length >= job.sameExpected) return same[job.order];
+        // O nome interno pode variar entre idiomas/versões: usa a posição se todos os efeitos já apareceram
+        var total = getCollectionCount(clip.components);
+        if (total >= job.totalExpected && job.absIndex < total) {
+            var byPos = clip.components[job.absIndex];
+            if (byPos && job.spec.displayName && byPos.displayName === job.spec.displayName) return job.absIndex;
+        }
+        return -1;
+    }
+
+    // Duração do trecho no preset, antes de encaixar no clipe
+    function originalSpanSec(k0, k1) {
+        if (typeof k0.timeSec === "number" && typeof k1.timeSec === "number") return k1.timeSec - k0.timeSec;
+        if (typeof k0.offsetFromIn === "number" && typeof k1.offsetFromIn === "number") return k1.offsetFromIn - k0.offsetFromIn;
+        return 0;
+    }
+
+    function plainKey(k, next) {
+        return { value: k.value, interpolation: normalizePremiereInterpType(k.interpolation), spanSec: next ? originalSpanSec(k, next) : 0,
+            outTangentY: k.outTangentY, outTangentX: k.outTangentX, inTangentY: k.inTangentY, inTangentX: k.inTangentX };
+    }
+
+    function countLeadingIntrinsics(clip) {
+        var n = 0;
+        var total = getCollectionCount(clip && clip.components);
+        while (n < total && isIntrinsicComponent(clip.components[n].matchName, clip.components[n].displayName)) n++;
+        return n;
+    }
+
+    // Onde estão os efeitos que a ação pôs. Tirando esse trecho, a lista tem de ficar igual à de antes; senão devolve null
+    function findAddedRange(clip, rec) {
+        var names = [];
+        var prev = rec.prevComponentMatchNames || [];
+        var total = getCollectionCount(clip && clip.components);
+        for (var i = 0; i < total; i++) names.push(String(clip.components[i].matchName || ""));
+        var extra = total - prev.length;
+        var ours = (typeof rec.addedCount === "number") ? rec.addedCount : extra;
+        if (extra <= 0 || ours <= 0) return { from: 0, count: 0 };
+        if (ours > extra) ours = extra;
+        var found = -1;
+        for (var pos = 0; pos <= prev.length; pos++) {
+            var same = true;
+            for (i = 0; i < prev.length && same; i++) same = names[i < pos ? i : i + extra] === prev[i];
+            if (same) {
+                found = pos;
+                if (!rec.isAudio) break; // efeitos iguais: em vídeo os novos são os primeiros, em áudio os últimos
+            }
+        }
+        if (found < 0) return null;
+        // O que a pessoa pôs à mão depois fica do lado de fora dos nossos
+        return { from: rec.isAudio ? found : found + extra - ours, count: ours };
+    }
+
+    function countSimplifiedCurves(params) {
+        var n = 0;
+        for (var p = 0; params && p < params.length; p++) {
+            var kfs = params[p] && params[p].keyframes;
+            for (var k = 0; kfs && k < kfs.length - 1; k++) {
+                var h = spanHandles(plainKey(kfs[k], kfs[k + 1]), plainKey(kfs[k + 1]), originalSpanSec(kfs[k], kfs[k + 1]) || 1);
+                if (h && h.curved) { n++; break; }
+            }
+        }
+        return n;
+    }
+
     function applyPresetToClips(seq, targetClips, preset, knownTracks) {
         var components = (preset && preset.components) ? preset.components : [];
         var anchorMode = (preset && preset.anchorMode) ? preset.anchorMode : "anchor_in";
-        var appliedEffects = 0;
-        var totalParams = 0;
-        var errors = [];
+        var bakeBezier = Boolean(preset && preset.bakeBezier);
+        var out = { appliedEffects: 0, appliedParams: 0, skippedParams: 0, appliedTransitions: 0, pendingParams: 0, simplifiedCurves: 0, errors: [] };
         for (var c = 0; c < targetClips.length; c++) {
             var clip = targetClips[c];
             var trackHint = (knownTracks && typeof knownTracks[c] === "number") ? knownTracks[c] : -1;
             var clipIsAudio = isAudioTrackItem(clip);
-            for (var i = 0; i < components.length; i++) {
-                var compSpec = components[i];
-                var specIsAudio = compSpec.mediaType === "audio";
-                if (specIsAudio !== clipIsAudio) continue;
-                var isBuiltin = isIntrinsicComponent(compSpec.matchName, compSpec.displayName);
-                if (!isBuiltin) {
-                    var addRes = applyEffectInternal(seq, clip, compSpec.matchName, compSpec.displayName, specIsAudio, trackHint);
-                    if (addRes.ok) appliedEffects++;
-                    else errors.push(addRes.error);
+            // Uma busca por clipe, não uma por efeito
+            if (trackHint < 0) trackHint = findDomClipTrackIndex(clip, seq, clipIsAudio);
+            var channelType = clipIsAudio ? getClipChannelType(clip) : -1;
+            var totalBefore = getCollectionCount(clip.components);
+            var jobs = [];
+            var added = 0;
+            var i, j;
+
+            // 1) Adiciona todos os efeitos; 2) só depois preenche os parâmetros, com o clipe relido.
+            // A lista do preset está na ordem do clipe: em vídeo cada novo entra na frente, então começa pelo último
+            for (var step = 0; step < components.length; step++) {
+                var spec = components[clipIsAudio ? step : components.length - 1 - step];
+                if (!spec || (spec.mediaType === "audio") !== clipIsAudio) continue;
+                if (clipIsAudio) spec = pickChannelVariant(spec, channelType);
+                if (spec.transitionDurationSec > 0) {
+                    var trName = getQeTransition(spec.displayName, clipIsAudio) ? spec.displayName : "Impact " + spec.displayName;
+                    var trRes = applyTransitionInternal(seq, clip, trName, anchorMode === "anchor_out" ? "end" : "start",
+                        Math.max(1, Math.round(spec.transitionDurationSec / getFrameDurationSec(seq))), clipIsAudio, trackHint);
+                    if (trRes.ok) {
+                        out.appliedTransitions++;
+                        out.errors.push("A transição " + spec.displayName + " entrou com os ajustes padrão: o Premiere não deixa scripts mudarem os ajustes de uma transição.");
+                    } else {
+                        out.errors.push("Transição não encontrada: " + spec.displayName);
+                    }
+                    continue;
                 }
-                var targetComp = findComponentByNameOrMatch(clip, compSpec.matchName, compSpec.displayName);
-                if (targetComp && compSpec.params && compSpec.params.length) {
-                    var pRes = applyComponentParams(targetComp, compSpec.params, clip, anchorMode, seq);
-                    totalParams += pRes.applied;
+                if (isIntrinsicComponent(spec.matchName, spec.displayName)) {
+                    jobs.push({ spec: spec, builtin: true });
+                    continue;
+                }
+                var before = null;
+                for (j = 0; j < jobs.length; j++) {
+                    if (!jobs[j].builtin && (spec.matchName ? jobs[j].spec.matchName === spec.matchName : jobs[j].spec.displayName === spec.displayName)) before = jobs[j];
+                }
+                var sameBefore = before ? before.sameBefore : listSameEffect(clip, spec).length;
+                var addRes = applyEffectInternal(seq, clip, spec.matchName, spec.displayName, clipIsAudio, trackHint);
+                if (!addRes.ok) {
+                    out.errors.push(addRes.error);
+                    continue;
+                }
+                out.appliedEffects++;
+                jobs.push({ spec: spec, builtin: false, sameBefore: sameBefore, addIndex: added });
+                added++;
+            }
+            var lead = countLeadingIntrinsics(clip);
+            for (i = 0; i < jobs.length; i++) {
+                if (jobs[i].builtin) continue;
+                var sameAdded = 0;
+                var rank = 0;
+                for (j = 0; j < jobs.length; j++) {
+                    if (jobs[j].builtin || !isSameEffect(jobs[j].spec, jobs[i].spec)) continue;
+                    sameAdded++;
+                    if (clipIsAudio ? j < i : j > i) rank++;
+                }
+                jobs[i].order = clipIsAudio ? jobs[i].sameBefore + rank : rank;
+                jobs[i].sameExpected = jobs[i].sameBefore + sameAdded;
+                jobs[i].absIndex = clipIsAudio ? totalBefore + jobs[i].addIndex : lead + (added - 1 - jobs[i].addIndex);
+            }
+
+            if (added > 0) {
+                var freshClip = refreshDomClipRef(seq, clip, clipIsAudio, trackHint);
+                if (freshClip) clip = freshClip;
+            }
+            var pendingJobs = [];
+            for (j = 0; j < jobs.length; j++) {
+                var job = jobs[j];
+                job.totalExpected = totalBefore + added;
+                if (!job.spec.params || !job.spec.params.length) continue;
+                if (!bakeBezier) out.simplifiedCurves += countSimplifiedCurves(job.spec.params);
+                var targetIndex = job.builtin
+                    ? findComponentIndex(clip, job.spec.matchName, job.spec.displayName)
+                    : findAddedComponentIndex(clip, job);
+                var target = targetIndex >= 0 ? clip.components[targetIndex] : null;
+                if (target) {
+                    var done = applyComponentParams(target, job.spec.params, clip, anchorMode, seq, bakeBezier, { trackIndex: trackHint, compIndex: targetIndex });
+                    out.appliedParams += done.applied;
+                    out.skippedParams += done.skipped;
+                    if (done.problems.length) out.errors.push((job.spec.displayName || job.spec.matchName) + ": não gravou " + done.problems.join(", "));
+                } else if (job.builtin) {
+                    out.errors.push("Efeito não encontrado no clipe: " + (job.spec.displayName || job.spec.matchName));
+                } else {
+                    pendingJobs.push(job);
                 }
             }
+            if (pendingJobs.length > 0) {
+                out.pendingParams += pendingJobs.length;
+                pendingPresetParams.push({
+                    clipRef: captureClipUndoRecord(clip, seq, trackHint),
+                    jobs: pendingJobs,
+                    anchorMode: anchorMode,
+                    bakeBezier: bakeBezier
+                });
+            }
         }
-        return {
-            appliedEffects: appliedEffects,
-            appliedParams: totalParams,
-            errors: errors
-        };
+        return out;
+    }
+
+    // O Premiere às vezes só mostra o efeito recém-criado depois que o script termina.
+    // O serviço chama esta função em seguida para preencher o que ficou faltando.
+    function completePendingParams() {
+        var list = pendingPresetParams;
+        pendingPresetParams = [];
+        try {
+            var seq = getActiveSequence();
+            if (!seq) return fail("Nenhuma sequência ativa.");
+            var applied = 0;
+            var warnings = [];
+            undoStart();
+            try {
+                for (var i = 0; i < list.length; i++) {
+                    var entry = list[i];
+                    var sameSeq = entry.clipRef && (!entry.clipRef.seqId || entry.clipRef.seqId === String(seq.sequenceID || ""));
+                    var clip = sameSeq ? findClipFromUndoRecord(seq, entry.clipRef) : null;
+                    for (var j = 0; j < entry.jobs.length; j++) {
+                        var job = entry.jobs[j];
+                        var targetIndex = clip ? findAddedComponentIndex(clip, job) : -1;
+                        var target = targetIndex >= 0 ? clip.components[targetIndex] : null;
+                        if (target) {
+                            var done = applyComponentParams(target, job.spec.params, clip, entry.anchorMode, seq, entry.bakeBezier, { trackIndex: entry.clipRef.trackIndex, compIndex: targetIndex });
+                            applied += done.applied;
+                            if (done.problems.length) warnings.push((job.spec.displayName || job.spec.matchName) + ": não gravou " + done.problems.join(", "));
+                        } else {
+                            warnings.push("O efeito " + (job.spec.displayName || job.spec.matchName) + " entrou sem os valores do preset.");
+                        }
+                    }
+                }
+            } finally {
+                undoEnd();
+            }
+            return ok({ appliedParams: applied, warnings: warnings });
+        } catch (e) {
+            return fail(e.message);
+        }
     }
 
     function findOrCreateBin(binName, autoCreate) {
@@ -828,26 +1568,70 @@ $._TTM_AUGUSTINUS = (function () {
         return root;
     }
 
+    var qeListCache = {};
+
+    function readQeList(kind) {
+        try {
+            if (kind === "audioFx") return listToArray(qe.project.getAudioEffectList());
+            if (kind === "videoFx") return listToArray(qe.project.getVideoEffectList());
+            if (kind === "audioTr") return listToArray(qe.project.getAudioTransitionList());
+            return listToArray(qe.project.getVideoTransitionList());
+        } catch (e) { return []; }
+    }
+
+    function looseName(s) {
+        return String(s || "").toLowerCase().replace(/\s+/g, " ").replace(/^ | $/g, "");
+    }
+
+    // Nome exato como o Premiere lista, ou "" se não estiver instalado
+    function resolveQeName(kind, name) {
+        for (var pass = 0; pass < 2; pass++) {
+            if (pass === 1 || !qeListCache[kind] || !qeListCache[kind].length) qeListCache[kind] = readQeList(kind);
+            var list = qeListCache[kind];
+            var i;
+            for (i = 0; i < list.length; i++) if (list[i] === name) return list[i];
+            for (i = 0; i < list.length; i++) if (looseName(list[i]) === looseName(name)) return list[i];
+        }
+        return "";
+    }
+
+    // As buscas de áudio e de transição aceitam UM argumento: com dois o Premiere recusa a chamada.
+    // Para nome inexistente ele devolve um objeto vazio, por isso o resultado só vale com nome.
+    function qeLookup(kind, name) {
+        function call(n, flag) {
+            try {
+                if (kind === "audioFx") return qe.project.getAudioEffectByName(n);
+                if (kind === "audioTr") return qe.project.getAudioTransitionByName(n);
+                if (kind === "videoTr") return qe.project.getVideoTransitionByName(n);
+                return flag === undefined ? qe.project.getVideoEffectByName(n) : qe.project.getVideoEffectByName(n, flag);
+            } catch (e) { return null; }
+        }
+        function named(o) {
+            try { return Boolean(o && o.name); } catch (e) { return false; }
+        }
+        if (!name || !ensureQE()) return null;
+        var flags = kind === "videoFx" ? [true, false, undefined] : [undefined];
+        var found = null;
+        for (var f = 0; f < flags.length; f++) {
+            found = call(name, flags[f]);
+            if (named(found)) return found;
+        }
+        var listed = resolveQeName(kind, name);
+        if (!listed) return null;
+        for (f = 0; f < flags.length; f++) {
+            var again = call(listed, flags[f]);
+            if (named(again)) return again;
+            if (again) found = again;
+        }
+        return found || null;
+    }
+
     function getQeEffect(nameOrMatch, isAudio) {
-        if (!ensureQE()) return null;
-        var eff = null;
-        try {
-            eff = isAudio ? qe.project.getAudioEffectByName(nameOrMatch, true) : qe.project.getVideoEffectByName(nameOrMatch, true);
-            if (eff && eff.name) return eff;
-        } catch (e1) {}
-        try {
-            eff = isAudio ? qe.project.getAudioEffectByName(nameOrMatch, false) : qe.project.getVideoEffectByName(nameOrMatch, false);
-            if (eff && eff.name) return eff;
-        } catch (e2) {}
-        return null;
+        return qeLookup(isAudio ? "audioFx" : "videoFx", nameOrMatch);
     }
 
     function getQeTransition(name, isAudio) {
-        if (!ensureQE()) return null;
-        try {
-            return isAudio ? qe.project.getAudioTransitionByName(name) : qe.project.getVideoTransitionByName(name);
-        } catch (e) {}
-        return null;
+        return qeLookup(isAudio ? "audioTr" : "videoTr", name);
     }
 
     function sanitizeFileName(rawName) {
@@ -871,22 +1655,31 @@ $._TTM_AUGUSTINUS = (function () {
     }
 
     function findComponentByNameOrMatch(clip, matchName, displayName) {
-        if (!clip || !clip.components) return null;
+        var index = findComponentIndex(clip, matchName, displayName);
+        return index >= 0 ? clip.components[index] : null;
+    }
+
+    function findComponentIndex(clip, matchName, displayName) {
+        if (!clip || !clip.components) return -1;
         // Prefer exact matchName first to avoid substring collisions across languages
         for (var i = clip.components.numItems - 1; i >= 0; i--) {
             var comp = clip.components[i];
-            if (matchName && comp.matchName === matchName) return comp;
+            if (matchName && comp.matchName === matchName) return i;
         }
         for (var j = clip.components.numItems - 1; j >= 0; j--) {
             var comp2 = clip.components[j];
-            if (displayName && comp2.displayName === displayName) return comp2;
+            if (displayName && comp2.displayName === displayName) return j;
         }
-        return null;
+        return -1;
     }
 
     var PROP_LOCALE_ALIASES = {
-        "Scale": ["Escala"],
-        "Escala": ["Scale"],
+        "Scale": ["Escala", "Scale Height", "Altura da escala"],
+        "Escala": ["Scale", "Scale Height", "Altura da escala"],
+        "Scale Height": ["Scale", "Escala", "Altura da escala"],
+        "Scale Width": ["Largura da escala"],
+        "Uniform Scale": ["Escala uniforme"],
+        "Escala uniforme": ["Uniform Scale"],
         "Position": ["Posição", "Posicao"],
         "Posição": ["Position"],
         "Posicao": ["Position"],
@@ -921,8 +1714,18 @@ $._TTM_AUGUSTINUS = (function () {
     }
 
     function findUnusedProperty(comp, spec, usedPropIndices) {
-        if (!comp || !comp.properties || !spec || !spec.name) return null;
+        if (!comp || !comp.properties || !spec) return null;
         var pCount = getCollectionCount(comp.properties);
+        // Mesmo número de propriedades = mesma ordem. O nome não serve: muda com Uniform Scale e com o idioma
+        if (typeof spec.propIndex === "number" && spec.propCount === pCount && spec.propIndex >= 0 && spec.propIndex < pCount) {
+            var tIdx = String(spec.propIndex);
+            if (!usedPropIndices[tIdx] && comp.properties[spec.propIndex]) {
+                usedPropIndices[tIdx] = true;
+                usedPropIndices.last = Number(tIdx);
+                return comp.properties[spec.propIndex];
+            }
+        }
+        if (!spec.name) return null;
         var specName = String(spec.name);
         var aliases = PROP_LOCALE_ALIASES[specName] || [];
 
@@ -940,18 +1743,37 @@ $._TTM_AUGUSTINUS = (function () {
                 var pAt = comp.properties[spec.propIndex];
                 if (pAt && nameMatches(String(pAt.displayName || ""))) {
                     usedPropIndices[kIdx] = true;
+                usedPropIndices.last = Number(kIdx);
                     return pAt;
                 }
             }
         }
 
+        for (var ex = 0; ex < pCount; ex++) {
+            if (!usedPropIndices[String(ex)] && comp.properties[ex] && String(comp.properties[ex].displayName || "") === specName) {
+                usedPropIndices[String(ex)] = true;
+                usedPropIndices.last = Number(String(ex));
+                return comp.properties[ex];
+            }
+        }
         for (var i = 0; i < pCount; i++) {
             var ki = String(i);
             if (usedPropIndices[ki]) continue;
             var prop = comp.properties[i];
             if (prop && nameMatches(String(prop.displayName || ""))) {
                 usedPropIndices[ki] = true;
+                usedPropIndices.last = Number(ki);
                 return prop;
+            }
+        }
+        // Presets antigos não guardam a quantidade de propriedades. Com Uniform Scale ligado (padrão do efeito recém-criado)
+        // o Premiere deixa "Scale Width" sem nome: a posição salva resolve
+        if (spec.propCount === undefined && typeof spec.propIndex === "number" && spec.propIndex >= 0 && spec.propIndex < pCount) {
+            var pBlank = comp.properties[spec.propIndex];
+            if (!usedPropIndices[String(spec.propIndex)] && pBlank && !String(pBlank.displayName || "")) {
+                usedPropIndices[String(spec.propIndex)] = true;
+                usedPropIndices.last = Number(String(spec.propIndex));
+                return pBlank;
             }
         }
         return null;
@@ -973,9 +1795,146 @@ $._TTM_AUGUSTINUS = (function () {
         return false;
     }
 
-    function applyComponentParams(comp, params, clip, anchorMode, seq) {
+    // Anota a propriedade se algum trecho tem curva; prepareNativeCurves descreve tudo depois que o script termina
+    function queueCurve(comp, item, clip, seq, where) {
+        var curved = false;
+        for (var i = 0; i < item.keys.length - 1 && !curved; i++) curved = hasCustomBezierHandles(item.keys[i], item.keys[i + 1]);
+        if (!curved || !where || !seq) return;
+        pendingCurves.push({
+            clipRef: {
+                seqId: String(seq.sequenceID || ""), trackIndex: where.trackIndex, isAudio: false, nodeId: String(clip.nodeId || ""),
+                startTicks: String(clip.start.ticks), endTicks: String(clip.end.ticks), clipName: String(clip.name || "")
+            },
+            compIndex: where.compIndex, propIndex: item.propIndex,
+            compMatch: String(comp.matchName || ""), name: String(comp.displayName || comp.matchName || "") + " > " + item.name, keys: item.keys
+        });
+    }
+
+    // O motor confere clipe, efeito, propriedade e keyframes antes de tocar em algo: aqui só vai o que está no clipe agora
+    function prepareNativeCurves() {
+        var jobs = pendingCurves;
+        pendingCurves = [];
+        try {
+            var seq = getActiveSequence();
+            if (!seq) return fail("Nenhuma sequência ativa.");
+            var seqId = String(seq.sequenceID || "");
+            var frameDur = getFrameDurationSec(seq);
+            var items = [];
+            var errors = [];
+            var byKey = {};
+            for (var j = 0; j < jobs.length; j++) {
+                var job = jobs[j];
+                var why = "O clipe mudou durante a aplicação.";
+                try {
+                    var found = (!job.clipRef.seqId || job.clipRef.seqId === seqId) ? locateFromUndoRecord(seq, job.clipRef) : { item: null };
+                    var clip = found.item;
+                    var comp = clip && job.compIndex >= 0 ? clip.components[job.compIndex] : null;
+                    if (!comp || String(comp.matchName || "") !== job.compMatch) throw new Error(why);
+                    var ordinal = 0;
+                    for (var c = 0; c < job.compIndex; c++) {
+                        if (String(clip.components[c].matchName || "") === job.compMatch) ordinal++;
+                    }
+                    var prop = comp.properties[job.propIndex];
+                    var live = prop.getKeys();
+                    var ticks = [];
+                    for (c = 0; c < live.length; c++) ticks.push(String(live[c].ticks));
+                    var at = [];
+                    for (var k = 0; k < job.keys.length; k++) {
+                        at[k] = -1;
+                        for (c = 0; c < live.length; c++) {
+                            var d = Math.abs(Number(live[c].seconds) - job.keys[k].time);
+                            if (d < frameDur * 0.6 && (at[k] < 0 || d < Math.abs(Number(live[at[k]].seconds) - job.keys[k].time))) at[k] = c;
+                        }
+                    }
+                    var id = [found.track, String(clip.start.ticks), job.compIndex, job.propIndex].join("|");
+                    var spans = byKey[id] ? byKey[id].spans : [];
+                    var usable = 0;
+                    for (k = 0; k < job.keys.length - 1; k++) {
+                        // Só trechos sem outro keyframe no meio (a propriedade podia já ter animação)
+                        if (at[k] < 0 || at[k + 1] !== at[k] + 1) continue;
+                        var h = spanHandles(job.keys[k], job.keys[k + 1], (Number(ticks[at[k + 1]]) - Number(ticks[at[k]])) / TICKS_PER_SEC);
+                        if (!h) continue;
+                        if (h.curved) usable++;
+                        var span = { start: ticks[at[k]], end: ticks[at[k + 1]], handles: { out: h.out, "in": h["in"] } };
+                        for (c = 0; c < spans.length && spans[c].start !== span.start; c++) {}
+                        spans[c] = span; // dois presets no mesmo trecho: vale o último
+                    }
+                    if (!usable) { why = "Os keyframes não ficaram onde o preset pede."; throw new Error(why); }
+                    if (byKey[id]) { byKey[id].target.keyTicks = ticks; continue; }
+                    byKey[id] = {
+                        name: job.name, spans: spans,
+                        target: {
+                            sequenceId: seqId, trackIndex: found.track, clipStart: String(clip.start.ticks), clipEnd: String(clip.end.ticks),
+                            compMatch: job.compMatch, compOrdinal: ordinal, paramIndex: job.propIndex, paramName: String(prop.displayName || ""), keyTicks: ticks
+                        }
+                    };
+                    items.push(byKey[id]);
+                } catch (eJob) {
+                    errors.push({ name: job.name, code: "HOST", error: String(eJob.message || eJob) });
+                }
+            }
+            // Trecho de um preset anterior que o seguinte dividiu ao meio não vale mais
+            for (j = 0; j < items.length; j++) {
+                var good = [];
+                for (k = 0; k < items[j].spans.length; k++) {
+                    var kt = items[j].target.keyTicks;
+                    for (c = 0; c < kt.length && kt[c] !== items[j].spans[k].start; c++) {}
+                    if (c < kt.length - 1 && kt[c + 1] === items[j].spans[k].end) good.push(items[j].spans[k]);
+                }
+                items[j].spans = good;
+            }
+            return ok({ items: items, errors: errors });
+        } catch (e) {
+            return fail(e.message);
+        }
+    }
+
+    function hasSequenceNamed(name) {
+        var list = app.project.sequences;
+        var n = (list && typeof list.numSequences === "number") ? list.numSequences : getCollectionCount(list);
+        for (var i = 0; i < n; i++) {
+            if (list[i] && String(list[i].name) === name) return true;
+        }
+        return false;
+    }
+
+    // Tira do projeto e do histórico a importação temporária do motor. Só vale se o que saiu foi mesmo ela.
+    function motorUndoImport(payloadJson) {
+        try {
+            var name = String(safeParse(payloadJson).name || "");
+            if (!/^TTM Motor [a-z0-9-]{6,60}$/.test(name)) return fail("Pedido inválido.");
+            if (!hasSequenceNamed(name)) return fail("Importação temporária não encontrada.");
+            app.enableQE();
+            qe.project.undo();
+            if (hasSequenceNamed(name)) {
+                try { qe.project.redo(); } catch (eRedo) {}
+                return fail("Outra ação aconteceu no Premiere ao mesmo tempo. Tente de novo.");
+            }
+            return ok({});
+        } catch (e) {
+            return fail(e.message);
+        }
+    }
+
+    // Desfaz a gravação que o Premiere aceitou sem guardar os keyframes
+    function motorUndoStep() {
+        try {
+            app.enableQE();
+            qe.project.undo();
+            return ok({});
+        } catch (e) {
+            return fail(e.message);
+        }
+    }
+
+    function applyComponentParams(comp, params, clip, anchorMode, seq, bakeBezier, where) {
         var applied = 0;
         var skipped = 0;
+        var problems = [];
+        var uniformOn = false;
+        for (var us = 0; us < params.length; us++) {
+            if (params[us] && (params[us].name === "Uniform Scale" || params[us].name === "Escala uniforme") && params[us].value === true) uniformOn = true;
+        }
         var clipInSec = clip.inPoint.seconds;
         var clipOutSec = (clip.outPoint && typeof clip.outPoint.seconds === "number") ? clip.outPoint.seconds : 0;
         var timelineDurSec = 0;
@@ -1024,7 +1983,13 @@ $._TTM_AUGUSTINUS = (function () {
 
         for (var p = 0; p < orderedParams.length; p++) {
             var spec = orderedParams[p];
-            if (!spec || !spec.name) continue;
+            if (!spec) continue;
+            var hasKeys = Boolean(spec.keyframes && spec.keyframes.length > 0);
+            var ct = spec.controlType;
+            // Títulos de grupo, botões e dados internos não são valores graváveis
+            if (!hasKeys && compMatchName !== "AE.ADBE Opacity" && (ct === 9 || ct === 11 || ct === 12 || ct === 13 || ct === 16 || ct === 22)) continue;
+            // Com Uniform Scale ligado o Premiere desativa a largura
+            if (uniformOn && spec.name === "Scale Width") continue;
             // Legacy preset protection: Premiere exposes a duplicate shadow "Blend Mode" (= 0 = Color) in AE.ADBE Opacity
             if (compMatchName === "AE.ADBE Opacity" && (spec.name === "Blend Mode" || spec.name === "Modo de mesclagem")) {
                 if (blendModeApplied) {
@@ -1036,6 +2001,7 @@ $._TTM_AUGUSTINUS = (function () {
             var targetProp = findUnusedProperty(comp, spec, usedPropIndices);
             if (!targetProp) {
                 skipped++;
+                if (hasKeys) problems.push(spec.name || "parâmetro animado");
                 continue;
             }
             if (spec.keyframes && spec.keyframes.length > 0 && typeof targetProp.setTimeVarying === "function") {
@@ -1059,41 +2025,112 @@ $._TTM_AUGUSTINUS = (function () {
                     var frameBucket = Math.round(relTime / frameDur);
                     var absTime = clipInSec + (frameBucket * frameDur);
                     var bKey = String(frameBucket);
+                    var kfInterp = normalizePremiereInterpType(kf.interpolation);
+                    var kfItem = { time: absTime, value: kf.value, interpolation: kfInterp };
+                    if (typeof kf.inTangentY === "number" && isFinite(kf.inTangentY)) kfItem.inTangentY = kf.inTangentY;
+                    if (typeof kf.inTangentX === "number" && isFinite(kf.inTangentX)) kfItem.inTangentX = kf.inTangentX;
+                    if (typeof kf.outTangentY === "number" && isFinite(kf.outTangentY)) kfItem.outTangentY = kf.outTangentY;
+                    if (typeof kf.outTangentX === "number" && isFinite(kf.outTangentX)) kfItem.outTangentX = kf.outTangentX;
+                    kfItem.source = kf;
                     if (dedupIndexByFrame[bKey] !== undefined) {
-                        dedupList[dedupIndexByFrame[bKey]] = { time: absTime, value: kf.value };
+                        dedupList[dedupIndexByFrame[bKey]] = kfItem;
                     } else {
                         dedupIndexByFrame[bKey] = dedupList.length;
-                        dedupList.push({ time: absTime, value: kf.value });
+                        dedupList.push(kfItem);
                     }
                 }
-                pendingWrites.push({ isKf: true, prop: targetProp, keys: dedupList });
+                for (k = 0; k < dedupList.length - 1; k++) dedupList[k].spanSec = originalSpanSec(dedupList[k].source, dedupList[k + 1].source);
+                if (bakeBezier && dedupList.length >= 2) {
+                    dedupList = expandCustomBezierKeys(dedupList, frameDur);
+                }
+                pendingWrites.push({ isKf: true, prop: targetProp, name: spec.name, propIndex: usedPropIndices.last, keys: dedupList });
             } else if (spec.value !== null && spec.value !== undefined) {
-                pendingWrites.push({ isKf: false, prop: targetProp, value: spec.value });
+                var staticEntry = { isKf: false, prop: targetProp, value: spec.value };
+                if (spec.colorRgba && spec.colorRgba.length === 4) {
+                    staticEntry.colorRgba = spec.colorRgba;
+                }
+                pendingWrites.push(staticEntry);
             }
+        }
+
+        // Efeitos de áudio têm centenas de valores (FFT Filter: 267), quase todos já no padrão do efeito.
+        // Grava só os diferentes e redesenha a tela uma vez, no último.
+        var lastStaticAudio = -1;
+        if (isAudioTrackItem(clip)) {
+            for (var ws = 0; ws < pendingWrites.length; ws++) {
+                if (pendingWrites[ws].isKf || pendingWrites[ws].colorRgba) continue;
+                try {
+                    var cur = pendingWrites[ws].prop.getValue();
+                    var want = pendingWrites[ws].value;
+                    // Escala de 0 a 1: a tolerância precisa ser bem menor que a dos vídeos
+                    if (cur === want || (typeof cur === "number" && typeof want === "number" && Math.abs(cur - want) < 0.0000005)) {
+                        pendingWrites[ws].same = true;
+                        continue;
+                    }
+                    if ((typeof cur === "boolean") !== (typeof want === "boolean")) continue; // será pulado na gravação
+                } catch (eSame) {}
+                pendingWrites[ws].quiet = true;
+                lastStaticAudio = ws;
+            }
+            if (lastStaticAudio >= 0) pendingWrites[lastStaticAudio].quiet = false;
         }
 
         for (var wi = 0; wi < pendingWrites.length; wi++) {
             var item = pendingWrites[wi];
-            var isLastProp = (wi === pendingWrites.length - 1);
+            if (item.same) {
+                applied++;
+                continue;
+            }
             try {
                 if (item.isKf) {
                     item.prop.setTimeVarying(true);
+                    var canInterp = (typeof item.prop.setInterpolationTypeAtKey === "function");
                     var kLen = item.keys.length;
                     for (var ki = 0; ki < kLen; ki++) {
-                        var isLastWrite = isLastProp && (ki === kLen - 1);
-                        item.prop.addKey(item.keys[ki].time);
-                        item.prop.setValueAtKey(item.keys[ki].time, item.keys[ki].value, isLastWrite);
+                        // Batch intermediate keyframes, flush UI on the last keyframe of EACH animated property
+                        var isLastKfOfProp = (ki === kLen - 1);
+                        var kTime = item.keys[ki].time;
+                        var tObj = seq ? makeTime(kTime, seq) : kTime;
+                        item.keys[ki].ref = safeAddAndSetKey(item.prop, kTime, tObj, item.keys[ki].value, isLastKfOfProp && !canInterp);
+                        item.keys[ki].tObj = tObj;
                     }
+                    // O tipo só é definido com todos os keyframes no lugar
+                    for (ki = 0; canInterp && ki < kLen; ki++) {
+                        safeSetInterp(item.prop, item.keys[ki].ref, item.keys[ki].tObj, item.keys[ki].interpolation, ki === kLen - 1);
+                    }
+                    // Confere no próprio Premiere em vez de supor que gravou
+                    var written = null;
+                    try { written = item.prop.getKeys ? item.prop.getKeys() : null; } catch (eGk) {}
+                    if (typeof item.prop.getKeys === "function" && (!written || written.length < kLen)) {
+                        problems.push(item.name + " (" + (written ? written.length : 0) + " de " + kLen + " keyframes)");
+                    }
+                    if (!bakeBezier && !isAudioTrackItem(clip)) queueCurve(comp, item, clip, seq, where);
                     applied++;
                 } else {
-                    item.prop.setValue(item.value, isLastProp);
-                    applied++;
+                    if (item.colorRgba && item.colorRgba.length === 4 && typeof item.prop.setColorValue === "function") {
+                        item.prop.setColorValue(item.colorRgba[0], item.colorRgba[1], item.colorRgba[2], item.colorRgba[3], true);
+                        applied++;
+                    } else {
+                        // Guard against Premiere's boolean group-closing sentinel overwriting a numeric param (e.g. duplicate "Random Seed" = false)
+                        if (typeof item.value === "boolean" || typeof item.value === "number") {
+                            var liveVal = undefined;
+                            try { liveVal = item.prop.getValue(); } catch (eLv) {}
+                            if (liveVal !== undefined && liveVal !== null && (typeof liveVal === "boolean") !== (typeof item.value === "boolean")) {
+                                skipped++;
+                                continue;
+                            }
+                        }
+                        // Always pass updateUI=true on static params so Effect Controls redraws even if a later sentinel fails
+                        item.prop.setValue(item.value, !item.quiet);
+                        applied++;
+                    }
                 }
             } catch (e) {
                 skipped++;
+                if (item.isKf) problems.push(item.name || "parâmetro animado");
             }
         }
-        return { applied: applied, skipped: skipped };
+        return { applied: applied, skipped: skipped, problems: problems };
     }
 
     function ping() {
@@ -1146,6 +2183,8 @@ $._TTM_AUGUSTINUS = (function () {
         } else {
             qeClip.addVideoEffect(eff);
         }
+        var addedTo = String(clip.nodeId || "");
+        if (addedTo) addedCounter[addedTo] = (addedCounter[addedTo] || 0) + 1;
         return { ok: true, name: String(eff.name) };
     }
 
@@ -1162,11 +2201,12 @@ $._TTM_AUGUSTINUS = (function () {
             var appliedCount = 0;
             var errors = [];
             var undoRecords = [];
+            addedCounter = {};
             for (var i = 0; i < clips.length; i++) {
                 var clip = clips[i];
                 if (isAudio !== isAudioTrackItem(clip)) continue;
                 var uRec = captureClipUndoRecord(clip, seq, -1);
-                var r = applyEffectInternal(seq, clip, payload.matchName, payload.displayName || payload.name, isAudio);
+                var r = applyEffectInternal(seq, clip, payload.matchName, payload.displayName || payload.name, isAudio, uRec ? uRec.trackIndex : -1);
                 if (r.ok) {
                     appliedCount++;
                     if (uRec) undoRecords.push(uRec);
@@ -1305,14 +2345,23 @@ $._TTM_AUGUSTINUS = (function () {
                                         offsetFromIn: offsetIn,
                                         offsetFromOut: offsetOut,
                                         normalizedRatio: ratio,
-                                        value: prop.getValueAtKey(keys[k])
+                                        value: prop.getValueAtKey(keys[k]),
+                                        interpolation: 0,
+                                        timeSec: kt,
+                                        ref: keys[k]
                                     });
                                 }
+                                readKeyInterpolations(prop, kfArr);
+                                if (!isAudioTrackItem(clip)) sampleKeySpans(prop, kfArr);
+                                for (k = 0; k < kfArr.length; k++) {
+                                    delete kfArr[k].ref;
+                                    delete kfArr[k].timeSec;
+                                }
                             }
-                            params.push({ name: pName, propIndex: p, value: null, keyframes: kfArr, isDefault: false });
+                            params.push({ name: pName, propIndex: p, propCount: comp.properties.numItems, value: null, keyframes: kfArr, isDefault: false });
                         } else {
                             var v = prop.getValue();
-                            params.push({ name: pName, propIndex: p, value: v, keyframes: [], isDefault: isDefaultParamValue(pName, v) });
+                            params.push({ name: pName, propIndex: p, propCount: comp.properties.numItems, value: v, keyframes: [], isDefault: isDefaultParamValue(pName, v) });
                         }
                     } catch (eProp) {
                         unsupportedProps.push(displayName + " > " + pName);
@@ -1348,6 +2397,9 @@ $._TTM_AUGUSTINUS = (function () {
             if (!seq) return fail("Nenhuma sequência ativa.");
             var clips = getSelectedClips(seq);
             if (clips.length === 0) return fail("Selecione pelo menos um clipe.");
+            pendingPresetParams = [];
+            pendingCurves = [];
+            addedCounter = {};
             var components = preset.components || [];
             if (components.length === 0) return fail("Preset sem componentes.");
 
@@ -1364,10 +2416,11 @@ $._TTM_AUGUSTINUS = (function () {
             } finally {
                 undoEnd();
             }
-            if (res.appliedEffects === 0 && res.appliedParams === 0) {
+            if (res.appliedEffects === 0 && res.appliedParams === 0 && res.appliedTransitions === 0) {
                 return fail(res.errors.length ? res.errors[0] : "Nenhum efeito ou parâmetro compatível pôde ser aplicado nos clipes selecionados.");
             }
-            if (undoRecords.length > 0) {
+            var onlyTransition = (res.appliedEffects === 0 && res.appliedParams === 0);
+            if (undoRecords.length > 0 && !onlyTransition) {
                 pushApplyUndoEntry({
                     kind: "preset",
                     name: preset.name || "Preset",
@@ -1375,10 +2428,281 @@ $._TTM_AUGUSTINUS = (function () {
                     placedAdjRecords: []
                 });
             }
-            return ok({ appliedEffects: res.appliedEffects, appliedParams: res.appliedParams, name: preset.name || "Preset" });
+            return ok({
+                appliedEffects: res.appliedEffects,
+                appliedParams: res.appliedParams,
+                pendingParams: res.pendingParams,
+                simplifiedCurves: res.simplifiedCurves,
+                skippedParams: res.skippedParams,
+                nativeUndo: onlyTransition,
+                warnings: res.errors,
+                name: preset.name || "Preset"
+            });
         } catch (e) {
             return fail(e.message);
         }
+    }
+
+    function findOrCreateSubBin(parentBin, binName, autoCreate) {
+        if (!parentBin || !binName) return app.project.rootItem;
+        var count = getCollectionCount(parentBin.children);
+        for (var i = 0; i < count; i++) {
+            var ch = parentBin.children[i];
+            if (ch && ch.type === ProjectItemType.BIN && ch.name === binName) {
+                return ch;
+            }
+        }
+        if (autoCreate && typeof parentBin.createBin === "function") {
+            return parentBin.createBin(binName);
+        }
+        return parentBin;
+    }
+
+    function findSequenceItemInBin(bin, targetName, depth) {
+        if (!bin || !bin.children || depth > 25) return null;
+        var count = getCollectionCount(bin.children);
+        var fallbackSeq = null;
+        for (var i = 0; i < count; i++) {
+            var ch = bin.children[i];
+            if (!ch) continue;
+            var isBin = false;
+            try {
+                isBin = (typeof ProjectItemType !== "undefined" && ch.type === ProjectItemType.BIN);
+            } catch (eBin) {}
+            if (isBin) {
+                var nested = findSequenceItemInBin(ch, targetName, depth + 1);
+                if (nested) return nested;
+            } else {
+                var isSeq = false;
+                try {
+                    isSeq = (typeof ch.isSequence === "function" && ch.isSequence());
+                } catch (eSeq) {}
+                if (isSeq) {
+                    if (targetName && String(ch.name || "") === targetName) return ch;
+                    if (!fallbackSeq) fallbackSeq = ch;
+                }
+            }
+        }
+        return targetName ? null : fallbackSeq;
+    }
+
+    function findOrImportLayerTemplateSeqItem(tplPath, tplSeqName, warnings) {
+        if (!app || !app.project || !app.project.rootItem) return null;
+        var augBin = findOrCreateBin("_Augustinus", true);
+        var tplBin = findOrCreateSubBin(augBin, "Templates", true);
+
+        var existing = findSequenceItemInBin(tplBin, tplSeqName, 0) || findSequenceItemInBin(app.project.rootItem, tplSeqName, 0);
+        if (existing) return existing;
+
+        var cleanPath = String(tplPath || "").replace(/^\s+|\s+$/g, "");
+        if (!cleanPath) {
+            if (warnings) warnings.push("Caminho do template .prproj vazio.");
+            return null;
+        }
+        var tplFile = new File(cleanPath);
+        if (!tplFile.exists) {
+            if (warnings) warnings.push("Arquivo modelo da camada não encontrado: " + cleanPath);
+            return null;
+        }
+        try {
+            var beforeCount = getCollectionCount(tplBin.children);
+            app.project.importFiles([tplFile.fsName || cleanPath], true, tplBin, false);
+            var imported = findSequenceItemInBin(tplBin, tplSeqName, 0) || findSequenceItemInBin(app.project.rootItem, tplSeqName, 0);
+            if (!imported) {
+                var afterCount = getCollectionCount(tplBin.children);
+                for (var idx = afterCount - 1; idx >= beforeCount && idx >= 0; idx--) {
+                    var cand = tplBin.children[idx];
+                    if (cand && typeof cand.isSequence === "function" && cand.isSequence()) {
+                        imported = cand;
+                        break;
+                    }
+                }
+            }
+            if (!imported && warnings) {
+                warnings.push("Template .prproj importado, mas a sequência modelo não foi localizada.");
+            }
+            return imported;
+        } catch (eImp) {
+            if (warnings) warnings.push("Falha ao importar template .prproj: " + eImp.message);
+            return null;
+        }
+    }
+
+    function captureLayerTemplate(payloadJson) {
+        try {
+            var payload = safeParse(payloadJson);
+            var seq = getActiveSequence();
+            if (!seq) return fail("Nenhuma sequência ativa.");
+            var clips = getSelectedClips(seq);
+            if (clips.length === 0) return fail("Selecione a camada (ex: Texto/Graphic) na timeline.");
+
+            var srcClip = null;
+            for (var ci = 0; ci < clips.length; ci++) {
+                if (!isAudioTrackItem(clips[ci])) {
+                    srcClip = clips[ci];
+                    break;
+                }
+            }
+            if (!srcClip) return fail("Selecione uma camada de vídeo/texto na timeline.");
+
+            var outputPath = String(payload.outputPath || "").replace(/^\s+|\s+$/g, "");
+            if (!outputPath) return fail("Caminho de saída do template .prproj não informado.");
+
+            var frameDur = getFrameDurationSec(seq);
+            var srcTrackIdx = findDomClipTrackIndex(srcClip, seq, false);
+            var srcStartTicks = String(srcClip.start.ticks);
+            var srcEndTicks = String(srcClip.end.ticks);
+            var srcStartSec = Number(srcClip.start.seconds);
+            var srcEndSec = Number(srcClip.end.seconds);
+            var srcDurSec = Math.max(frameDur, srcEndSec - srcStartSec);
+            var srcName = String(srcClip.name || "Camada");
+            var seqId = seq.sequenceID ? String(seq.sequenceID) : "";
+            var seqWidth = 1920;
+            var seqHeight = 1080;
+            var ticksPerFrame = "";
+            try { if (seq.frameSizeHorizontal) seqWidth = Number(seq.frameSizeHorizontal); } catch (eW) {}
+            try { if (seq.frameSizeVertical) seqHeight = Number(seq.frameSizeVertical); } catch (eH) {}
+            try { if (seq.timebase) ticksPerFrame = String(seq.timebase); } catch (eTb) {}
+
+            var hasGraphicComponent = false;
+            try {
+                if (srcClip.components) {
+                    var compCount = getCollectionCount(srcClip.components);
+                    for (var cpi = 0; cpi < compCount; cpi++) {
+                        var compItem = srcClip.components[cpi];
+                        var cmn = compItem && compItem.matchName ? String(compItem.matchName) : "";
+                        if (cmn === "AE.ADBE Text" || cmn === "AE.ADBE Shape") {
+                            hasGraphicComponent = true;
+                            break;
+                        }
+                    }
+                }
+            } catch (eGc) {}
+
+            var exportFile = new File(outputPath);
+            var parentFolder = exportFile.parent;
+            if (parentFolder && !parentFolder.exists) {
+                parentFolder.create();
+            }
+
+            // 100% read-only export on active sequence — never calls seq.clone() or removes any clip!
+            var exported = false;
+            if (typeof seq.exportAsProject === "function") {
+                exported = Boolean(seq.exportAsProject(outputPath));
+            }
+            var checkOut = new File(outputPath);
+            if (!checkOut.exists) {
+                return fail("Falha ao exportar sequência para capturar camada (ret=" + String(exported) + ").");
+            }
+
+            return ok({
+                path: checkOut.fsName || outputPath,
+                sequenceId: seqId,
+                trackIndex: srcTrackIdx,
+                startTicks: srcStartTicks,
+                endTicks: srcEndTicks,
+                durationSec: srcDurSec,
+                clipName: srcName,
+                width: seqWidth,
+                height: seqHeight,
+                ticksPerFrame: ticksPerFrame,
+                hasGraphicComponent: hasGraphicComponent,
+                templateSeqName: String(payload.templateSeqName || "")
+            });
+        } catch (e) {
+            return fail(e.message);
+        }
+    }
+
+    function placeLayerTemplateItem(seq, lt, minTrackIdx, startSec, endSec, frameDur, warnings, label) {
+        var s = Number(startSec);
+        var e = Number(endSec);
+        if (isNaN(s) || !isFinite(s) || s < 0) s = 0;
+        var desiredDur = Math.max(frameDur, e - s);
+        var tplItem = null;
+        var room = { footprint: Math.max(desiredDur, Number(lt.durationSec) || 0), restore: function () {} };
+        if (lt.kind !== "mogrt") {
+            tplItem = findOrImportLayerTemplateSeqItem(lt.resolvedTemplatePath, lt.templateSeqName, warnings);
+            if (!tplItem) {
+                return { ok: false, error: "Template da camada (.prproj) não pôde ser carregado no projeto." };
+            }
+            room = reserveItemDuration(tplItem, desiredDur, Number(lt.durationSec), seq);
+        }
+        var freeIdx = findOrCreateFreeVideoTrack(seq, minTrackIdx, s, s + room.footprint);
+        if (freeIdx < 0) {
+            room.restore();
+            return { ok: false, error: "Todas as trilhas de vídeo acima estão ocupadas ou travadas." };
+        }
+        var tr = seq.videoTracks[freeIdx];
+        var placed = null;
+
+        if (lt.kind === "mogrt") {
+            var mogrtPath = String(lt.resolvedMogrtPath || lt.mogrtPath || "").replace(/^\s+|\s+$/g, "");
+            var mogrtFile = new File(mogrtPath);
+            if (!mogrtFile.exists) {
+                return { ok: false, error: "Arquivo .mogrt não encontrado: " + mogrtPath };
+            }
+            if (typeof seq.importMGT !== "function") {
+                return { ok: false, error: "Premiere Pro não expõe importMGT neste contexto." };
+            }
+            var targetTime = makeTime(s, seq);
+            try {
+                placed = seq.importMGT(mogrtFile.fsName || mogrtPath, targetTime.ticks, freeIdx, 0);
+            } catch (eMgt) {
+                return { ok: false, error: "Falha ao importar .mogrt: " + eMgt.message };
+            }
+        } else {
+            if (!tr || typeof tr.overwriteClip !== "function") {
+                room.restore();
+                return { ok: false, error: "Trilha de vídeo não suporta inserção de camada." };
+            }
+            try {
+                overwriteWithLabel(tr, tplItem, makeTime(s, seq), label);
+            } finally {
+                room.restore();
+            }
+        }
+
+        if (!placed && tr && tr.clips) {
+            var clipCount = getCollectionCount(tr.clips);
+            var bestDist = frameDur * 1.5;
+            for (var c = 0; c < clipCount; c++) {
+                var item = tr.clips[c];
+                if (!item) continue;
+                try {
+                    var dist = Math.abs(Number(item.start.seconds) - s);
+                    if (dist <= bestDist) {
+                        bestDist = dist;
+                        placed = item;
+                    }
+                } catch (eFind) {}
+            }
+        }
+        if (!placed) {
+            return { ok: false, error: "Não foi possível localizar a camada inserida na trilha V" + (freeIdx + 1) + "." };
+        }
+
+        if (lt.durationMode && lt.durationMode !== "original") {
+            var realStart = s;
+            try { realStart = Number(placed.start.seconds); } catch (eRs3) {}
+            if (isNaN(realStart) || realStart < 0) realStart = s;
+            try { placed.end = makeTime(realStart + desiredDur, seq); } catch (eEndLt) {}
+        }
+
+        try { placed._ttmTrackIndex = freeIdx; } catch (eHintLt) {}
+        return { ok: true, clip: placed, trackIndex: freeIdx };
+    }
+
+    function isValidLabel(v) {
+        var n = Number(v);
+        return v !== null && v !== "" && !isNaN(n) && Math.floor(n) === n && n >= 0 && n <= 15;
+    }
+
+    // Opção do Premiere que faz os clipes da timeline acompanharem a cor do item do projeto
+    function clipsFollowItemLabel() {
+        try {
+            return String(app.properties.getProperty("MZ.Prefs.UseProjectItemOrMasterClipProperiesForTrackItems")) === "true";
+        } catch (e) { return false; }
     }
 
     function runMacro(payloadJson) {
@@ -1404,13 +2728,15 @@ $._TTM_AUGUSTINUS = (function () {
                     break;
                 }
             }
-            var useAdjustment = (macro.targetMode === "adjustment") || hasLegacyAdj;
+            var useLayerTemplate = (macro.targetMode === "layer_template" && macro.layerTemplate && typeof macro.layerTemplate === "object");
+            var useAdjustment = !useLayerTemplate && ((macro.targetMode === "adjustment") || hasLegacyAdj);
             var adjCfg = (macro.adjustment && typeof macro.adjustment === "object") ? macro.adjustment : {};
-            var durationMode = adjCfg.durationMode === "fixed" ? "fixed" : "clip";
+            var ltCfg = useLayerTemplate ? macro.layerTemplate : null;
+            var durationMode = useLayerTemplate ? (ltCfg.durationMode || "original") : (adjCfg.durationMode === "fixed" ? "fixed" : "clip");
             var durationValue = Number(adjCfg.durationValue);
             if (isNaN(durationValue) || !isFinite(durationValue) || durationValue <= 0) durationValue = 15;
             var durationUnit = (adjCfg.durationUnit === "seconds" || adjCfg.durationUnit === "timecode") ? adjCfg.durationUnit : "frames";
-            var align = adjCfg.align || "clip_start";
+            var align = useLayerTemplate ? (ltCfg.align || "playhead") : (adjCfg.align || "clip_start");
             var scope = adjCfg.scope === "span_selection" ? "span_selection" : "per_clip";
             var fallbackToClip = Boolean(adjCfg.fallbackToClip);
 
@@ -1425,7 +2751,14 @@ $._TTM_AUGUSTINUS = (function () {
                 fixedDurSec = durationValue * frameDur;
             }
 
-            if (useAdjustment) {
+            if (useLayerTemplate) {
+                if (ltCfg.missingTemplateFile) {
+                    return fail("Arquivo da camada modelo não encontrado. Recapture a camada ou re-vincule o .mogrt.");
+                }
+                if (clips.length === 0 && align !== "playhead") {
+                    return fail("Selecione um clipe na timeline (ou altere Posição para 'Na agulha').");
+                }
+            } else if (useAdjustment) {
                 if (clips.length === 0 && !(align === "playhead" && durationMode === "fixed")) {
                     return fail("Selecione pelo menos um clipe de vídeo (ou use Posição 'Na agulha' com Tempo fixo).");
                 }
@@ -1444,19 +2777,53 @@ $._TTM_AUGUSTINUS = (function () {
                 if (macro.templatesPrprojMissing) {
                     warnings.push("Arquivo .prproj modelo configurado não foi encontrado no disco.");
                 }
-                adjItem = findOrImportAdjustmentLayer(macro.templatesPrproj, warnings);
+                adjItem = findOrImportAdjustmentLayer(macro.templatesPrproj, warnings, seq);
+                if ((!adjItem || rateLayerSize(adjItem, seq) === 0) && macro.autoAdjustmentPrproj) {
+                    adjItem = findOrImportAdjustmentLayer(macro.autoAdjustmentPrproj, warnings, seq);
+                }
+                if ((!adjItem || rateLayerSize(adjItem, seq) === 0) && macro.canCreateAdjustment && !macro.autoAdjustmentPrproj) {
+                    // Nada foi alterado ainda: o serviço gera a camada no tamanho da sequência e chama de novo
+                    return JSON.stringify({
+                        ok: false,
+                        code: "NEED_ADJUSTMENT_LAYER",
+                        error: "Sem Camada de Ajuste no projeto.",
+                        width: Number(seq.frameSizeHorizontal) || 1920,
+                        height: Number(seq.frameSizeVertical) || 1080,
+                        frameTicks: String(seq.timebase || "")
+                    });
+                }
+                if (adjItem && rateLayerSize(adjItem, seq) === 0) {
+                    warnings.push("A Camada de Ajuste do projeto é menor que a sequência: o efeito pode não cobrir a imagem inteira.");
+                }
                 if (!adjItem) {
                     if (fallbackToClip && selectedVideoClips.length > 0) {
                         warnings.push("Nenhuma Camada de Ajuste encontrada no projeto — aplicando direto nos clipes de vídeo selecionados.");
                         useAdjustment = false;
                     } else {
-                        return fail("Nenhuma Camada de Ajuste (Adjustment Layer) encontrada no projeto. Crie 1 vez em File > New > Adjustment Layer ou configure um arquivo .prproj modelo em Config & Temas.");
+                        return fail("Nenhuma Camada de Ajuste (Adjustment Layer) encontrada no projeto. O Augustinus tentou criar uma e o Premiere não aceitou. Crie 1 vez em File > New > Adjustment Layer ou configure um arquivo .prproj modelo em Config & Temas.");
                     }
                 }
             }
 
+            // A última etapa de cor ligada é a que vale
+            var layerLabel = -1;
+            for (var lb = 0; lb < steps.length; lb++) {
+                if (steps[lb] && steps[lb].type === "setColorLabel" && steps[lb].enabled !== false && isValidLabel(steps[lb].colorIndex)) {
+                    layerLabel = Number(steps[lb].colorIndex);
+                }
+            }
+            var labelRecords = [];
+            var appliedEffects = 0;
+            var appliedParams = 0;
+            var skippedParams = 0;
             var placedAdjClips = [];
+            var placedLayerClips = [];
             var placedAdjRecords = [];
+            var pendingParams = 0;
+            var simplifiedCurves = 0;
+            pendingPresetParams = [];
+            pendingCurves = [];
+            addedCounter = {};
             var videoTargetTracks = [];
             var videoTargets = selectedVideoClips;
             var audioTargets = selectedAudioClips;
@@ -1469,6 +2836,104 @@ $._TTM_AUGUSTINUS = (function () {
 
             undoStart();
             try {
+                if (useLayerTemplate && ltCfg) {
+                    var ltRanges = [];
+                    var ltBaseDur = Number(ltCfg.durationSec) || 5;
+                    var ltMaxSelTrack = -1;
+                    for (var lti = 0; lti < selectedVideoClips.length; lti++) {
+                        var ltTrIdx = findDomClipTrackIndex(selectedVideoClips[lti], seq, false);
+                        if (ltTrIdx > ltMaxSelTrack) ltMaxSelTrack = ltTrIdx;
+                    }
+                    var ltAlign = ltCfg.align || "playhead";
+                    var ltScope = ltCfg.scope === "per_clip" ? "per_clip" : "single";
+                    if (ltAlign === "playhead" || selectedVideoClips.length === 0) {
+                        var ltCti = getPlayheadSec(seq);
+                        var ltPhDur = ltCfg.durationMode === "fixed"
+                            ? fixedDurSec
+                            : ((ltCfg.durationMode === "clip" && selectedVideoClips.length > 0)
+                                ? Math.max(frameDur, Number(selectedVideoClips[0].end.seconds) - Number(selectedVideoClips[0].start.seconds))
+                                : ltBaseDur);
+                        if (ltCti < 0) ltCti = 0;
+                        ltRanges.push({
+                            startSec: ltCti,
+                            endSec: ltCti + ltPhDur,
+                            minTrackIdx: ltMaxSelTrack >= 0 ? (ltMaxSelTrack + 1) : 0
+                        });
+                    } else if (ltScope === "single") {
+                        var lvc = selectedVideoClips[0];
+                        var lvcStart = Number(lvc.start.seconds);
+                        var lvcEnd = Number(lvc.end.seconds);
+                        var lvcDur = ltCfg.durationMode === "fixed"
+                            ? fixedDurSec
+                            : (ltCfg.durationMode === "clip" ? Math.max(frameDur, lvcEnd - lvcStart) : ltBaseDur);
+                        var ls = lvcStart;
+                        if (ltAlign === "clip_end") ls = lvcEnd - lvcDur;
+                        else if (ltAlign === "cut_center") ls = lvcStart - (lvcDur / 2);
+                        if (ls < 0) ls = 0;
+                        ltRanges.push({
+                            startSec: ls,
+                            endSec: ls + lvcDur,
+                            minTrackIdx: ltMaxSelTrack >= 0 ? (ltMaxSelTrack + 1) : 1
+                        });
+                    } else {
+                        for (var lpc = 0; lpc < selectedVideoClips.length; lpc++) {
+                            var pVc = selectedVideoClips[lpc];
+                            var pStart = Number(pVc.start.seconds);
+                            var pEnd = Number(pVc.end.seconds);
+                            var pTr = findDomClipTrackIndex(pVc, seq, false);
+                            var pDur = ltCfg.durationMode === "fixed"
+                                ? fixedDurSec
+                                : (ltCfg.durationMode === "clip" ? Math.max(frameDur, pEnd - pStart) : ltBaseDur);
+                            var pcs = pStart;
+                            if (ltAlign === "clip_end") pcs = pEnd - pDur;
+                            else if (ltAlign === "cut_center") pcs = pStart - (pDur / 2);
+                            if (pcs < 0) pcs = 0;
+                            ltRanges.push({
+                                startSec: pcs,
+                                endSec: pcs + pDur,
+                                minTrackIdx: pTr >= 0 ? (pTr + 1) : 1
+                            });
+                        }
+                    }
+
+                    var firstLtError = "";
+                    for (var lri = 0; lri < ltRanges.length; lri++) {
+                        var lrg = ltRanges[lri];
+                        var ltRes = placeLayerTemplateItem(seq, ltCfg, lrg.minTrackIdx, lrg.startSec, lrg.endSec, frameDur, warnings, layerLabel);
+                        if (ltRes.ok) {
+                            placedLayerClips.push(ltRes.clip);
+                            videoTargetTracks.push(ltRes.trackIndex);
+                            var ltNodeId = "";
+                            var ltStartTicks = "";
+                            var ltEndTicks = "";
+                            try { ltNodeId = String(ltRes.clip.nodeId || ""); } catch (eLn) {}
+                            try { ltStartTicks = String(ltRes.clip.start.ticks); } catch (eLs) {}
+                            try { ltEndTicks = String(ltRes.clip.end.ticks); } catch (eLe) {}
+                            placedAdjRecords.push({
+                                seqId: seq.sequenceID ? String(seq.sequenceID) : "",
+                                seqName: String(seq.name || ""),
+                                trackIndex: ltRes.trackIndex,
+                                isAudio: false,
+                                nodeId: ltNodeId,
+                                clipName: String(ltRes.clip.name || ""),
+                                startTicks: ltStartTicks,
+                                endTicks: ltEndTicks
+                            });
+                            executed++;
+                        } else if (!firstLtError) {
+                            firstLtError = ltRes.error;
+                            if (placedLayerClips.length > 0) warnings.push(ltRes.error);
+                        } else {
+                            warnings.push(ltRes.error);
+                        }
+                    }
+                    if (placedLayerClips.length === 0) {
+                        return fail(firstLtError || "Não foi possível inserir a camada modelo.");
+                    }
+                    videoTargets = placedLayerClips;
+                    audioTargets = selectedAudioClips;
+                }
+
                 if (useAdjustment && adjItem) {
                     var ranges = [];
                     var maxSelTrack = -1;
@@ -1540,7 +3005,7 @@ $._TTM_AUGUSTINUS = (function () {
                     var firstPlaceError = "";
                     for (var ri = 0; ri < ranges.length; ri++) {
                         var rg = ranges[ri];
-                        var pRes = placeAdjustmentLayer(seq, adjItem, rg.minTrackIdx, rg.startSec, rg.endSec, frameDur, warnings);
+                        var pRes = placeAdjustmentLayer(seq, adjItem, rg.minTrackIdx, rg.startSec, rg.endSec, frameDur, warnings, layerLabel);
                         if (pRes.ok) {
                             placedAdjClips.push(pRes.clip);
                             videoTargetTracks.push(pRes.trackIndex);
@@ -1551,9 +3016,12 @@ $._TTM_AUGUSTINUS = (function () {
                             try { adjStartTicks = String(pRes.clip.start.ticks); } catch (eAs) {}
                             try { adjEndTicks = String(pRes.clip.end.ticks); } catch (eAe) {}
                             placedAdjRecords.push({
+                                seqId: seq.sequenceID ? String(seq.sequenceID) : "",
+                                seqName: String(seq.name || ""),
                                 trackIndex: pRes.trackIndex,
                                 isAudio: false,
                                 nodeId: adjNodeId,
+                                clipName: String(pRes.clip.name || ""),
                                 startTicks: adjStartTicks,
                                 endTicks: adjEndTicks
                             });
@@ -1587,6 +3055,7 @@ $._TTM_AUGUSTINUS = (function () {
                                 var er = applyEffectInternal(seq, effTargets[i], st.matchName, st.displayName || st.name, effIsAudio, eTrack);
                                 if (er.ok) {
                                     effApplied++;
+                                    appliedEffects++;
                                     executed++;
                                 } else {
                                     warnings.push(er.error);
@@ -1625,7 +3094,12 @@ $._TTM_AUGUSTINUS = (function () {
                                 warnings.push("Nenhum clipe compatível para o preset '" + (st.name || st.preset.name || "") + "'.");
                             } else {
                                 var prRes = applyPresetToClips(seq, prTargets, st.preset, prTracks);
-                                if (prRes.appliedEffects > 0 || prRes.appliedParams > 0) {
+                                pendingParams += prRes.pendingParams;
+                                simplifiedCurves += prRes.simplifiedCurves;
+                                appliedEffects += prRes.appliedEffects;
+                                appliedParams += prRes.appliedParams;
+                                skippedParams += prRes.skippedParams;
+                                if (prRes.appliedEffects > 0 || prRes.appliedParams > 0 || prRes.appliedTransitions > 0) {
                                     executed++;
                                 }
                                 for (var pe = 0; pe < prRes.errors.length; pe++) {
@@ -1656,19 +3130,36 @@ $._TTM_AUGUSTINUS = (function () {
                                 warnings.push("Nenhum clipe de vídeo para ajustar " + st.property + ".");
                             }
                         } else if (st.type === "setColorLabel") {
-                            var labelIdx = Number(st.colorIndex);
-                            if (!isNaN(labelIdx) && Math.floor(labelIdx) === labelIdx && labelIdx >= 0 && labelIdx <= 15) {
-                                var labelTargets = videoTargets.length > 0 ? videoTargets : clips;
-                                var labeled = 0;
-                                for (var k = 0; k < labelTargets.length; k++) {
-                                    if (labelTargets[k].projectItem && typeof labelTargets[k].projectItem.setColorLabel === "function") {
-                                        labelTargets[k].projectItem.setColorLabel(labelIdx);
-                                        labeled++;
-                                    }
-                                }
-                                if (labeled > 0) executed++;
-                            } else {
+                            if (!isValidLabel(st.colorIndex)) {
                                 warnings.push("Índice de cor inválido (esperado inteiro 0..15).");
+                                continue;
+                            }
+                            if (placedAdjClips.length > 0 || (placedLayerClips.length > 0 && ltCfg.kind !== "mogrt")) {
+                                // A camada já entrou com a cor (ver overwriteWithLabel)
+                                if (clipsFollowItemLabel()) {
+                                    warnings.push("A cor não ficou: o projeto está configurado para todos os clipes seguirem a cor do item (File > Project Settings > General).");
+                                }
+                                executed++;
+                                continue;
+                            }
+                            var labelTargets = videoTargets.length > 0 ? videoTargets : clips;
+                            var labeled = 0;
+                            for (var k = 0; k < labelTargets.length; k++) {
+                                var lItem = labelTargets[k].projectItem;
+                                if (!lItem || typeof lItem.setColorLabel !== "function") continue;
+                                try {
+                                    if (typeof lItem.getColorLabel === "function") labelRecords.push({ item: lItem, label: Number(lItem.getColorLabel()) });
+                                } catch (eOldL) {}
+                                lItem.setColorLabel(Number(st.colorIndex));
+                                labeled++;
+                            }
+                            if (labeled > 0) {
+                                executed++;
+                                if (!clipsFollowItemLabel()) {
+                                    warnings.push("A cor mudou no item do projeto. O clipe que já estava na timeline mantém a cor antiga: o Premiere não deixa scripts mudarem.");
+                                }
+                            } else {
+                                warnings.push("Este clipe não permite mudar a cor por script.");
                             }
                         } else if (st.type === "addMarker") {
                             if (seq.markers && typeof seq.markers.createMarker === "function") {
@@ -1694,7 +3185,7 @@ $._TTM_AUGUSTINUS = (function () {
                 undoEnd();
             }
 
-            if (executed === 0 && placedAdjClips.length === 0) {
+            if (executed === 0 && placedAdjClips.length === 0 && placedLayerClips.length === 0) {
                 return fail(warnings.length ? warnings[0] : "Nenhuma etapa compatível foi executada na macro.");
             }
             if (macroUndoRecords.length > 0 || placedAdjRecords.length > 0) {
@@ -1702,12 +3193,19 @@ $._TTM_AUGUSTINUS = (function () {
                     kind: "macro",
                     name: macro.name || "Macro",
                     clipRecords: macroUndoRecords,
-                    placedAdjRecords: placedAdjRecords
+                    placedAdjRecords: placedAdjRecords,
+                    labelRecords: labelRecords
                 });
             }
             return ok({
+                pendingParams: pendingParams,
+                simplifiedCurves: simplifiedCurves,
+                appliedEffects: appliedEffects,
+                appliedParams: appliedParams,
+                skippedParams: skippedParams,
                 executedSteps: executed,
                 placedAdjustmentLayers: placedAdjClips.length,
+                placedLayerTemplates: placedLayerClips.length,
                 warnings: warnings,
                 name: macro.name || "Macro"
             });
@@ -1835,10 +3333,22 @@ $._TTM_AUGUSTINUS = (function () {
             if (applyUndoStack.length === 0) {
                 return fail("Nenhuma ação recente do Augustinus para desfazer.");
             }
+            var otherSeqName = findUndoSequenceMismatch(applyUndoStack[applyUndoStack.length - 1], seq);
+            if (otherSeqName !== null) {
+                // A ação continua na pilha para quando o usuário voltar
+                return JSON.stringify({
+                    ok: false,
+                    retryable: true,
+                    error: "A última ação foi feita na sequência \"" + otherSeqName + "\". Volte para ela para desfazer."
+                });
+            }
             var entry = applyUndoStack.pop();
             var restoredClips = 0;
             var removedEffects = 0;
             var removedLayers = 0;
+            var keptEffects = 0;
+            var restoredParams = 0;
+            var failedParams = 0;
 
             undoStart();
             try {
@@ -1855,20 +3365,27 @@ $._TTM_AUGUSTINUS = (function () {
                     }
                 }
 
+                var lblRecs = entry.labelRecords || [];
+                for (var li = lblRecs.length - 1; li >= 0; li--) {
+                    try { lblRecs[li].item.setColorLabel(lblRecs[li].label); } catch (eLbl) {}
+                }
+
                 // Step B: Restore modified clips (remove newly added effects + restore intrinsic params/keyframes)
                 var cRecs = entry.clipRecords || [];
                 for (var ci = 0; ci < cRecs.length; ci++) {
                     var rec = cRecs[ci];
-                    var domClip = findClipFromUndoRecord(seq, rec);
+                    var located = locateFromUndoRecord(seq, rec);
+                    var domClip = located.item;
                     if (!domClip) continue;
 
-                    // Remove newly added components beyond prevComponentCount via QE DOM
+                    // Tira só os efeitos que esta ação pôs, pelo QE DOM
                     var curCompCount = domClip.components ? getCollectionCount(domClip.components) : 0;
-                    if (curCompCount > rec.prevComponentCount) {
-                        var qeClip = findMatchingQeClip(domClip, seq, rec.trackIndex);
+                    var range = findAddedRange(domClip, rec);
+                    if (!range) keptEffects++;
+                    if (range && range.count > 0) {
+                        var qeClip = findMatchingQeClip(domClip, seq, located.track);
                         if (qeClip && typeof qeClip.getComponentAt === "function") {
-                            var qeCount = (typeof qeClip.numComponents === "number") ? qeClip.numComponents : curCompCount;
-                            for (var qci = qeCount - 1; qci >= rec.prevComponentCount; qci--) {
+                            for (var qci = range.from + range.count - 1; qci >= range.from; qci--) {
                                 try {
                                     var qc = qeClip.getComponentAt(qci);
                                     if (qc && typeof qc.remove === "function") {
@@ -1921,30 +3438,11 @@ $._TTM_AUGUSTINUS = (function () {
 
                         for (var wi = 0; wi < pendingWrites.length; wi++) {
                             var item = pendingWrites[wi];
-                            var isLastProp = (wi === pendingWrites.length - 1);
-                            var tProp = item.prop;
-                            var ps = item.snap;
                             try {
-                                if (!ps.isTimeVarying) {
-                                    if (typeof tProp.isTimeVarying === "function" && tProp.isTimeVarying() && typeof tProp.setTimeVarying === "function") {
-                                        tProp.setTimeVarying(false);
-                                    }
-                                    if (typeof tProp.setValue === "function") {
-                                        tProp.setValue(ps.value, isLastProp);
-                                    }
-                                } else {
-                                    if (typeof tProp.setTimeVarying === "function") {
-                                        tProp.setTimeVarying(false);
-                                        tProp.setTimeVarying(true);
-                                    }
-                                    var keys = ps.keys || [];
-                                    for (var ki = 0; ki < keys.length; ki++) {
-                                        var isLastWrite = isLastProp && (ki === keys.length - 1);
-                                        tProp.addKey(keys[ki].timeSec);
-                                        tProp.setValueAtKey(keys[ki].timeSec, keys[ki].value, isLastWrite);
-                                    }
-                                }
-                            } catch (eRest) {}
+                                if (restoreParamFromSnapshot(item.prop, item.snap)) restoredParams++;
+                            } catch (eRest) {
+                                failedParams++;
+                            }
                         }
                     }
                     restoredClips++;
@@ -1953,10 +3451,16 @@ $._TTM_AUGUSTINUS = (function () {
                 undoEnd();
             }
 
+            if (restoredClips === 0 && removedLayers === 0) {
+                return fail("O clipe de \"" + (entry.name || "Ação") + "\" não está mais na timeline. Nada foi alterado.");
+            }
             return ok({
                 undoneName: entry.name || "Ação",
+                restoredParams: restoredParams,
+                failedParams: failedParams,
                 restoredClips: restoredClips,
                 removedEffects: removedEffects,
+                keptEffects: keptEffects,
                 removedLayers: removedLayers,
                 remainingUndoCount: applyUndoStack.length
             });
@@ -1972,7 +3476,12 @@ $._TTM_AUGUSTINUS = (function () {
         applyEffect: applyEffect,
         applyTransition: applyTransition,
         captureClipPreset: captureClipPreset,
+        captureLayerTemplate: captureLayerTemplate,
         applyPreset: applyPreset,
+        completePendingParams: completePendingParams,
+        prepareNativeCurves: prepareNativeCurves,
+        motorUndoImport: motorUndoImport,
+        motorUndoStep: motorUndoStep,
         runMacro: runMacro,
         undoLastApply: undoLastApply,
         exportSnapshot: exportSnapshot

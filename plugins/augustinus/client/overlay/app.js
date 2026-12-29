@@ -65,6 +65,8 @@
         return;
       }
       if (msg.event === "shown") {
+        clearTimeout(hideTimer);
+        clearTimeout(digitTimer);
         var inp = document.getElementById("search-input");
         inp.value = "";
         forceFocusSearch();
@@ -439,28 +441,48 @@
     syncResize();
   }
 
+  // Um só fechamento agendado por vez: um antigo não pode esconder a barra que o usuário acabou de reabrir
+  function scheduleHide(ms) {
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(function () { nativeAction("hide"); }, ms);
+  }
+
   function applyItem(item) {
+    if (applying) return;
     if (!item || item.type === "EMPTY") {
       setStatus("Slot vazio — vincule em ⚙.", "ttm-status-warn");
       return;
     }
     var displayName = item.name || item.label || item.code || "item";
     setStatus("Aplicando " + displayName + "...");
+    applying = true;
+    // Se o Premiere não responder (janela aberta nele), a barra não fica presa
+    var release = setTimeout(function () { applying = false; }, 15000);
     apiCall("POST", "/api/apply", item).then(function (resp) {
+      clearTimeout(release);
+      applying = false;
       if (resp.body && resp.body.ok) {
         var warnList = (resp.body.data && Array.isArray(resp.body.data.warnings)) ? resp.body.data.warnings : [];
         if (warnList.length > 0) {
-          setStatus("✓ Aplicado (" + warnList.length + " aviso(s))", "ttm-status-warn");
-          setTimeout(function () { nativeAction("hide"); }, 950);
+          setStatus("Aplicado com aviso: " + warnList[0], "ttm-status-warn");
+          scheduleHide(2600);
+        } else if (resp.body.data && resp.body.data.simplifiedCurves > 0 && !curveHintShown) {
+          curveHintShown = true;
+          setStatus("Aplicado, mas alguma curva ficou simplificada (veja o Motor TTM no HUB).", "ttm-status-ok");
+          scheduleHide(3200);
         } else {
           setStatus("✓ Aplicado: " + displayName, "ttm-status-ok");
-          setTimeout(function () { nativeAction("hide"); }, 220);
+          scheduleHide(220);
         }
       } else {
         setStatus("Erro: " + ((resp.body && resp.body.error) || "falha"), "ttm-status-err");
       }
     });
   }
+
+  var curveHintShown = false;
+  var applying = false;
+  var hideTimer = null;
 
   function triggerSlot(idx) {
     var bank = state.banks[state.activeBank];
@@ -537,7 +559,7 @@
           setStatus("Desfeito: " + uName, "ttm-status-ok");
         } else {
           syncUndoButton(false);
-          setStatus("Nada para desfazer.", "ttm-status-warn");
+          setStatus((resp && resp.body && resp.body.error) || "Nada para desfazer.", "ttm-status-warn");
         }
       });
     });
@@ -549,7 +571,7 @@
       if (resp.body && resp.body.ok) {
         var extra = resp.body.data.imported ? (" → Bin " + resp.body.data.binName) : "";
         setStatus("Snapshot salvo" + extra, "ttm-status-ok");
-        setTimeout(function () { nativeAction("hide"); }, 500);
+        scheduleHide(500);
       } else {
         setStatus("Erro snapshot: " + ((resp.body && resp.body.error) || "falha"), "ttm-status-err");
       }
@@ -561,12 +583,30 @@
   document.getElementById("btn-settings").addEventListener("click", function () { nativeAction("openManager", { tab: "slots" }); });
 
   var input = document.getElementById("search-input");
+  var digitTimer = null;
+
+  function fireDigitSlot() {
+    if (!/^[1-9]$/.test(input.value)) return;
+    var slotIdx = (state.slotPage * getSlotsPerPage()) + (Number(input.value) - 1);
+    input.value = "";
+    renderResults();
+    triggerSlot(slotIdx);
+  }
+
+  // Há efeitos que começam com número (3D Glasses, 4-Color Gradient): só nesses dígitos espera
+  // um instante para saber se a pessoa está digitando um nome ou chamando o slot
+  function someNameStartsWith(digit) {
+    for (var i = 0; i < state.searchItems.length; i++) {
+      if (String(state.searchItems[i].name || "").charAt(0) === digit) return true;
+    }
+    return false;
+  }
+
   input.addEventListener("input", function () {
+    clearTimeout(digitTimer);
     if (/^[1-9]$/.test(input.value)) {
-      var slotIdx = (state.slotPage * getSlotsPerPage()) + (Number(input.value) - 1);
-      input.value = "";
-      renderResults();
-      triggerSlot(slotIdx);
+      if (someNameStartsWith(input.value)) digitTimer = setTimeout(fireDigitSlot, 350);
+      else fireDigitSlot();
       return;
     }
     state.selectedIndex = 0;
@@ -593,6 +633,7 @@
       renderResults();
     } else if (e.key === "Enter" && state.flatResults.length) {
       e.preventDefault();
+      if (e.repeat) return; // Enter segurado aplicava o efeito várias vezes
       applyItem(state.flatResults[state.selectedIndex]);
     }
   });

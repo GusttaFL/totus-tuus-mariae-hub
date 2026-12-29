@@ -265,7 +265,10 @@ function createHardenedServer(options) {
       }
 
       if (req.method === "GET") {
-        Promise.resolve(handler({ req: req, res: res, query: q, body: {} }))
+        Promise.resolve()
+          .then(function () {
+            return handler({ req: req, res: res, query: q, body: {} });
+          })
           .then(function (result) {
             if (!res.headersSent) {
               sendJson(res, 200, result === undefined ? { ok: true } : result, false);

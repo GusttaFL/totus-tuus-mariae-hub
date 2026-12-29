@@ -54,8 +54,19 @@
   try {
     var PLUGIN_ID = "com.totustuusmariae.augustinus";
     var pluginRoot = getExtensionRoot();
+    var PLUGIN_VERSION = cepRequire(path.join(pluginRoot, "hub.manifest.json")).version;
 
     var core = cepRequire(path.join(pluginRoot, "lib", "core-bridge"));
+    var PREMIERE_MAJOR = 0;
+    try {
+      var hostEnv = window.__adobe_cep__.getHostEnvironment();
+      PREMIERE_MAJOR = parseInt(String((typeof hostEnv === "string" ? JSON.parse(hostEnv) : hostEnv).appVersion), 10) || 0;
+    } catch (_he) {}
+    var PRESET_CURVES = cepRequire(path.join(pluginRoot, "lib", "preset-curves.js")).createPresetCurves({
+      core: core,
+      evalHost: function (name, payload) { return evalHostFunction(name, payload); },
+      premiereMajor: PREMIERE_MAJOR
+    });
     var themeEngine = cepRequire(path.join(pluginRoot, "client", "shared", "theme-engine", "theme-engine.js"));
 
     var STORAGE = core.createStorage({ pluginId: PLUGIN_ID });
@@ -92,25 +103,43 @@
     var runtimeInfo = null;
     var hostLoadedChecked = false;
     var undoArmedCount = 0;
+    var autoUndoStreak = 0;
+    var hubUndoStack = [];
+    var MAX_HUB_UNDO = 20;
+
+    function syncOverlayUndoArm() {
+      undoArmedCount = Math.min(autoUndoStreak, hubUndoStack.length);
+      var curCfg = STORAGE.getConfig() || {};
+      notifyOverlay(undoArmedCount > 0 && curCfg.smartPremiereUndo !== false ? "ARM_UNDO" : "DISARM_UNDO");
+    }
 
     function getVisiblePremierePresets(pproPresets) {
       var list = (pproPresets && Array.isArray(pproPresets.summaryItems)) ? pproPresets.summaryItems : [];
       var cfg = STORAGE.getConfig() || {};
       var hidden = Array.isArray(cfg.hiddenPremierePresets) ? cfg.hiddenPremierePresets : [];
-      if (!hidden.length) {
-        return { visible: list, hiddenCount: 0 };
-      }
+      var aliases = (cfg.premierePresetAliases && typeof cfg.premierePresetAliases === "object") ? cfg.premierePresetAliases : {};
       var hiddenMap = {};
       for (var hi = 0; hi < hidden.length; hi++) {
         hiddenMap[String(hidden[hi])] = true;
       }
+      // Preset exportado volta na lista do Premiere: mostra só o original
+      var ownUids = {};
+      (STORAGE.getPresets().items || []).forEach(function (p) {
+        if (p && p.premiereUid) ownUids["ppro-" + p.premiereUid] = true;
+      });
       var visible = [];
       var hiddenCount = 0;
       for (var i = 0; i < list.length; i++) {
         var item = list[i];
-        if (!item) continue;
-        if (hiddenMap[String(item.id || "")] || hiddenMap[String(item.name || "")]) {
+        if (!item || ownUids[String(item.id || "")]) continue;
+        var origName = String(item.name || "");
+        if (hiddenMap[String(item.id || "")] || hiddenMap[origName]) {
           hiddenCount++;
+          continue;
+        }
+        var aliasName = aliases[String(item.id || "")];
+        if (aliasName && typeof aliasName === "string" && aliasName.trim()) {
+          visible.push(Object.assign({}, item, { name: aliasName.trim(), originalName: origName }));
         } else {
           visible.push(item);
         }
@@ -118,21 +147,175 @@
       return { visible: visible, hiddenCount: hiddenCount };
     }
 
-    function wrapApplyForUndo(promise) {
-      return Promise.resolve(promise).then(function (res) {
-        if (res && res.ok) {
-          undoArmedCount = Math.min(15, undoArmedCount + 1);
-          var curCfg = STORAGE.getConfig() || {};
-          if (curCfg.smartPremiereUndo !== false) {
-            notifyOverlay("ARM_UNDO");
+    function resolvePremierePresetsExportDir() {
+      var pproFile = findPremiereUserPresetsFile(false);
+      if (pproFile) {
+        return path.join(path.dirname(pproFile), "Augustinus Presets");
+      }
+      return path.join(STORAGE.pluginDir, "exported-prfpset");
+    }
+
+    function exportPresetToPremiere(preset, queueInject) {
+      if (!preset || typeof preset !== "object") {
+        var pErr = new Error("Preset inválido para exportação.");
+        pErr.statusCode = 400;
+        throw pErr;
+      }
+      var built = core.buildStandalonePrfpsetXml(preset);
+      var outDir = resolvePremierePresetsExportDir();
+      if (!fs.existsSync(outDir)) {
+        fs.mkdirSync(outDir, { recursive: true });
+      }
+      var baseName = core.sanitizePresetFileBase(preset.name);
+      var outPath = path.join(outDir, baseName + ".prfpset");
+      var outCheck = core.validateOutputPath(outPath, { allowedExtensions: [".prfpset"] });
+      if (!outCheck.ok) {
+        var oErr = new Error(outCheck.error);
+        oErr.statusCode = 400;
+        throw oErr;
+      }
+      var tmpOut = outCheck.path + ".tmp";
+      fs.writeFileSync(tmpOut, built.xml, "utf8");
+      fs.renameSync(tmpOut, outCheck.path);
+
+      var pproFile = findPremiereUserPresetsFile(false);
+      var queued = false;
+      if (queueInject !== false && pproFile && fs.existsSync(pproFile)) {
+        var queue = STORAGE.getPendingPremiereQueue().slice();
+        var exists = false;
+        for (var qi = 0; qi < queue.length; qi++) {
+          if (queue[qi] && (queue[qi].id === preset.id || queue[qi].uid === built.uid)) {
+            queue[qi].name = preset.name;
+            queue[qi].standalonePath = outCheck.path;
+            queue[qi].targetPrfpsetPath = pproFile;
+            queue[qi].queuedAt = new Date().toISOString();
+            exists = true;
+            break;
           }
+        }
+        if (!exists) {
+          queue.push({
+            id: preset.id,
+            uid: built.uid,
+            name: preset.name,
+            standalonePath: outCheck.path,
+            targetPrfpsetPath: pproFile,
+            queuedAt: new Date().toISOString()
+          });
+        }
+        STORAGE.savePendingPremiereQueue(queue);
+        queued = true;
+      }
+
+      // Persist metadata on preset entry
+      var curPresets = STORAGE.getPresets();
+      var pItems = Array.isArray(curPresets.items) ? curPresets.items.slice() : [];
+      var changed = false;
+      for (var pi = 0; pi < pItems.length; pi++) {
+        if (pItems[pi] && pItems[pi].id === preset.id) {
+          pItems[pi] = Object.assign({}, pItems[pi], {
+            exportedPrfpsetPath: outCheck.path,
+            premiereUid: built.uid,
+            premiereQueued: queued
+          });
+          changed = true;
+          break;
+        }
+      }
+      if (changed) {
+        STORAGE.savePresets({ items: pItems });
+      }
+      LOGGER.info("Preset exportado para Premiere (.prfpset): " + preset.name + (queued ? " [na fila pós-fechamento]" : ""));
+      return {
+        ok: true,
+        filePath: outCheck.path,
+        folderPath: outDir,
+        uid: built.uid,
+        queuedForPremiereClose: queued,
+        pendingPremiereCount: STORAGE.getPendingPremiereQueue().length,
+        warnings: built.warnings || []
+      };
+    }
+
+    // Tira do preset o que o Premiere não usa: o ExtendScript leva tempo para ler textos grandes
+    function slimPresetForHost(preset) {
+      function slim(p) {
+        var o = {};
+        Object.keys(p).forEach(function (k) {
+          if (k === "paramId" || (k !== "value" && p[k] === null) || (k === "keyframes" && (!p[k] || !p[k].length))) return;
+          o[k] = p[k];
+        });
+        return o;
+      }
+      return Object.assign({}, preset, {
+        components: (preset.components || []).map(function (c) {
+          if (!c || !Array.isArray(c.params)) return c;
+          var main = c.params.map(slim);
+          var out = Object.assign({}, c, { params: main });
+          if (Array.isArray(c.channelVariants)) {
+            out.channelVariants = c.channelVariants.map(function (v) {
+              var list = v.params.map(slim);
+              var aligned = list.length === main.length && list.every(function (p, i) { return p.propIndex === main[i].propIndex; });
+              if (!aligned) return Object.assign({}, v, { params: list });
+              return Object.assign({}, v, { partial: true, params: list.filter(function (p, i) { return JSON.stringify(p) !== JSON.stringify(main[i]); }) });
+            });
+          }
+          return out;
+        })
+      });
+    }
+
+    // Uma ação por vez: a curva nativa leva ~0,5 s e um desfazer ou outro preset no meio atrapalharia o motor
+    var hostQueue = Promise.resolve();
+    function inHostQueue(fn) {
+      var turn = Promise.race([hostQueue, new Promise(function (r) { var t = setTimeout(r, 20000); if (t && t.unref) t.unref(); })]).then(fn);
+      hostQueue = turn.catch(function () {});
+      return turn;
+    }
+
+    function finishCurves(res) {
+      var d = res && res.ok && res.data;
+      if (!d || !(d.simplifiedCurves > 0)) return res;
+      return PRESET_CURVES.applyPending(d.name).then(function (r) {
+        d.nativeCurves = r.applied;
+        d.simplifiedCurves = Math.max(0, d.simplifiedCurves - r.applied);
+        d.warnings = (d.warnings || []).concat(r.warnings);
+        return res;
+      });
+    }
+
+    function wrapApplyForUndo(start) {
+      return inHostQueue(function () { return trackApply(start); });
+    }
+
+    function trackApply(start) {
+      var startedAt = Date.now();
+      return Promise.resolve(start()).then(function (res) {
+        if (!res || !res.ok || !res.data || !(res.data.pendingParams > 0)) return res;
+        // Segunda chamada: agora o Premiere já mostra os efeitos que acabou de criar
+        return evalHostFunction("completePendingParams").then(function (done) {
+          var extra = done && done.ok ? (done.data.warnings || []) : [(done && done.error) || "Nem todos os valores do preset foram aplicados."];
+          res.data.warnings = (res.data.warnings || []).concat(extra);
+          if (done && done.ok) res.data.appliedParams = (res.data.appliedParams || 0) + done.data.appliedParams;
+          return res;
+        });
+      }).then(finishCurves).then(function (res) {
+        var d = (res && res.data) || {};
+        LOGGER.info("Aplicar: " + (res && res.ok ? "ok" : "erro") + " | " + String(d.name || (res && res.error) || "") +
+          " | efeitos " + (d.appliedEffects || 0) + " | parâmetros " + (d.appliedParams || 0) + " | ignorados " + (d.skippedParams || 0) + " | 2ª chamada " + (d.pendingParams || 0) + " | curvas nativas " + (d.nativeCurves || 0) +
+          " | " + (Date.now() - startedAt) + " ms | avisos " + ((d.warnings || []).join("; ") || "nenhum"));
+        if (res && res.ok && !d.nativeUndo) {
+          hubUndoStack.push({ pluginId: PLUGIN_ID, label: "Augustinus" });
+          if (hubUndoStack.length > MAX_HUB_UNDO) hubUndoStack.shift();
+          autoUndoStreak = Math.min(MAX_HUB_UNDO, autoUndoStreak + 1);
+          syncOverlayUndoArm();
         }
         return res;
       });
     }
 
     function escapeExtendScriptPath(p) {
-      return String(p || "").replace(/\\/g, "/").replace(/"/g, "\\\"");
+      return JSON.stringify(String(p || "").replace(/\\/g, "/")).slice(1, -1); // o texto entra entre aspas no script
     }
 
     function ensureHostLoaded() {
@@ -179,7 +362,8 @@
               .replace(/\\/g, "\\\\")
               .replace(/'/g, "\\'")
               .replace(/\r/g, "\\r")
-              .replace(/\n/g, "\\n");
+              .replace(/\n/g, "\\n")
+              .replace(/[\u2028\u2029]/g, " "); // quebras de linha invisíveis partem o texto do ExtendScript
             call = "$._TTM_AUGUSTINUS." + safeFn + "('" + escaped + "')";
           } else {
             call = "$._TTM_AUGUSTINUS." + safeFn + "()";
@@ -309,18 +493,48 @@
       });
     }
 
-    function stopOverlay() {
-      if (!overlayProc) {
-        overlayStatus = "stopped";
-        return Promise.resolve();
-      }
+    var OVERLAY_GRACEFUL_EXIT_MS = 2500;
+
+    function detachOverlay(command) {
       var proc = overlayProc;
       overlayProc = null;
       overlayStatus = "stopped";
+      if (!proc) return null;
       try {
-        if (proc.stdin && !proc.stdin.destroyed) proc.stdin.write("QUIT\n");
+        if (proc.stdin && !proc.stdin.destroyed) {
+          proc.stdin.write(command + "\n");
+          if (typeof proc.stdin.end === "function") proc.stdin.end();
+        }
       } catch (_e) {}
-      return killProcessTree(proc.pid);
+      return proc;
+    }
+
+    // Premiere fechando: o overlay NÃO pode ser morto aqui. Depois de sair da tela ele espera o
+    // Premiere terminar e só então grava os presets da fila no arquivo de presets do Premiere.
+    function shutdownOverlay() {
+      detachOverlay("QUIT");
+    }
+
+    // Troca de instância com o Premiere aberto: pede para sair e só mata se travar.
+    function stopOverlay() {
+      var proc = detachOverlay("RESTART");
+      if (!proc) return Promise.resolve();
+      return new Promise(function (resolve) {
+        var settled = false;
+        function done() {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve();
+        }
+        var timer = setTimeout(function () {
+          if (settled) return;
+          killProcessTree(proc.pid).then(done);
+        }, OVERLAY_GRACEFUL_EXIT_MS);
+        if (proc.exitCode !== null && proc.exitCode !== undefined) return done();
+        proc.on("exit", done);
+        proc.on("error", done);
+      });
     }
 
     function startOverlay() {
@@ -350,6 +564,8 @@
           startVisible: false,
           keepManagerOnTop: cfg.keepManagerOnTop !== false,
           smartPremiereUndo: cfg.smartPremiereUndo !== false,
+          pendingPremiereQueuePath: STORAGE.pendingPremiereFile,
+          premierePresetsPath: findPremiereUserPresetsFile(false) || "",
           keybinds: STORAGE.getKeybinds()
         };
 
@@ -359,6 +575,9 @@
           proc = cp.spawn(overlayBinPath, [], {
             env: childEnv,
             windowsHide: true,
+            // Sem detached, o Windows encerra o overlay junto com o painel e a fila de presets se perde.
+            // Ele não fica órfão: sai sozinho quando o stdin fecha ou o processo pai termina.
+            detached: true,
             stdio: ["pipe", "pipe", "pipe"]
           });
         } catch (e) {
@@ -435,14 +654,69 @@
     var PRESET_STAT_TTL_MS = 2000;
     var presetStatCheckedAtMs = 0;
 
+    function getPremiereDocsBase() {
+      if (process.env.TTM_TEST_HOME_DIR && typeof process.env.TTM_TEST_HOME_DIR === "string" && process.env.TTM_TEST_HOME_DIR.trim()) {
+        return path.join(process.env.TTM_TEST_HOME_DIR.trim(), "Documents", "Adobe", "Premiere Pro");
+      }
+      if (process.env.NODE_TEST_CONTEXT || process.env.TTM_IS_TEST === "1") {
+        return "";
+      }
+      return path.join(os.homedir(), "Documents", "Adobe", "Premiere Pro");
+    }
+
+    function resolveMogrtDir() {
+      var cfg = STORAGE.getConfig() || {};
+      var configured = String(cfg.mogrtDefaultDir || "").trim();
+      if (configured) {
+        var chk = core.validateCommonPath(configured);
+        if (chk.ok) return chk.path;
+      }
+      if (typeof core.getDefaultMogrtDir === "function") return core.getDefaultMogrtDir();
+      if (process.env.NODE_TEST_CONTEXT || process.env.TTM_IS_TEST === "1") {
+        return path.join(STORAGE.pluginDir, "mogrt-templates");
+      }
+      return path.join(process.env.APPDATA || os.homedir(), "Adobe", "Common", "Motion Graphics Templates");
+    }
+
+    function scanMogrtFiles(rootDir) {
+      var items = [];
+      if (!rootDir || !fs.existsSync(rootDir)) return items;
+      var MAX_ITEMS = 300;
+      var MAX_DEPTH = 3;
+      function walk(dir, depth) {
+        if (depth > MAX_DEPTH || items.length >= MAX_ITEMS) return;
+        var entries;
+        try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (_e) { return; }
+        for (var i = 0; i < entries.length && items.length < MAX_ITEMS; i++) {
+          var ent = entries[i];
+          if (!ent || ent.isSymbolicLink()) continue;
+          var full = path.join(dir, ent.name);
+          if (ent.isDirectory()) {
+            walk(full, depth + 1);
+          } else if (ent.isFile() && /\.mogrt$/i.test(ent.name)) {
+            var rel = path.relative(rootDir, full);
+            items.push({
+              name: ent.name.replace(/\.mogrt$/i, ""),
+              fileName: ent.name,
+              relPath: rel,
+              fullPath: full
+            });
+          }
+        }
+      }
+      walk(rootDir, 0);
+      items.sort(function (a, b) { return a.name.localeCompare(b.name); });
+      return items;
+    }
+
     function findPremiereUserPresetsFile(forceScan) {
       var now = Date.now();
       if (!forceScan && presetFilePathCache.filePath && (now - presetFilePathCache.checkedAtMs) < PRESET_PATH_TTL_MS) {
         return presetFilePathCache.filePath;
       }
       try {
-        var docsBase = path.join(os.homedir(), "Documents", "Adobe", "Premiere Pro");
-        if (!fs.existsSync(docsBase)) {
+        var docsBase = getPremiereDocsBase();
+        if (!docsBase || !fs.existsSync(docsBase)) {
           presetFilePathCache = { filePath: "", checkedAtMs: now };
           return null;
         }
@@ -528,8 +802,8 @@
         return prefsFilePathCache.filePath;
       }
       try {
-        var docsBase = path.join(os.homedir(), "Documents", "Adobe", "Premiere Pro");
-        if (!fs.existsSync(docsBase)) {
+        var docsBase = getPremiereDocsBase();
+        if (!docsBase || !fs.existsSync(docsBase)) {
           prefsFilePathCache = { filePath: "", checkedAtMs: now };
           return null;
         }
@@ -702,7 +976,8 @@
         var secondary = st.presetSource === "custom" ? (pCache.fullItems || []) : customItems;
         var found = findPresetByRef(primary, st.targetId, st.name) || findPresetByRef(secondary, st.targetId, st.name);
         if (found) {
-          st.preset = JSON.parse(JSON.stringify(found));
+          st.preset = JSON.parse(JSON.stringify(slimPresetForHost(found)));
+          st.preset.bakeBezier = Boolean(STORAGE.getConfig() && STORAGE.getConfig().bakeBezier);
         } else {
           st._missingPreset = true;
         }
@@ -720,7 +995,45 @@
       } else {
         hydrated.templatesPrproj = "";
       }
+
+      if (hydrated.targetMode === "layer_template" && hydrated.layerTemplate) {
+        if (hydrated.layerTemplate.kind === "prproj") {
+          var ltPath = path.join(STORAGE.layerTemplatesDir, path.basename(hydrated.layerTemplate.templateFile));
+          if (fs.existsSync(ltPath)) {
+            hydrated.layerTemplate.resolvedTemplatePath = ltPath;
+          } else {
+            hydrated.layerTemplate.resolvedTemplatePath = "";
+            hydrated.layerTemplate.missingTemplateFile = true;
+          }
+        } else if (hydrated.layerTemplate.kind === "mogrt") {
+          var mgCheck = core.validateLocalFilePath(hydrated.layerTemplate.mogrtPath, { allowedExtensions: [".mogrt"] });
+          if (mgCheck.ok) {
+            hydrated.layerTemplate.resolvedMogrtPath = mgCheck.path;
+          } else {
+            hydrated.layerTemplate.resolvedMogrtPath = "";
+            hydrated.layerTemplate.missingTemplateFile = true;
+          }
+        }
+      }
       return hydrated;
+    }
+
+    // Se o projeto não tem Camada de Ajuste, gera uma no tamanho da sequência e repete o macro uma vez
+    function runMacroOnHost(macro) {
+      macro.canCreateAdjustment = true;
+      return evalHostFunction("runMacro", macro).then(function (res) {
+        if (!res || res.code !== "NEED_ADJUSTMENT_LAYER") return res;
+        var file = path.join(STORAGE.layerTemplatesDir, "Adjustment Layer.prproj");
+        try {
+          fs.writeFileSync(file, core.buildAdjustmentLayerPrproj(res));
+          macro.autoAdjustmentPrproj = file;
+          LOGGER.info("Camada de Ajuste gerada: " + res.width + "x" + res.height);
+        } catch (e) {
+          LOGGER.warn("Não gerou a Camada de Ajuste: " + e.message);
+          macro.canCreateAdjustment = false;
+        }
+        return evalHostFunction("runMacro", macro);
+      });
     }
 
     function buildRoutes() {
@@ -734,7 +1047,7 @@
             health: {
               ok: true,
               pluginId: PLUGIN_ID,
-              version: "1.1.0",
+              version: PLUGIN_VERSION,
               port: runtimeInfo ? runtimeInfo.port : 0,
               overlayStatus: overlayStatus,
               catalogCount: cachedCatalog.totalCount,
@@ -746,6 +1059,11 @@
             catalog: cachedCatalog,
             premierePresets: vis.visible,
             hiddenPremiereCount: vis.hiddenCount,
+            premierePresetAliases: (STORAGE.getConfig() && STORAGE.getConfig().premierePresetAliases) || {},
+            pendingPremiereCount: STORAGE.getPendingPremiereQueue().length,
+            premierePresetsFolder: resolvePremierePresetsExportDir(),
+            mogrtDir: resolveMogrtDir(),
+            mogrtFiles: scanMogrtFiles(resolveMogrtDir()),
             undoArmedCount: undoArmedCount,
             externalCommands: HUB_BUS.listExternalCommands(),
             presets: STORAGE.getPresets(),
@@ -762,7 +1080,7 @@
             return {
               ok: true,
               pluginId: PLUGIN_ID,
-              version: "1.1.0",
+              version: PLUGIN_VERSION,
               port: runtimeInfo ? runtimeInfo.port : 0,
               overlayStatus: overlayStatus,
               catalogCount: cachedCatalog.totalCount,
@@ -800,7 +1118,51 @@
           return { ok: sent, overlayStatus: overlayStatus };
         },
         "GET /api/config": function () {
-          return { ok: true, config: STORAGE.getConfig(), hubConfig: STORAGE.getHubConfig() };
+          var mDir = resolveMogrtDir();
+          return {
+            ok: true,
+            config: STORAGE.getConfig(),
+            hubConfig: STORAGE.getHubConfig(),
+            mogrtDir: mDir,
+            mogrtFiles: scanMogrtFiles(mDir)
+          };
+        },
+        "GET /api/mogrt/list": function (ctx) {
+          var requestedDir = (ctx && ctx.query && ctx.query.dir) ? String(ctx.query.dir).trim() : "";
+          var targetDir = resolveMogrtDir();
+          if (requestedDir) {
+            var dirChk = core.validateCommonPath(requestedDir);
+            if (!dirChk.ok) {
+              var dErr = new Error(dirChk.error);
+              dErr.statusCode = 400;
+              throw dErr;
+            }
+            targetDir = dirChk.path;
+          }
+          return {
+            ok: true,
+            dir: targetDir,
+            exists: fs.existsSync(targetDir),
+            items: scanMogrtFiles(targetDir)
+          };
+        },
+        "POST /api/mogrt/dir": function (ctx) {
+          var rawDir = String((ctx.body && ctx.body.dir) || "").trim();
+          var currentCfg = STORAGE.getConfig();
+          var chk = core.validatePluginConfig({ mogrtDefaultDir: rawDir }, currentCfg);
+          if (!chk.ok) {
+            var mdErr = new Error(chk.error);
+            mdErr.statusCode = 400;
+            throw mdErr;
+          }
+          STORAGE.saveConfig(chk.value);
+          var finalDir = resolveMogrtDir();
+          return {
+            ok: true,
+            dir: finalDir,
+            exists: fs.existsSync(finalDir),
+            items: scanMogrtFiles(finalDir)
+          };
         },
         "POST /api/config": function (ctx) {
           var current = STORAGE.getConfig();
@@ -848,15 +1210,348 @@
           return { ok: true, slots: STORAGE.getSlots() };
         },
         "GET /api/presets": function () {
-          return { ok: true, presets: STORAGE.getPresets() };
+          return {
+            ok: true,
+            presets: STORAGE.getPresets(),
+            premierePresetAliases: (STORAGE.getConfig() && STORAGE.getConfig().premierePresetAliases) || {},
+            pendingPremiereCount: STORAGE.getPendingPremiereQueue().length,
+            premierePresetsFolder: resolvePremierePresetsExportDir()
+          };
         },
         "POST /api/presets": function (ctx) {
-          if (!Array.isArray(ctx.body.items)) {
-            return { ok: false, error: "Lista 'items' inválida." };
-          }
-          STORAGE.savePresets({ items: ctx.body.items });
+          var presetsCheck = core.validatePresets(ctx.body);
+          if (!presetsCheck.ok) return presetsCheck;
+          STORAGE.savePresets(presetsCheck.value);
           notifyOverlay("RELOAD");
           return { ok: true, presets: STORAGE.getPresets() };
+        },
+        "POST /api/presets/rename": function (ctx) {
+          var rType = String(ctx.body.type || "PRESET");
+          var rId = String(ctx.body.id || ctx.body.targetId || "").trim();
+          var newName = String(ctx.body.newName || "").replace(/\0/g, "").trim();
+          if (!rId) {
+            var idErr = new Error("ID do preset é obrigatório.");
+            idErr.statusCode = 400;
+            throw idErr;
+          }
+          if (!newName || newName.length > 120) {
+            var nmErr = new Error("Informe um nome válido (1 a 120 caracteres).");
+            nmErr.statusCode = 400;
+            throw nmErr;
+          }
+
+          if (rType === "PREMIERE_PRESET") {
+            var curCfg = STORAGE.getConfig() || {};
+            var nextAliases = Object.assign({}, curCfg.premierePresetAliases || {});
+            var origName = String(ctx.body.originalName || "").trim();
+            if (origName && newName === origName) {
+              delete nextAliases[rId];
+            } else {
+              nextAliases[rId] = newName;
+            }
+            var cfgChk = core.validatePluginConfig({ premierePresetAliases: nextAliases }, curCfg);
+            if (!cfgChk.ok) {
+              var acErr = new Error(cfgChk.error);
+              acErr.statusCode = 400;
+              throw acErr;
+            }
+            STORAGE.saveConfig(cfgChk.value);
+          } else {
+            var curP = STORAGE.getPresets();
+            var itemsP = Array.isArray(curP.items) ? curP.items.slice() : [];
+            var foundP = false;
+            for (var pi = 0; pi < itemsP.length; pi++) {
+              if (itemsP[pi] && itemsP[pi].id === rId) {
+                itemsP[pi] = Object.assign({}, itemsP[pi], { name: newName });
+                foundP = true;
+                break;
+              }
+            }
+            if (!foundP) {
+              var nfErr = new Error("Preset não encontrado.");
+              nfErr.statusCode = 404;
+              throw nfErr;
+            }
+            STORAGE.savePresets({ items: itemsP });
+
+            // Sync macro applyPreset steps referencing this preset ID
+            var curM = STORAGE.getMacros();
+            var mItems = Array.isArray(curM.items) ? curM.items.slice() : [];
+            var mChanged = false;
+            for (var mi = 0; mi < mItems.length; mi++) {
+              var mSteps = mItems[mi] && Array.isArray(mItems[mi].steps) ? mItems[mi].steps : [];
+              for (var si = 0; si < mSteps.length; si++) {
+                if (mSteps[si] && mSteps[si].type === "applyPreset" && mSteps[si].targetId === rId) {
+                  mSteps[si].name = newName;
+                  mChanged = true;
+                }
+              }
+            }
+            if (mChanged) STORAGE.saveMacros({ items: mItems });
+          }
+
+          // Sync slot labels and keybind labels referencing this preset ID
+          var curSl = STORAGE.getSlots();
+          var slChanged = false;
+          if (curSl && Array.isArray(curSl.banks)) {
+            for (var bi = 0; bi < curSl.banks.length; bi++) {
+              var bSlots = curSl.banks[bi] && curSl.banks[bi].slots;
+              if (!Array.isArray(bSlots)) continue;
+              for (var sbi = 0; sbi < bSlots.length; sbi++) {
+                if (bSlots[sbi] && bSlots[sbi].targetId === rId) {
+                  bSlots[sbi].label = newName;
+                  slChanged = true;
+                }
+              }
+            }
+            if (slChanged) STORAGE.saveSlots(curSl);
+          }
+
+          var curKb = STORAGE.getKeybinds();
+          var kbChanged = false;
+          if (curKb && Array.isArray(curKb.items)) {
+            for (var ki = 0; ki < curKb.items.length; ki++) {
+              if (curKb.items[ki] && curKb.items[ki].targetId === rId) {
+                curKb.items[ki].label = newName;
+                curKb.items[ki].name = newName;
+                kbChanged = true;
+              }
+            }
+            if (kbChanged) {
+              STORAGE.saveKeybinds(curKb);
+              notifyOverlay("RELOAD_KEYBINDS");
+            }
+          }
+
+          notifyOverlay("RELOAD");
+          var pproRes = getVisiblePremierePresets(loadPremiereUserPresets(false));
+          return {
+            ok: true,
+            id: rId,
+            type: rType,
+            newName: newName,
+            presets: STORAGE.getPresets(),
+            premierePresets: pproRes.visible,
+            premierePresetAliases: (STORAGE.getConfig() && STORAGE.getConfig().premierePresetAliases) || {},
+            slots: STORAGE.getSlots(),
+            keybinds: STORAGE.getKeybinds(),
+            macros: STORAGE.getMacros()
+          };
+        },
+        "POST /api/presets/export-premiere": function (ctx) {
+          var targetId = String(ctx.body.id || ctx.body.targetId || "").trim();
+          var allP = STORAGE.getPresets().items || [];
+          var found = null;
+          for (var i = 0; i < allP.length; i++) {
+            if (allP[i] && allP[i].id === targetId) {
+              found = allP[i];
+              break;
+            }
+          }
+          if (!found) {
+            var missErr = new Error("Preset do Augustinus não encontrado.");
+            missErr.statusCode = 404;
+            throw missErr;
+          }
+          try {
+            return exportPresetToPremiere(found, ctx.body.queueInject !== false);
+          } catch (exErr) {
+            LOGGER.warn("Falha ao exportar preset para o Premiere: " + found.name, exErr.message);
+            if (!exErr.statusCode) exErr.statusCode = 400;
+            throw exErr;
+          }
+        },
+        "POST /api/macro/capture-layer": function (ctx) {
+          var mName = String(ctx.body.name || "").replace(/\0/g, "").trim();
+          if (!mName || mName.length > 80) {
+            var mnErr = new Error("Informe um nome válido para a macro (1 a 80 caracteres).");
+            mnErr.statusCode = 400;
+            throw mnErr;
+          }
+          var kind = String(ctx.body.kind || "mogrt_auto");
+          if (kind !== "mogrt_auto" && kind !== "mogrt" && kind !== "prproj") {
+            var kErr = new Error("Tipo de camada inválido (use 'mogrt_auto', 'mogrt' ou 'prproj').");
+            kErr.statusCode = 400;
+            throw kErr;
+          }
+          var ltAlign = String(ctx.body.align || "playhead");
+          var ltDurMode = String(ctx.body.durationMode || "original");
+          var ltScope = String(ctx.body.scope || "single");
+
+          function finalizeLayerMacro(layerSpec, extraResponse) {
+            var macroId = "macro-layer-" + Date.now();
+            var descText = layerSpec.kind === "mogrt"
+              ? "Insere arquivo .mogrt editável na timeline"
+              : "Recria camada exata via .prproj (Nest)";
+            var candidate = {
+              id: macroId,
+              name: mName,
+              description: descText,
+              targetMode: "layer_template",
+              layerTemplate: layerSpec,
+              steps: []
+            };
+            var mChk = core.validateMacro(candidate);
+            if (!mChk.ok) {
+              var mvErr = new Error(mChk.error);
+              mvErr.statusCode = 400;
+              throw mvErr;
+            }
+            var curM = STORAGE.getMacros();
+            var mItems = Array.isArray(curM.items) ? curM.items.slice() : [];
+            mItems.unshift(mChk.value);
+            STORAGE.saveMacros({ items: mItems });
+
+            var slotResult = { slotAssigned: false };
+            var assign = ctx.body.assignSlot;
+            if (assign && typeof assign === "object") {
+              var bIdx = Number(assign.bankIndex);
+              var sIdx = Number(assign.slotIndex);
+              var curSl = STORAGE.getSlots();
+              if (curSl && Array.isArray(curSl.banks) && !isNaN(bIdx) && !isNaN(sIdx) && curSl.banks[bIdx] && curSl.banks[bIdx].slots[sIdx]) {
+                var code = String(assign.code || "").trim().toUpperCase().slice(0, 4);
+                if (!code) {
+                  code = (core.suggestSlotCode ? core.suggestSlotCode(mName) : mName.replace(/[^a-zA-Z0-9]/g, "").toUpperCase().slice(0, 4)) || "TXT";
+                }
+                curSl.banks[bIdx].slots[sIdx] = {
+                  code: code,
+                  type: "MACRO",
+                  mediaType: "video",
+                  label: mName,
+                  targetId: macroId,
+                  bgImage: ""
+                };
+                var slChk = core.validateSlots(curSl);
+                if (slChk.ok) {
+                  STORAGE.saveSlots(slChk.value);
+                  slotResult = { slotAssigned: true, bankIndex: bIdx, slotIndex: sIdx, code: code };
+                }
+              }
+            }
+            notifyOverlay("RELOAD");
+            return Object.assign({ ok: true, macro: mChk.value, slotResult: slotResult }, extraResponse || {});
+          }
+
+          if (kind === "mogrt") {
+            var mgCheck = core.validateLocalFilePath(ctx.body.mogrtPath, { allowedExtensions: [".mogrt"] });
+            if (!mgCheck.ok) {
+              var mgErr = new Error(mgCheck.error);
+              mgErr.statusCode = 400;
+              throw mgErr;
+            }
+            var mgDur = Number(ctx.body.durationSec);
+            if (isNaN(mgDur) || !isFinite(mgDur) || mgDur <= 0) mgDur = 5;
+            return finalizeLayerMacro({
+              kind: "mogrt",
+              mogrtPath: mgCheck.path,
+              clipName: mName,
+              durationSec: mgDur,
+              durationMode: ltDurMode,
+              align: ltAlign,
+              scope: ltScope
+            });
+          }
+
+          if (!fs.existsSync(STORAGE.layerTemplatesDir)) {
+            fs.mkdirSync(STORAGE.layerTemplatesDir, { recursive: true });
+          }
+          var tplId = "tpl-" + Date.now();
+          var tplFile = tplId + ".prproj";
+          var tplSeqName = "_AugLayer_" + tplId;
+          var rawTempPath = path.join(STORAGE.layerTemplatesDir, "_tmp-raw-" + Date.now() + "-" + Math.floor(Math.random() * 10000) + ".prproj");
+
+          return evalHostFunction("captureLayerTemplate", {
+            templateId: tplId,
+            templateSeqName: tplSeqName,
+            outputPath: rawTempPath
+          }).then(function (hostRes) {
+            try {
+              if (!hostRes || !hostRes.ok) {
+                return hostRes || { ok: false, error: "Falha ao capturar camada no Premiere." };
+              }
+              var durSec = (hostRes.data && typeof hostRes.data.durationSec === "number" && hostRes.data.durationSec > 0)
+                ? hostRes.data.durationSec
+                : 5;
+              var rawBuf = fs.readFileSync(rawTempPath);
+              var extractOpts = {
+                name: mName,
+                templateSeqName: tplSeqName,
+                sequenceId: (hostRes.data && hostRes.data.sequenceId) || "",
+                trackIndex: (hostRes.data && typeof hostRes.data.trackIndex === "number") ? hostRes.data.trackIndex : -1,
+                startTicks: (hostRes.data && hostRes.data.startTicks) || "",
+                endTicks: (hostRes.data && hostRes.data.endTicks) || "",
+                clipName: (hostRes.data && hostRes.data.clipName) || mName
+              };
+
+              if (kind === "mogrt_auto") {
+                var built;
+                try {
+                  built = core.buildMogrtFromPrproj(rawBuf, extractOpts);
+                } catch (mgBuildErr) {
+                  return { ok: false, error: mgBuildErr.message || "Falha ao gerar arquivo .mogrt." };
+                }
+
+                var targetDir = resolveMogrtDir();
+                try {
+                  if (!fs.existsSync(targetDir)) fs.mkdirSync(targetDir, { recursive: true });
+                  // Quick writeability check via atomic temp write
+                  var probe = path.join(targetDir, ".aug_probe_" + Date.now());
+                  fs.writeFileSync(probe, "");
+                  fs.unlinkSync(probe);
+                } catch (_eDir) {
+                  targetDir = STORAGE.layerTemplatesDir;
+                  if (!fs.existsSync(targetDir)) fs.mkdirSync(targetDir, { recursive: true });
+                }
+
+                var savedMogrtPath = core.resolveUniqueFilePath(targetDir, built.safeBase, ".mogrt");
+                var mogrtTmp = savedMogrtPath + ".tmp." + process.pid;
+                fs.writeFileSync(mogrtTmp, built.mogrtBuffer);
+                fs.renameSync(mogrtTmp, savedMogrtPath);
+
+                var currentMogrtDir = resolveMogrtDir();
+                return finalizeLayerMacro({
+                  kind: "mogrt",
+                  mogrtPath: savedMogrtPath,
+                  clipName: (hostRes.data && hostRes.data.clipName) || mName,
+                  durationSec: durSec,
+                  durationMode: ltDurMode,
+                  align: ltAlign,
+                  scope: ltScope
+                }, {
+                  generatedMogrtPath: savedMogrtPath,
+                  mogrtDir: currentMogrtDir,
+                  mogrtFiles: scanMogrtFiles(currentMogrtDir)
+                });
+              }
+
+              // kind === "prproj" — clean isolated single-layer Nest .prproj
+              var iso;
+              try {
+                iso = core.buildIsolatedPrprojFromExport(rawBuf, extractOpts);
+              } catch (isoErr) {
+                return { ok: false, error: isoErr.message || "Falha ao isolar camada no .prproj." };
+              }
+              var outPath = path.join(STORAGE.layerTemplatesDir, tplFile);
+              var outTmp = outPath + ".tmp." + process.pid;
+              fs.writeFileSync(outTmp, iso.prprojBuffer);
+              fs.renameSync(outTmp, outPath);
+
+              return finalizeLayerMacro({
+                kind: "prproj",
+                templateFile: tplFile,
+                templateSeqName: tplSeqName,
+                clipName: (hostRes.data && hostRes.data.clipName) || mName,
+                durationSec: durSec,
+                durationMode: ltDurMode,
+                align: ltAlign,
+                scope: ltScope
+              });
+            } finally {
+              try {
+                if (fs.existsSync(rawTempPath)) fs.unlinkSync(rawTempPath);
+              } catch (_eCleanup) {}
+            }
+          });
         },
         "GET /api/keybinds": function () {
           return { ok: true, keybinds: STORAGE.getKeybinds() };
@@ -917,7 +1612,7 @@
               if (!mName && !dName) continue;
               var cParams = Array.isArray(c.params) ? c.params : [];
               var cleanParams = [];
-              for (var pi = 0; pi < cParams.length && pi < 250; pi++) {
+              for (var pi = 0; pi < cParams.length && pi < 1024; pi++) {
                 var p = cParams[pi];
                 if (!p || typeof p !== "object" || !p.name) continue;
                 var pName = String(p.name).replace(/\0/g, "").trim();
@@ -930,6 +1625,7 @@
                 if (typeof p.propIndex === "number" && Math.floor(p.propIndex) === p.propIndex && p.propIndex >= 0) {
                   entry.propIndex = p.propIndex;
                 }
+                if (typeof p.propCount === "number") entry.propCount = p.propCount;
                 cleanParams.push(entry);
               }
               cleanComps.push({
@@ -959,8 +1655,17 @@
             items.unshift(newPreset);
             STORAGE.savePresets({ items: items });
             var slotRes = maybeAssignSlot(newPreset);
+            var premiereExport = null;
+            if (ctx.body.saveTarget === "premiere") {
+              try {
+                premiereExport = exportPresetToPremiere(newPreset, true);
+              } catch (pxErr) {
+                LOGGER.warn("Falha ao exportar preset para o Premiere: " + newPreset.name, pxErr.message);
+                premiereExport = { ok: false, error: pxErr.message };
+              }
+            }
             notifyOverlay("RELOAD");
-            return { ok: true, preset: newPreset, slotResult: slotRes };
+            return { ok: true, preset: newPreset, slotResult: slotRes, premiereExport: premiereExport };
           }
 
           if (ctx.body.saveAsName && Array.isArray(ctx.body.components)) {
@@ -969,6 +1674,11 @@
 
           return evalHostFunction("captureClipPreset", ctx.body).then(function (res) {
             if (!res.ok) return res;
+            var unread = PRESET_CURVES.readCaptured(res.data.components);
+            if (unread.length) {
+              LOGGER.warn("Curvas que não deu para ler do clipe: " + unread.join("; "));
+              res.data.unsupportedProps = (res.data.unsupportedProps || []).concat(unread.map(function (n) { return n + " (curva)"; }));
+            }
             if (ctx.body.saveAsName) {
               return saveModularComponents(ctx.body.saveAsName, res.data.components || [], ctx.body.anchorMode || res.data.anchorMode || "anchor_in", res.data);
             }
@@ -986,9 +1696,20 @@
           var imported = core.parsePrfpset(xml);
           var current = STORAGE.getPresets();
           var items = Array.isArray(current.items) ? current.items.slice() : [];
+          // Reimportar o mesmo preset atualiza o existente; id igual com outro nome ganha id próprio
           for (var i = 0; i < imported.length; i++) {
-            items.unshift(imported[i]);
+            var incoming = imported[i];
+            items = items.filter(function (it) {
+              return !(it && it.id === incoming.id && it.name === incoming.name);
+            });
+            items.push(incoming);
           }
+          var importCheck = core.validatePresets({ items: items });
+          if (!importCheck.ok) return importCheck;
+          items = importCheck.value.items;
+          var addedItems = items.splice(items.length - imported.length, imported.length);
+          items = addedItems.reverse().concat(items);
+          imported = addedItems.slice().reverse();
           STORAGE.savePresets({ items: items });
           notifyOverlay("RELOAD");
           LOGGER.info("Importado .prfpset: " + imported.length + " preset(s)");
@@ -1016,12 +1737,12 @@
           if (type === "FX") {
             var fxTarget = ctx.body.matchName || ctx.body.targetId || "";
             var fxLabel = ctx.body.displayName || ctx.body.name || ctx.body.label || fxTarget;
-            return wrapApplyForUndo(evalHostFunction("applyEffect", {
+            return wrapApplyForUndo(function () { return evalHostFunction("applyEffect", {
               matchName: fxTarget,
               displayName: fxLabel,
               name: fxLabel,
               mediaType: ctx.body.mediaType || "video"
-            }));
+            }); });
           }
           if (type === "TRANS") {
             var cfgTr = STORAGE.getConfig();
@@ -1037,45 +1758,30 @@
             var pFound = null;
             var targetKey = ctx.body.targetId || ctx.body.id || "";
             var targetName = ctx.body.name || ctx.body.label || targetKey;
-            for (var pi = 0; pi < pCache.fullItems.length; pi++) {
-              if ((targetKey && pCache.fullItems[pi].id === targetKey) || (targetName && pCache.fullItems[pi].name === targetName)) {
-                pFound = pCache.fullItems[pi];
-                break;
-              }
-            }
+            pFound = findPresetByRef(pCache.fullItems, targetKey, targetName);
             if (!pFound) return { ok: false, error: "Preset do Premiere não encontrado." };
-            return wrapApplyForUndo(evalHostFunction("applyPreset", pFound));
+            var pPayload = Object.assign({}, slimPresetForHost(pFound), { bakeBezier: Boolean(STORAGE.getConfig() && STORAGE.getConfig().bakeBezier) });
+            return wrapApplyForUndo(function () { return evalHostFunction("applyPreset", pPayload); });
           }
           if (type === "PRESET") {
             var presetData = ctx.body.preset;
             var pFallbackName = ctx.body.name || ctx.body.label || "";
             if (!presetData && (ctx.body.targetId || pFallbackName)) {
-              var all = STORAGE.getPresets().items || [];
-              for (var i = 0; i < all.length; i++) {
-                if ((ctx.body.targetId && all[i].id === ctx.body.targetId) || (pFallbackName && all[i].name === pFallbackName)) {
-                  presetData = all[i];
-                  break;
-                }
-              }
+              presetData = findPresetByRef(STORAGE.getPresets().items, ctx.body.targetId, pFallbackName);
             }
             if (!presetData) return { ok: false, error: "Preset não encontrado." };
-            return wrapApplyForUndo(evalHostFunction("applyPreset", presetData));
+            var prPayload = Object.assign({}, slimPresetForHost(presetData), { bakeBezier: Boolean(STORAGE.getConfig() && STORAGE.getConfig().bakeBezier) });
+            return wrapApplyForUndo(function () { return evalHostFunction("applyPreset", prPayload); });
           }
           if (type === "MACRO") {
             var macroData = ctx.body.macro;
             var mFallbackName = ctx.body.name || ctx.body.label || "";
             if (!macroData && (ctx.body.targetId || mFallbackName)) {
-              var allM = STORAGE.getMacros().items || [];
-              for (var j = 0; j < allM.length; j++) {
-                if ((ctx.body.targetId && allM[j].id === ctx.body.targetId) || (mFallbackName && allM[j].name === mFallbackName)) {
-                  macroData = allM[j];
-                  break;
-                }
-              }
+              macroData = findPresetByRef(STORAGE.getMacros().items, ctx.body.targetId, mFallbackName);
             }
             if (!macroData) return { ok: false, error: "Macro não encontrada." };
             var hydratedMacro = hydrateMacroForHost(macroData);
-            return wrapApplyForUndo(evalHostFunction("runMacro", hydratedMacro));
+            return wrapApplyForUndo(function () { return runMacroOnHost(hydratedMacro); });
           }
           if (type === "HUB") {
             var cmds = HUB_BUS.listExternalCommands();
@@ -1089,19 +1795,50 @@
           }
           return { ok: false, error: "Tipo de ação inválido: " + String(type) };
         },
-        "POST /api/undo": function () {
+        "POST /api/undo/disarm": function () {
+          autoUndoStreak = 0;
+          hubUndoStack.length = 0;
+          undoArmedCount = 0;
+          notifyOverlay("DISARM_UNDO");
+          return { ok: true, autoUndoStreak: 0 };
+        },
+        "POST /api/undo": function () { return inHostQueue(function () {
+          var streakBefore = autoUndoStreak;
+          autoUndoStreak = Math.max(0, autoUndoStreak - 1);
+          var top = hubUndoStack.length > 0 ? hubUndoStack.pop() : null;
+          if (top && top.pluginId !== PLUGIN_ID) {
+            dispatchCepEvent("com.totustuusmariae.hub.undo.execute", {
+              pluginId: top.pluginId,
+              label: top.label
+            });
+            syncOverlayUndoArm();
+            LOGGER.info("Undo global delegado para " + top.pluginId + ": " + top.label);
+            return {
+              ok: true,
+              data: {
+                delegatedTo: top.pluginId,
+                undoneName: top.label,
+                remainingUndoCount: hubUndoStack.length
+              }
+            };
+          }
           return evalHostFunction("undoLastApply").then(function (res) {
             if (res && res.ok && res.data) {
-              undoArmedCount = Number(res.data.remainingUndoCount) || 0;
+              var hostRem = Number(res.data.remainingUndoCount) || 0;
+              undoArmedCount = Math.min(autoUndoStreak, Math.max(hostRem, hubUndoStack.length));
               var curCfg = STORAGE.getConfig() || {};
               notifyOverlay(undoArmedCount > 0 && curCfg.smartPremiereUndo !== false ? "ARM_UNDO" : "DISARM_UNDO");
             } else {
-              undoArmedCount = 0;
-              notifyOverlay("DISARM_UNDO");
+              if (res && res.retryable) {
+                // Nada foi desfeito (outra sequência aberta): a ação continua disponível
+                if (top) hubUndoStack.push(top);
+                autoUndoStreak = streakBefore;
+              }
+              syncOverlayUndoArm();
             }
             return res;
           });
-        },
+        }); },
         "POST /api/snapshot": function (ctx) {
           var cfg = STORAGE.getConfig().snapshot || {};
           var outputDir = String(ctx.body.outputDir !== undefined ? ctx.body.outputDir : (cfg.outputDir || "")).trim();
@@ -1212,6 +1949,32 @@
         window.__adobe_cep__.addEventListener("com.totustuusmariae.augustinus.slotsUpdated", function () {
           notifyOverlay("RELOAD");
         });
+        window.__adobe_cep__.addEventListener("com.totustuusmariae.hub.undo.armed", function (e) {
+          try {
+            var data = typeof e.data === "string" ? JSON.parse(e.data) : e.data;
+            if (!data || typeof data.pluginId !== "string") return;
+            var pid = data.pluginId.trim();
+            if (!pid || pid.length > 64 || !/^[a-z0-9._-]+$/i.test(pid)) return;
+            hubUndoStack.push({
+              pluginId: pid,
+              label: String(data.label || pid).slice(0, 80)
+            });
+            if (hubUndoStack.length > MAX_HUB_UNDO) hubUndoStack.shift();
+            autoUndoStreak = Math.min(MAX_HUB_UNDO, autoUndoStreak + 1);
+            syncOverlayUndoArm();
+          } catch (_ue) {}
+        });
+        window.__adobe_cep__.addEventListener("com.totustuusmariae.hub.undo.disarm", function (e) {
+          try {
+            var data = typeof e.data === "string" ? JSON.parse(e.data) : e.data;
+            if (!data || typeof data.pluginId !== "string") return;
+            if (hubUndoStack.length > 0 && hubUndoStack[hubUndoStack.length - 1].pluginId === data.pluginId) {
+              hubUndoStack.pop();
+            }
+            autoUndoStreak = Math.max(0, autoUndoStreak - 1);
+            syncOverlayUndoArm();
+          } catch (_ud) {}
+        });
         // Private CEP-local handshake so Window > Extensions panel receives runtime connection info without any open HTTP route
         window.__adobe_cep__.addEventListener(PLUGIN_ID + ".panel.hello", function () {
           if (runtimeInfo) {
@@ -1251,7 +2014,7 @@
       });
 
       window.addEventListener("beforeunload", function () {
-        stopOverlay();
+        shutdownOverlay();
         if (serverHandle) serverHandle.stop();
       });
     }

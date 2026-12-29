@@ -570,27 +570,87 @@
 
       <div id="pr-capture-drawer" class="p-drawer">
         <strong style="font-size:12px;">Capturar do Clipe Selecionado</strong>
+        <div class="p-chips" id="pr-capture-mode-tabs">
+          <button type="button" data-prmode="preset" class="mc-chip is-active">Preset de Efeitos</button>
+          <button type="button" data-prmode="layer" class="mc-chip">Macro de Camada Exata</button>
+        </div>
+
         <div class="p-grid-2">
-          <label class="p-label">Nome do novo preset<input id="pr-name" class="ttm-input" placeholder="Ex: Zoom Punch 118%" /></label>
-          <label class="p-label">Ancoragem de Keyframes<select id="pr-anchor" class="ttm-select">
+          <label class="p-label">Nome<input id="pr-name" class="ttm-input" placeholder="Ex: Zoom Punch 118%" /></label>
+          <label class="p-label" id="pr-anchor-wrap">Ancoragem de Keyframes<select id="pr-anchor" class="ttm-select">
             <option value="anchor_in">Ancorar no In</option>
             <option value="anchor_out">Ancorar no Out</option>
             <option value="scale">Escalar duração</option>
           </select></label>
         </div>
 
-        <button id="pr-inspect" type="button" class="mc-btn">Inspecionar Clipe Selecionado</button>
+        <div id="pr-effects-mode-box" style="display:flex;flex-direction:column;gap:8px;">
+          <label class="p-label">Onde salvar<select id="pr-save-target" class="ttm-select">
+            <option value="augustinus">Apenas no Augustinus</option>
+            <option value="premiere">Augustinus + Premiere Base (.prfpset)</option>
+          </select></label>
 
-        <div id="pr-modular-box" class="pr-mod-box">
-          <div class="p-row">
-            <span id="pr-mod-title" class="mc-sec-title">Itens encontrados na camada</span>
-            <div style="display:flex;gap:4px;flex-wrap:wrap;">
-              <button id="pr-sel-mod" type="button" class="mc-btn mc-btn-sm">Apenas modificados</button>
-              <button id="pr-sel-all" type="button" class="mc-btn mc-btn-sm">Marcar tudo</button>
-              <button id="pr-sel-none" type="button" class="mc-btn mc-btn-sm">Desmarcar tudo</button>
+          <button id="pr-inspect" type="button" class="mc-btn">Inspecionar Clipe Selecionado</button>
+
+          <div id="pr-modular-box" class="pr-mod-box">
+            <div class="p-row">
+              <span id="pr-mod-title" class="mc-sec-title">Itens encontrados na camada</span>
+              <div style="display:flex;gap:4px;flex-wrap:wrap;">
+                <button id="pr-sel-mod" type="button" class="mc-btn mc-btn-sm">Apenas modificados</button>
+                <button id="pr-sel-all" type="button" class="mc-btn mc-btn-sm">Marcar tudo</button>
+                <button id="pr-sel-none" type="button" class="mc-btn mc-btn-sm">Desmarcar tudo</button>
+              </div>
+            </div>
+            <div id="pr-modular-list" style="display:flex;flex-direction:column;gap:5px;max-height:220px;overflow-y:auto;"></div>
+          </div>
+        </div>
+
+        <div id="pr-layer-macro-box" style="display:none;flex-direction:column;gap:7px;padding:8px;border:1px solid var(--ttm-border-strong);border-radius:3px;background:rgba(6,8,12,0.82);">
+          <span class="mc-sec-title">Origem da Camada</span>
+          <div class="p-chips">
+            <button type="button" data-ltkind="mogrt_auto" class="mc-chip is-active">Criar .mogrt da camada (1 clique • editável)</button>
+            <button type="button" data-ltkind="mogrt" class="mc-chip">Usar .mogrt existente</button>
+            <button type="button" data-ltkind="prproj" class="mc-chip">Camada como Nest (.prproj)</button>
+          </div>
+          <div id="pr-lt-mogrt-auto-note" class="ttm-muted" style="font-size:10.5px;line-height:1.4;">
+            Captura o <strong>Texto/Graphic</strong> selecionado <strong>sem mexer na timeline</strong>, gera um arquivo <strong>.mogrt</strong> editável (sem Nest) na pasta padrão abaixo e já cria a Macro pronta para uso.
+          </div>
+          <div id="pr-lt-prproj-note" class="ttm-muted" style="display:none;font-size:10.5px;line-height:1.4;">
+            Salva uma cópia isolada da camada selecionada em <strong>.prproj</strong> (entra como Nest, ideal para clipes de vídeo/compostos) <strong>sem mexer na timeline</strong>.
+          </div>
+          <div id="pr-lt-mogrt-dir-row" style="display:flex;flex-direction:column;gap:6px;">
+            <span class="p-label" style="margin:0;">Pasta padrão de templates .mogrt</span>
+            <div style="display:flex;gap:6px;">
+              <input id="pr-mogrt-dir" class="ttm-input" placeholder="Pasta padrão do Premiere (Motion Graphics Templates)" />
+              <button id="pr-mogrt-browse-dir" type="button" class="ttm-btn" style="flex-shrink:0;"><span>Trocar Pasta</span></button>
             </div>
           </div>
-          <div id="pr-modular-list" style="display:flex;flex-direction:column;gap:5px;max-height:220px;overflow-y:auto;"></div>
+          <div id="pr-lt-mogrt-existing-box" style="display:none;flex-direction:column;gap:6px;">
+            <div class="p-row" style="gap:6px;">
+              <select id="pr-mogrt-select" class="ttm-select" style="flex:1;">
+                <option value="">Nenhum .mogrt encontrado nesta pasta</option>
+              </select>
+              <button id="pr-mogrt-refresh" type="button" class="mc-btn mc-btn-sm">Atualizar</button>
+            </div>
+            <span class="p-label" style="margin:0;">Arquivo .mogrt selecionado</span>
+            <div style="display:flex;gap:6px;">
+              <input id="pr-mogrt-path" class="ttm-input" placeholder="C:\caminho\meu-texto.mogrt" />
+              <button id="pr-mogrt-browse" type="button" class="ttm-btn" style="flex-shrink:0;"><span>Escolher Arquivo</span></button>
+            </div>
+            <span class="ttm-muted" style="font-size:10px;">Selecione um .mogrt já salvo no computador para inseri-lo editável direto na timeline (sem Nest).</span>
+          </div>
+          <div class="p-grid-2">
+            <label class="p-label">Posição na timeline<select id="pr-lt-align" class="ttm-select">
+              <option value="playhead">Na agulha (Playhead)</option>
+              <option value="clip_start">Início do clipe</option>
+              <option value="clip_end">Final do clipe</option>
+              <option value="cut_center">No corte (centralizado)</option>
+            </select></label>
+            <label class="p-label">Duração<select id="pr-lt-duration" class="ttm-select">
+              <option value="original">Original da camada</option>
+              <option value="clip">Mesma do clipe</option>
+            </select></label>
+          </div>
         </div>
 
         <label style="display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--ttm-text);cursor:pointer;">
@@ -604,6 +664,14 @@
         </div>
 
         <button id="pr-capture" type="button" class="ttm-btn ttm-btn-primary"><span>Capturar &amp; Salvar Preset</span></button>
+        <button id="pr-capture-layer-macro" type="button" class="ttm-btn ttm-btn-primary" style="display:none;"><span>Salvar Camada como Macro</span></button>
+      </div>
+
+      <div id="pr-pending-banner" class="p-drawer" style="border-color:var(--ttm-border-strong);background:var(--ttm-accent-soft);">
+        <div class="p-row" style="gap:6px;">
+          <span id="pr-pending-text" style="font-size:11px;color:var(--ttm-text);">0 preset(s) na fila para entrar no Premiere ao fechar.</span>
+          <button id="pr-open-export-dir" type="button" class="mc-btn mc-btn-sm">Abrir pasta .prfpset</button>
+        </div>
       </div>
 
       <div id="pr-import-drawer" class="p-drawer">
@@ -627,7 +695,7 @@
       <div class="p-row">
         <div style="display:flex;align-items:center;gap:6px;">
           <span class="mc-sec-title">Construtor de Macros</span>
-          <button id="mc-info-toggle" type="button" class="p-icon-btn" title="O que e uma Macro?" aria-label="Ajuda sobre macros">
+          <button id="mc-info-toggle" type="button" class="p-icon-btn" title="O que é uma Macro?" aria-label="Ajuda sobre macros">
             <svg class="p-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 4.9.8c0 1.7-2.4 2-2.4 3.7"/><path d="M12 17h.01"/></svg>
           </button>
         </div>
@@ -636,16 +704,16 @@
 
       <div id="mc-info-box" class="mc-intro">
         <svg class="mc-ico" style="color:var(--ttm-accent);margin-top:1px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M12 10v6"/><path d="M12 7.2h.01"/></svg>
-        <span><strong>O que e uma Macro?</strong> Ela junta varias acoes em um unico clique na timeline (efeitos, presets, transicoes, tamanho/opacidade, cor ou marcador), sem precisar digitar nomes tecnicos.</span>
+        <span><strong>O que é uma Macro?</strong> Ela junta várias ações em um único clique na timeline (efeitos, presets, transições, tamanho/opacidade, cor ou marcador), sem precisar digitar nomes técnicos.</span>
       </div>
 
       <div id="mc-tpl-drawer" class="p-drawer">
         <div class="mc-tpl-grid">
-          <button type="button" data-mctpl="zoom" class="mc-btn" style="justify-content:flex-start;">Zoom + Transicao</button>
+          <button type="button" data-mctpl="zoom" class="mc-btn" style="justify-content:flex-start;">Zoom + Transição</button>
           <button type="button" data-mctpl="adjBlur" class="mc-btn" style="justify-content:flex-start;">Camada de Ajuste + Blur</button>
           <button type="button" data-mctpl="look" class="mc-btn" style="justify-content:flex-start;">Look + Marcador</button>
-          <button type="button" data-mctpl="voice" class="mc-btn" style="justify-content:flex-start;">Voz Limpa (Audio)</button>
-          <button type="button" data-mctpl="blank" class="mc-btn" style="justify-content:flex-start;">Comecar do Zero</button>
+          <button type="button" data-mctpl="voice" class="mc-btn" style="justify-content:flex-start;">Voz Limpa (Áudio)</button>
+          <button type="button" data-mctpl="blank" class="mc-btn" style="justify-content:flex-start;">Começar do Zero</button>
         </div>
       </div>
 
@@ -669,7 +737,7 @@
                 <svg class="mc-ico" style="color:var(--ttm-accent);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="6" width="18" height="12" rx="1"/><path d="M8 6v12M16 6v12"/></svg>
                 <span>Direto no clipe</span>
               </span>
-              <span class="mc-target-desc">Video no video e audio no audio selecionado.</span>
+              <span class="mc-target-desc">Vídeo no vídeo e áudio no áudio selecionado.</span>
             </button>
             <button type="button" data-mctarget="adjustment" class="mc-target-opt">
               <span class="mc-target-head">
@@ -682,9 +750,9 @@
 
           <div id="mc-adj-box" class="mc-adj-box">
             <div style="display:flex;flex-direction:column;gap:4px;">
-              <span class="mc-sec-title">Duracao da Camada de Ajuste</span>
+              <span class="mc-sec-title">Duração da Camada de Ajuste</span>
               <div class="p-chips">
-                <button type="button" data-adj-dur="clip" class="mc-chip is-active">Mesma duracao do clipe</button>
+                <button type="button" data-adj-dur="clip" class="mc-chip is-active">Mesma duração do clipe</button>
                 <button type="button" data-adj-dur="fixed" class="mc-chip">Tempo fixo</button>
               </div>
               <div id="mc-adj-fixed-row" style="display:none;flex-direction:column;gap:5px;margin-top:2px;">
@@ -702,9 +770,9 @@
             </div>
 
             <div style="display:flex;flex-direction:column;gap:4px;">
-              <span class="mc-sec-title">Posicao na Timeline</span>
+              <span class="mc-sec-title">Posição na Timeline</span>
               <div class="p-chips">
-                <button type="button" data-adj-align="clip_start" class="mc-chip is-active">Inicio do clipe</button>
+                <button type="button" data-adj-align="clip_start" class="mc-chip is-active">Início do clipe</button>
                 <button type="button" data-adj-align="cut_center" class="mc-chip">No corte (centralizado)</button>
                 <button type="button" data-adj-align="clip_end" class="mc-chip">Final do clipe</button>
                 <button type="button" data-adj-align="playhead" class="mc-chip">Na agulha (Playhead)</button>
@@ -724,7 +792,7 @@
 
             <label style="display:flex;align-items:center;gap:6px;font-size:10.5px;color:var(--ttm-muted);cursor:pointer;">
               <input id="mc-adj-fallback" type="checkbox" />
-              <span>Se o projeto nao tiver Camada de Ajuste, aplicar direto no clipe</span>
+              <span>Se o projeto não tiver Camada de Ajuste, aplicar direto no clipe</span>
             </label>
 
             <button id="mc-tpl-prproj-toggle" type="button" class="p-toggle-link">
@@ -732,9 +800,9 @@
               <svg class="p-ico-sm p-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
             </button>
             <div id="mc-tpl-prproj-drawer" class="mc-adj-note" style="display:none;">
-              <strong>Como funciona:</strong> o Augustinus procura uma Camada de Ajuste ja existente no projeto (EN/PT-BR/ES/FR/DE). Se nao achar, tenta importar o seu <em>.prproj modelo</em> na pasta <strong>_Augustinus</strong>.
+              <strong>Como funciona:</strong> o Augustinus procura uma Camada de Ajuste já existente no projeto (EN/PT-BR/ES/FR/DE). Se não achar, tenta importar o seu <em>.prproj modelo</em> na pasta <strong>_Augustinus</strong>.
               <div class="p-row" style="margin-top:6px;">
-                <span id="mc-tpl-status" class="ttm-mono" style="font-size:10px;color:var(--ttm-muted);">Modelo .prproj: nao definido</span>
+                <span id="mc-tpl-status" class="ttm-mono" style="font-size:10px;color:var(--ttm-muted);">Modelo .prproj: não definido</span>
                 <button id="mc-adj-browse-tpl" type="button" class="mc-btn mc-btn-sm">Procurar .prproj modelo</button>
               </div>
             </div>
@@ -749,7 +817,7 @@
                 <svg class="mc-ico" style="color:var(--ttm-accent);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z"/></svg>
                 <span>Efeito</span>
               </span>
-              <span class="mc-palette-desc">Video ou audio</span>
+              <span class="mc-palette-desc">Vídeo ou áudio</span>
             </button>
             <button type="button" data-mcadd="preset" class="mc-palette-btn">
               <span class="mc-palette-head">
@@ -761,9 +829,9 @@
             <button type="button" data-mcadd="transition" class="mc-palette-btn">
               <span class="mc-palette-head">
                 <svg class="mc-ico" style="color:var(--ttm-accent);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 7h6l4 10h6"/><path d="M17 14l3 3-3 3"/><path d="M4 17h4"/></svg>
-                <span>Transicao</span>
+                <span>Transição</span>
               </span>
-              <span class="mc-palette-desc">Inicio, fim ou ambos</span>
+              <span class="mc-palette-desc">Início, fim ou ambos</span>
             </button>
             <button type="button" data-mcadd="motion" class="mc-palette-btn">
               <span class="mc-palette-head">
@@ -784,7 +852,7 @@
                 <svg class="mc-ico" style="color:var(--ttm-accent);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 4v17"/><path d="M5 5h12l-2 4 2 4H5"/></svg>
                 <span>Marcador</span>
               </span>
-              <span class="mc-palette-desc">Anotacao no alvo</span>
+              <span class="mc-palette-desc">Anotação no alvo</span>
             </button>
           </div>
         </div>
@@ -999,6 +1067,10 @@
             <input id="cfg-smart-undo" type="checkbox" checked style="margin-top:2px;" />
             <span><strong>Ctrl+Z inteligente após aplicar preset/macro</strong><br/><span class="ttm-muted" style="font-size:10.5px;">Tira snapshot antes de aplicar e desarma sozinho se você editar no Premiere.</span></span>
           </label>
+          <label style="display:flex;align-items:flex-start;gap:8px;font-size:11.5px;cursor:pointer;padding-top:6px;border-top:1px solid var(--ttm-border-soft);">
+            <input id="cfg-bake-bezier" type="checkbox" style="margin-top:2px;" />
+            <span><strong>Curva por keyframes (um por quadro)</strong><br/><span class="ttm-muted" style="font-size:10.5px;">Desligado (padrão): o Motor TTM grava a curva nativa do preset, só com os keyframes dele. Ligue apenas se o motor não estiver instalado: a curva fica igual, mas com um keyframe por quadro.</span></span>
+          </label>
         </div>
       </div>
 
@@ -1037,8 +1109,12 @@
     </section>
   </div>
 
-  <!-- Context menu for occupied slots -->
+  <!-- Context menu for slots -->
   <div id="sl-ctx-menu" class="p-ctx-menu" role="menu">
+    <button id="sl-ctx-edit" type="button" class="p-ctx-item" role="menuitem">
+      <svg class="p-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
+      <span>Editar</span>
+    </button>
     <button id="sl-ctx-move" type="button" class="p-ctx-item" role="menuitem">
       <svg class="p-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
       <span>Mover para outro slot...</span>

@@ -6,7 +6,7 @@ var os = require("os");
 var cp = require("child_process");
 
 var ROOT = path.resolve(__dirname, "..");
-var IGNORE_DIRS = { ".git": true, ".cache": true, "dist": true, "node_modules": true };
+var IGNORE_DIRS = { ".git": true, ".cache": true, "dist": true, "node_modules": true, "worktrees": true }; // worktrees = cópias do projeto abertas por outros chats (.claude/worktrees)
 var TEXT_EXT = { ".js": true, ".jsx": true, ".cs": true, ".json": true, ".xml": true, ".html": true, ".css": true, ".md": true, ".ps1": true };
 
 function escapeRegex(s) {
@@ -169,6 +169,9 @@ if (fs.existsSync(pproJsxPath)) {
   if (pproTxt.indexOf("undoLastApply: undoLastApply") === -1 || pproTxt.indexOf("applyUndoStack") === -1) {
     failures.push("Premiere undo regression: PPRO.jsx must keep applyUndoStack and export undoLastApply");
   }
+  if (pproTxt.indexOf("captureLayerTemplate: captureLayerTemplate") === -1 || pproTxt.indexOf("importMGT") === -1) {
+    failures.push("Layer template regression: PPRO.jsx must export captureLayerTemplate and support importMGT");
+  }
 }
 
 var baseCssPath = path.join(ROOT, "packages", "theme-engine", "base.css");
@@ -222,6 +225,135 @@ if (fs.existsSync(overlayCsPath)) {
   if (overlayCsTxt.indexOf("DwmSetWindowAttribute") === -1 || overlayCsTxt.indexOf("DestroyIcon") === -1 || overlayCsTxt.indexOf("setWindowTheme") === -1) {
     failures.push("Window theme/icon regression: OverlayHost.cs must keep DwmSetWindowAttribute, DestroyIcon, and setWindowTheme");
   }
+  if (overlayCsTxt.indexOf("PremierePresetFlusher") === -1 || overlayCsTxt.indexOf("DtdProcessing.Prohibit") === -1 || overlayCsTxt.indexOf('action == "openFolder"') === -1) {
+    failures.push("Premiere base export regression: OverlayHost.cs must keep PremierePresetFlusher (with DtdProcessing.Prohibit) and openFolder");
+  }
+  if (overlayCsTxt.indexOf('msg.ContainsKey("initialDir")') === -1) {
+    failures.push("File dialog regression: OverlayHost.cs browseFolder/browseFile must support initialDir");
+  }
+  if (overlayCsTxt.indexOf("0xBB") === -1 || overlayCsTxt.indexOf("0xBD") === -1) {
+    failures.push("Undo nav key regression: OverlayHost.cs IsPlaybackOrNavKey must keep 0xBB/0xBD zoom keys safe");
+  }
+  if (overlayCsTxt.indexOf("WM_LBUTTONDOWN") === -1 || overlayCsTxt.indexOf("NotifyUndoDisarmAsync") === -1) {
+    failures.push("Smart Undo mouse disarm regression: OverlayHost.cs must disarm on WM_LBUTTONDOWN via NotifyUndoDisarmAsync");
+  }
+}
+
+// Correções de 28/12/2026: cada linha trava um bug que já aconteceu
+function auditText(rel) {
+  return fs.readFileSync(path.join(ROOT, rel), "utf8");
+}
+function auditNeeds(rel, needles, why) {
+  var txt = auditText(rel);
+  needles.forEach(function (n) {
+    if (txt.indexOf(n) === -1) failures.push(why + " (" + rel + " sem '" + n + "')");
+  });
+}
+function auditForbids(rel, needle, why) {
+  if (auditText(rel).indexOf(needle) !== -1) failures.push(why + " (" + rel + " contém '" + needle + "')");
+}
+auditNeeds("plugins/augustinus/client/bg/app.js", ["shutdownOverlay();", "detached: true", "detachOverlay(\"RESTART\")"],
+  "Fila de presets: fechar o Premiere não pode matar o overlay antes de ele gravar");
+auditNeeds("packages/overlay-host/src/OverlayHost.cs", ["SkipPresetFlush", "FlushAfterPremiereCloses", "remaining.AddRange"],
+  "Fila de presets: o que não foi gravado precisa continuar na fila");
+auditNeeds("plugins/augustinus/host/PPRO.jsx", ["restoreParamFromSnapshot(", "findUndoSequenceMismatch(", "readKeyInterpolations("],
+  "Ctrl+Z do Augustinus precisa preservar a suavização e a sequência");
+auditNeeds("plugins/aquinas/host/PPRO.jsx", ["appliedOps", "retryable: true"], "Ctrl+Z do Aquinas não pode perder a ação");
+auditForbids("plugins/caecilia/client/panel/app.js", "window.prompt", "window.prompt trava o painel CEP");
+auditNeeds("packages/theme-engine/base.css", ["@font-face", "fonts/Poppins-Regular.ttf"], "Poppins precisa ir dentro do plugin");
+["client/panel/app.js", "client/panel/index.html", "lib/ai-advisor.js", "lib/local-library.js", "lib/media-providers.js", "lib/caecilia-store.js"].forEach(function (f) {
+  auditForbids("plugins/caecilia/" + f, "gemini-2.5-flash", "Modelo do Gemini desligado pelo Google");
+});
+
+// Versão única por plugin e SHA-256 iguais em dist/, catálogo e instalador
+(function auditReleaseConsistency() {
+  var crypto = require("crypto");
+  ["augustinus", "aquinas", "caecilia"].forEach(function (slug) {
+    var manifest = JSON.parse(auditText("plugins/" + slug + "/hub.manifest.json"));
+    (auditText("plugins/" + slug + "/CSXS/manifest.xml").match(/(?:ExtensionBundleVersion|<Extension Id="[^"]+" Version)="[^"]+"/g) || []).forEach(function (m) {
+      if (m.indexOf("=\"" + manifest.version + "\"") === -1) failures.push("Versão divergente em " + slug + "/CSXS/manifest.xml: " + m);
+    });
+    ["hub/catalog.json", "hub/catalog.example.json"].forEach(function (rel) {
+      var entry = JSON.parse(auditText(rel)).plugins.filter(function (p) { return p.id === manifest.id; })[0];
+      if (!entry || entry.version !== manifest.version || entry.fileName !== manifest.id + "-" + manifest.version + ".zip") {
+        failures.push("Catálogo desatualizado para " + slug + " em " + rel + ": rode npm.cmd run prepare:release");
+        return;
+      }
+      var zip = path.join(ROOT, "dist", entry.fileName);
+      if (fs.existsSync(zip) && crypto.createHash("sha256").update(fs.readFileSync(zip)).digest("hex") !== entry.sha256) {
+        failures.push("SHA-256 de dist/" + entry.fileName + " não bate com " + rel + ": rode npm.cmd run prepare:release");
+      }
+      if (slug === "augustinus") {
+        auditNeeds("scripts/instalar-release.ps1", ["$ExpectedSha256 = \"" + entry.sha256 + "\"", "$PluginVersion = \"" + entry.version + "\""],
+          "Instalador precisa do mesmo SHA-256 e versão do catálogo");
+      }
+    });
+  });
+})();
+
+// Permanent user-data protection guards (prevents test leaks into real AppData/Documents)
+var storageAuditPath = path.join(ROOT, "packages", "core-bridge", "storage.js");
+if (fs.existsSync(storageAuditPath)) {
+  var stAuditTxt = fs.readFileSync(storageAuditPath, "utf8");
+  if (stAuditTxt.indexOf("assertSafeTestRoot") === -1 || stAuditTxt.indexOf("FATAL TEST ISOLATION GUARD") === -1) {
+    failures.push("User-data guard regression: storage.js must enforce assertSafeTestRoot during tests");
+  }
+  if (stAuditTxt.indexOf(".backups") === -1 || stAuditTxt.indexOf("createSafeJsonIo") === -1) {
+    failures.push("User-data backup regression: storage.js must read/write through safe-json.js with .backups");
+  }
+}
+
+var augBgAuditPath = path.join(ROOT, "plugins", "augustinus", "client", "bg", "app.js");
+if (fs.existsSync(augBgAuditPath)) {
+  var bgAuditTxt = fs.readFileSync(augBgAuditPath, "utf8");
+  if (bgAuditTxt.indexOf("getPremiereDocsBase") === -1 || bgAuditTxt.indexOf("TTM_TEST_HOME_DIR") === -1) {
+    failures.push("Test isolation regression: augustinus/bg/app.js must route Premiere docs lookup through getPremiereDocsBase()");
+  }
+  if (bgAuditTxt.indexOf("POST /api/mogrt/dir") === -1 || bgAuditTxt.indexOf("GET /api/mogrt/list") === -1) {
+    failures.push("MOGRT picker regression: augustinus/bg/app.js must expose /api/mogrt/dir and /api/mogrt/list");
+  }
+  if (bgAuditTxt.indexOf("buildMogrtFromPrproj") === -1 || bgAuditTxt.indexOf("mogrt_auto") === -1) {
+    failures.push("MOGRT auto-create regression: augustinus/bg/app.js must support kind='mogrt_auto' using buildMogrtFromPrproj");
+  }
+  if (bgAuditTxt.indexOf("POST /api/undo/disarm") === -1 || bgAuditTxt.indexOf("autoUndoStreak") === -1) {
+    failures.push("Smart Undo streak regression: augustinus/bg/app.js must expose POST /api/undo/disarm and track autoUndoStreak");
+  }
+}
+
+var mogrtWriterAuditPath = path.join(ROOT, "packages", "core-bridge", "mogrt-writer.js");
+if (!fs.existsSync(mogrtWriterAuditPath)) {
+  failures.push("MOGRT writer regression: packages/core-bridge/mogrt-writer.js is missing");
+}
+
+var pproAuditPath = path.join(ROOT, "plugins", "augustinus", "host", "PPRO.jsx");
+if (fs.existsSync(pproAuditPath)) {
+  var pproTxt = fs.readFileSync(pproAuditPath, "utf8");
+  var capStart = pproTxt.indexOf("function captureLayerTemplate(");
+  if (capStart !== -1) {
+    var capSlice = pproTxt.slice(capStart, capStart + 4000);
+    var nextFn = capSlice.indexOf("\n    function ", 20);
+    if (nextFn !== -1) capSlice = capSlice.slice(0, nextFn);
+    var capCodeOnly = capSlice.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+    if (capCodeOnly.indexOf(".clone(") !== -1 || capCodeOnly.indexOf(".remove(") !== -1 || capCodeOnly.indexOf("deleteSequence") !== -1) {
+      failures.push("Timeline safety regression: PPRO.jsx captureLayerTemplate() must be read-only (no seq.clone(), clip.remove(), or deleteSequence())");
+    }
+  }
+  if (pproTxt.indexOf("spec.propCount === pCount") === -1 || pproTxt.indexOf("NEED_ADJUSTMENT_LAYER") === -1 || pproTxt.indexOf("findAddedComponent") === -1 || pproTxt.indexOf("completePendingParams: completePendingParams") === -1 || pproTxt.indexOf("findKeyTime(") === -1 || pproTxt.indexOf("setInterpolationTypeAtKey") === -1) {
+    failures.push("Duplicate effect / Bezier regression: PPRO.jsx must keep findAddedComponent, completePendingParams, findKeyTime and setInterpolationTypeAtKey");
+  }
+  if (pproTxt.indexOf("evalPremiereBezierSegment") === -1) {
+    failures.push("Bezier bake regression: PPRO.jsx must include evalPremiereBezierSegment for opt-in curve fidelity");
+  }
+}
+
+var testsDirAudit = path.join(ROOT, "tests");
+if (fs.existsSync(testsDirAudit)) {
+  fs.readdirSync(testsDirAudit).filter(function (f) { return f.endsWith(".test.js"); }).forEach(function (tf) {
+    var txt = fs.readFileSync(path.join(testsDirAudit, tf), "utf8");
+    if (/Object\.create\s*\(\s*process\s*\)/.test(txt)) {
+      failures.push("Test isolation violation: tests/" + tf + " uses Object.create(process) which does NOT isolate real process.env for require()d modules");
+    }
+  });
 }
 
 var labelColorsPath = path.join(ROOT, "packages", "core-bridge", "label-colors.js");
@@ -252,6 +384,12 @@ if (fs.existsSync(panelHtmlPath)) {
   }
   if (panelHtmlTxt.indexOf("> .p-acc-head .p-chev") === -1 || panelHtmlTxt.indexOf('id="sl-ctx-menu"') === -1) {
     failures.push("Panel UX regression: panel/index.html must scope accordion chevron selector and include #sl-ctx-menu");
+  }
+  if (panelHtmlTxt.indexOf('data-ltkind="mogrt_auto"') === -1) {
+    failures.push("MOGRT auto-create UI regression: panel/index.html must include data-ltkind='mogrt_auto' as primary option");
+  }
+  if (panelHtmlTxt.indexOf('id="cfg-bake-bezier"') === -1) {
+    failures.push("Bezier bake UI regression: panel/index.html must include #cfg-bake-bezier toggle");
   }
 }
 
@@ -359,6 +497,9 @@ if (fs.existsSync(aquinasCssPath)) {
   if (/backdrop-filter/i.test(aqCssTxt)) {
     failures.push("GPU perf regression: aquinas/panel.css must not use backdrop-filter inside Premiere Pro");
   }
+  if (aqCssTxt.indexOf(".aq-acc-card.is-open > .aq-acc-head .aq-chev") === -1) {
+    failures.push("Clean UI regression: aquinas/panel.css must use direct-child selector .aq-acc-card.is-open > .aq-acc-head .aq-chev");
+  }
 }
 
 var aquinasHtmlPath = path.join(ROOT, "plugins", "aquinas", "client", "panel", "index.html");
@@ -390,6 +531,26 @@ if (fs.existsSync(aquinasPanelJsPath)) {
   if (aqPanelTxt.indexOf('addEventListener("blur"') === -1) {
     failures.push("Preview focus regression: aquinas/panel/app.js must stop preview on window blur");
   }
+  if (aqPanelTxt.indexOf("function drawDualGraph(") === -1 || aqPanelTxt.indexOf("native_hold") === -1) {
+    failures.push("Dual/Native regression: aquinas/panel/app.js must keep drawDualGraph and native_hold");
+  }
+  if (aqPanelTxt.indexOf("function exitNativeHoldIfNeeded(") === -1 || aqPanelTxt.indexOf("function isHoldModeActive(") === -1) {
+    failures.push("Hold-trap regression: aquinas/panel/app.js must implement exitNativeHoldIfNeeded and isHoldModeActive");
+  }
+  if (aqPanelTxt.indexOf("readLiveAnchorValues") === -1 || aqPanelTxt.indexOf("com.totustuusmariae.hub.undo.armed") === -1) {
+    failures.push("Live-value/Undo regression: aquinas/panel/app.js must readLiveAnchorValues and arm com.totustuusmariae.hub.undo.armed");
+  }
+  if (aqPanelTxt.indexOf("startTickExact") === -1 || aqPanelTxt.indexOf("bestEndDiff") === -1) {
+    failures.push("Span matching regression: aquinas/panel/app.js must match exact ticks / closest end key (never first key inside 0.06s)");
+  }
+}
+
+var aquinasPrfpsetExpPath = path.join(ROOT, "plugins", "aquinas", "lib", "prfpset-exporter.js");
+if (fs.existsSync(aquinasPrfpsetExpPath)) {
+  var aqExpTxt = fs.readFileSync(aquinasPrfpsetExpPath, "utf8");
+  if (aqExpTxt.indexOf("function escapeXml(") === -1 || aqExpTxt.indexOf("function buildNativePrfpsetXml(") === -1) {
+    failures.push("Security regression: aquinas/prfpset-exporter.js must keep escapeXml and buildNativePrfpsetXml");
+  }
 }
 
 var aquinasCurvePath = path.join(ROOT, "plugins", "aquinas", "client", "shared", "curve-engine.js");
@@ -409,6 +570,31 @@ if (fs.existsSync(aquinasStorePath)) {
   if (aqStoreTxt.indexOf("function assignPresetToAugustinusSlot(") === -1) {
     failures.push("Cross-plugin slot regression: aquinas-store.js must export assignPresetToAugustinusSlot");
   }
+  if (aqStoreTxt.indexOf("function pushUndoEntry(") === -1 || aqStoreTxt.indexOf("function popUndoEntry(") === -1 || aqStoreTxt.indexOf("function renameCustomPreset(") === -1) {
+    failures.push("Aquinas store regression: aquinas-store.js must export pushUndoEntry, popUndoEntry, and renameCustomPreset");
+  }
+}
+
+var aquinasPanelHtmlPath = path.join(ROOT, "plugins", "aquinas", "client", "panel", "index.html");
+if (fs.existsSync(aquinasPanelHtmlPath)) {
+  var aqHtmlTxt = fs.readFileSync(aquinasPanelHtmlPath, "utf8");
+  if (/<label class="aq-field">[^<\n]*<span/.test(aqHtmlTxt)) {
+    failures.push("UI flex-column label regression: aquinas/panel/index.html must wrap inline label spans inside .aq-field-head");
+  }
+  if (aqHtmlTxt.indexOf('id="btn-quick-save-preset"') === -1) {
+    failures.push("Aquinas UX regression: index.html must keep #btn-quick-save-preset quick save button");
+  }
+  if (!/data-cat="ALL"[\s\S]{0,120}data-cat="CUSTOM"/.test(aqHtmlTxt)) {
+    failures.push("Aquinas filter order regression: data-cat='CUSTOM' must appear immediately after data-cat='ALL'");
+  }
+}
+
+var aquinasPanelJsAuditPath = path.join(ROOT, "plugins", "aquinas", "client", "panel", "app.js");
+if (fs.existsSync(aquinasPanelJsAuditPath)) {
+  var aqPjsTxt = fs.readFileSync(aquinasPanelJsAuditPath, "utf8");
+  if (/<label class=\\"aq-field\\">[^<\n]*\(<span/.test(aqPjsTxt)) {
+    failures.push("UI flex-column label regression: aquinas/panel/app.js must wrap inline label spans inside .aq-field-head");
+  }
 }
 
 var augBgPathForSlots = path.join(ROOT, "plugins", "augustinus", "client", "bg", "app.js");
@@ -416,6 +602,9 @@ if (fs.existsSync(augBgPathForSlots)) {
   var augBgSlotsTxt = fs.readFileSync(augBgPathForSlots, "utf8");
   if (augBgSlotsTxt.indexOf("com.totustuusmariae.augustinus.slotsUpdated") === -1) {
     failures.push("Cross-plugin sync regression: augustinus/bg/app.js must listen for slotsUpdated");
+  }
+  if (augBgSlotsTxt.indexOf("com.totustuusmariae.hub.undo.armed") === -1 || augBgSlotsTxt.indexOf("com.totustuusmariae.hub.undo.execute") === -1) {
+    failures.push("HUB Undo regression: augustinus/bg/app.js must orchestrate hub.undo.armed and hub.undo.execute");
   }
 }
 
@@ -430,6 +619,15 @@ if (fs.existsSync(aquinasJsxPath)) {
   }
   if (aqJsxTxt.indexOf("seenBlendMode") === -1) {
     failures.push("Opacity regression: aquinas/PPRO.jsx must skip the 2nd duplicate Blend Mode on AE.ADBE Opacity");
+  }
+  if (aqJsxTxt.indexOf("nativeVariant") === -1) {
+    failures.push("Native 2kf regression: aquinas/PPRO.jsx must support nativeVariant (0/4/5)");
+  }
+  if (aqJsxTxt.indexOf("function readLiveAnchorValues(") === -1 || aqJsxTxt.indexOf("function undoLastApply(") === -1) {
+    failures.push("Live-value/Undo regression: aquinas/PPRO.jsx must export readLiveAnchorValues and undoLastApply");
+  }
+  if (aqJsxTxt.indexOf("$._TTM_AQUINAS_UNDO_STACK") === -1 || aqJsxTxt.indexOf("fallbackEntry") === -1) {
+    failures.push("Global undo persistence regression: aquinas/PPRO.jsx must persist $._TTM_AQUINAS_UNDO_STACK and support fallbackEntry");
   }
 }
 
@@ -540,6 +738,18 @@ if (fs.existsSync(caeciliaAiPath)) {
   if (ccAiTxt.indexOf("validateLocalFilePath") === -1) {
     failures.push("Path validation regression: caecilia/ai-advisor.js must validate framePaths with validateLocalFilePath");
   }
+}
+
+var augHostTxt = fs.readFileSync(path.join(ROOT, "plugins", "augustinus", "host", "PPRO.jsx"), "utf8");
+if (/get(Audio(Effect|Transition)|VideoTransition)ByName\([^()]*,/.test(augHostTxt)) {
+  failures.push("QE regression: audio effect and transition lookups accept ONE argument only");
+}
+if ((augHostTxt.match(/\.overwriteClip\(/g) || []).length !== 1 || augHostTxt.indexOf("reserveItemDuration") === -1) {
+  failures.push("Layer regression: augustinus/PPRO.jsx must insert layers only through overwriteWithLabel + reserveItemDuration");
+}
+var caeHostTxt = fs.readFileSync(path.join(ROOT, "plugins", "caecilia", "host", "PPRO.jsx"), "utf8");
+if (caeHostTxt.indexOf("getItemDurationSec(importedItem)") === -1) {
+  failures.push("Timeline safety regression: caecilia/PPRO.jsx must reserve the real media duration");
 }
 
 // CEP 12 --mixed-context UMD regression check (globals MUST attach even when module.exports exists)

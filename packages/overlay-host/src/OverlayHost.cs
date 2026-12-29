@@ -6,10 +6,12 @@ using System.IO;
 using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
+using System.Xml;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
@@ -30,6 +32,9 @@ namespace TotusTuusMariae.OverlayHost
         public bool startVisible { get; set; }
         public bool keepManagerOnTop { get; set; }
         public bool smartPremiereUndo { get; set; }
+        public string pendingPremiereQueuePath { get; set; }
+        public string premierePresetsPath { get; set; }
+        public string premiereProcessName { get; set; }
         public Dictionary<string, object> keybinds { get; set; }
 
         public StartupConfig()
@@ -64,6 +69,8 @@ namespace TotusTuusMariae.OverlayHost
         public const int WH_MOUSE_LL = 14;
         public const int WM_KEYDOWN = 0x0100;
         public const int WM_SYSKEYDOWN = 0x0104;
+        public const int WM_LBUTTONDOWN = 0x0201;
+        public const int WM_RBUTTONDOWN = 0x0204;
         public const int WM_MBUTTONDOWN = 0x0207;
         public const int WM_MOUSEWHEEL = 0x020A;
         public const int WM_XBUTTONDOWN = 0x020B;
@@ -631,9 +638,22 @@ namespace TotusTuusMariae.OverlayHost
                     }
                     if (action == "browseFolder")
                     {
+                        string desc = msg.ContainsKey("description") ? Convert.ToString(msg["description"]) : "Selecione a pasta para salvar os snapshots";
+                        string initDir = msg.ContainsKey("initialDir") ? Convert.ToString(msg["initialDir"]) : "";
                         using (FolderBrowserDialog dlg = new FolderBrowserDialog())
                         {
-                            dlg.Description = "Selecione a pasta para salvar os snapshots";
+                            dlg.Description = string.IsNullOrWhiteSpace(desc) ? "Selecione uma pasta" : desc;
+                            if (!string.IsNullOrWhiteSpace(initDir)
+                                && initDir.IndexOf('\0') == -1
+                                && initDir.IndexOf("..", StringComparison.Ordinal) == -1
+                                && initDir.IndexOf("://", StringComparison.Ordinal) == -1
+                                && !initDir.StartsWith("\\\\", StringComparison.Ordinal)
+                                && !initDir.StartsWith("//", StringComparison.Ordinal)
+                                && !initDir.StartsWith("-", StringComparison.Ordinal)
+                                && Directory.Exists(initDir))
+                            {
+                                dlg.SelectedPath = initDir;
+                            }
                             DialogResult r = dlg.ShowDialog(this);
                             string selected = r == DialogResult.OK ? dlg.SelectedPath : "";
                             SendReply(id, 200, _json.Serialize(new Dictionary<string, object> { { "ok", true }, { "path", selected } }));
@@ -643,13 +663,72 @@ namespace TotusTuusMariae.OverlayHost
                     if (action == "browseFile")
                     {
                         string filter = msg.ContainsKey("filter") ? Convert.ToString(msg["filter"]) : "Premiere Preset (*.prfpset)|*.prfpset|Todos (*.*)|*.*";
+                        string initDir = msg.ContainsKey("initialDir") ? Convert.ToString(msg["initialDir"]) : "";
                         using (OpenFileDialog dlg = new OpenFileDialog())
                         {
                             dlg.Filter = filter;
+                            if (!string.IsNullOrWhiteSpace(initDir)
+                                && initDir.IndexOf('\0') == -1
+                                && initDir.IndexOf("..", StringComparison.Ordinal) == -1
+                                && initDir.IndexOf("://", StringComparison.Ordinal) == -1
+                                && !initDir.StartsWith("\\\\", StringComparison.Ordinal)
+                                && !initDir.StartsWith("//", StringComparison.Ordinal)
+                                && !initDir.StartsWith("-", StringComparison.Ordinal)
+                                && Directory.Exists(initDir))
+                            {
+                                dlg.InitialDirectory = initDir;
+                            }
                             DialogResult r = dlg.ShowDialog(this);
                             string selected = r == DialogResult.OK ? dlg.FileName : "";
                             SendReply(id, 200, _json.Serialize(new Dictionary<string, object> { { "ok", true }, { "path", selected } }));
                         }
+                        return;
+                    }
+                    if (action == "openFolder")
+                    {
+                        string target = msg.ContainsKey("path") ? Convert.ToString(msg["path"]) : "";
+                        bool opened = false;
+                        string errText = "";
+                        if (!string.IsNullOrWhiteSpace(target)
+                            && target.IndexOf('\0') == -1
+                            && target.IndexOf("..", StringComparison.Ordinal) == -1
+                            && target.IndexOf("://", StringComparison.Ordinal) == -1
+                            && !target.StartsWith("\\\\", StringComparison.Ordinal)
+                            && !target.StartsWith("//", StringComparison.Ordinal)
+                            && !target.StartsWith("-", StringComparison.Ordinal))
+                        {
+                            try
+                            {
+                                string full = Path.GetFullPath(target);
+                                if (File.Exists(full))
+                                {
+                                    ProcessStartInfo psi = new ProcessStartInfo("explorer.exe", "/select,\"" + full + "\"");
+                                    psi.UseShellExecute = false;
+                                    Process.Start(psi);
+                                    opened = true;
+                                }
+                                else if (Directory.Exists(full))
+                                {
+                                    ProcessStartInfo psi = new ProcessStartInfo("explorer.exe", "\"" + full + "\"");
+                                    psi.UseShellExecute = false;
+                                    Process.Start(psi);
+                                    opened = true;
+                                }
+                                else
+                                {
+                                    errText = "Pasta ou arquivo ainda nao existe.";
+                                }
+                            }
+                            catch (Exception fex)
+                            {
+                                errText = fex.Message;
+                            }
+                        }
+                        else
+                        {
+                            errText = "Caminho invalido.";
+                        }
+                        SendReply(id, opened ? 200 : 400, _json.Serialize(new Dictionary<string, object> { { "ok", opened }, { "error", errText } }));
                         return;
                     }
                     return;
@@ -701,6 +780,64 @@ namespace TotusTuusMariae.OverlayHost
             };
             if (InvokeRequired) BeginInvoke(post);
             else post();
+        }
+    }
+
+    // Aviso curto perto do cursor. Atalho de teclado/mouse não abre a barra, então sem isto o erro ficava invisível.
+    public class HotkeyNotice : Form
+    {
+        private static HotkeyNotice _current;
+
+        protected override bool ShowWithoutActivation { get { return true; } }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                // TOOLWINDOW | TOPMOST | NOACTIVATE | TRANSPARENT: não rouba foco nem cliques do Premiere
+                cp.ExStyle |= NativeWin32.WS_EX_TOOLWINDOW | NativeWin32.WS_EX_TOPMOST | 0x08000000 | 0x00000020;
+                return cp;
+            }
+        }
+
+        private HotkeyNotice(string text)
+        {
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            BackColor = Color.FromArgb(201, 162, 75);
+            Padding = new Padding(1);
+            AutoSize = true;
+            AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            Label label = new Label();
+            label.Text = text;
+            label.AutoSize = true;
+            label.MaximumSize = new Size(420, 0);
+            label.Padding = new Padding(12, 9, 12, 9);
+            label.Font = new Font("Segoe UI", 9f);
+            label.BackColor = Color.FromArgb(24, 21, 18);
+            label.ForeColor = Color.FromArgb(240, 230, 208);
+            label.Location = new Point(1, 1);
+            Controls.Add(label);
+        }
+
+        public static void ShowNear(Point cursor, string text)
+        {
+            if (_current != null && !_current.IsDisposed) _current.Close();
+            HotkeyNotice n = new HotkeyNotice(text.Length > 320 ? text.Substring(0, 320) + "…" : text);
+            _current = n;
+            Rectangle area = Screen.FromPoint(cursor).WorkingArea;
+            Size size = n.GetPreferredSize(Size.Empty);
+            n.Location = new Point(
+                Math.Max(area.Left, Math.Min(cursor.X + 14, area.Right - size.Width - 8)),
+                Math.Max(area.Top, Math.Min(cursor.Y + 18, area.Bottom - size.Height - 8)));
+            System.Windows.Forms.Timer t = new System.Windows.Forms.Timer();
+            t.Interval = 5000;
+            t.Tick += delegate { t.Stop(); t.Dispose(); if (!n.IsDisposed) n.Close(); };
+            n.FormClosed += delegate { n.Dispose(); };
+            n.Show();
+            t.Start();
         }
     }
 
@@ -1005,7 +1142,9 @@ namespace TotusTuusMariae.OverlayHost
             if (vk == NativeWin32.VK_MENU || vk == NativeWin32.VK_LMENU || vk == NativeWin32.VK_RMENU) return true;
             if (vk == NativeWin32.VK_LWIN || vk == NativeWin32.VK_RWIN) return true;
             if (vk == NativeWin32.VK_SPACE || vk == NativeWin32.VK_ESCAPE || vk == NativeWin32.VK_TAB) return true;
-            if (vk == 'J' || vk == 'K' || vk == 'L' || vk == 'I' || vk == 'O') return true;
+            if (vk == 'J' || vk == 'K' || vk == 'L' || vk == 'I' || vk == 'O' || vk == 'V' || vk == 'H') return true;
+            if (vk == 0xBB || vk == 0xBD || vk == 0x6B || vk == 0x6D || vk == 0xDC || vk == 0xC0) return true;
+            if (vk >= NativeWin32.VK_F1 && vk <= NativeWin32.VK_F12) return true;
             if (vk >= NativeWin32.VK_PRIOR && vk <= NativeWin32.VK_DOWN) return true;
             return false;
         }
@@ -1023,6 +1162,28 @@ namespace TotusTuusMariae.OverlayHost
                 }
                 catch { }
             });
+        }
+
+        private void NotifyUndoDisarmAsync()
+        {
+            Task.Run(async delegate ()
+            {
+                try
+                {
+                    HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Post, "http://127.0.0.1:" + _config.port + "/api/undo/disarm");
+                    req.Headers.Add("X-TTM-Token", _config.token);
+                    req.Content = new StringContent("{}", Encoding.UTF8, "application/json");
+                    await _http.SendAsync(req);
+                }
+                catch { }
+            });
+        }
+
+        private void DisarmUndoFromPremiereInteraction()
+        {
+            if (!_undoArmed) return;
+            SetUndoArmed(false);
+            NotifyUndoDisarmAsync();
         }
 
         private void RefreshConfigAsync()
@@ -1234,10 +1395,34 @@ namespace TotusTuusMariae.OverlayHost
                     HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Post, "http://127.0.0.1:" + _config.port + "/api/apply");
                     req.Headers.Add("X-TTM-Token", _config.token);
                     req.Content = new StringContent(bodyJson, Encoding.UTF8, "application/json");
-                    await _http.SendAsync(req);
+                    HttpResponseMessage resp = await _http.SendAsync(req);
+                    string notice = BuildKeybindNotice(entry, await resp.Content.ReadAsStringAsync());
+                    if (notice != null && IsHandleCreated)
+                    {
+                        BeginInvoke(new Action(delegate () { HotkeyNotice.ShowNear(Cursor.Position, notice); }));
+                    }
                 }
                 catch { }
             });
+        }
+
+        private string BuildKeybindNotice(KeybindEntry entry, string responseJson)
+        {
+            Dictionary<string, object> root = _json.Deserialize<Dictionary<string, object>>(responseJson);
+            if (root == null) return null;
+            string title = string.IsNullOrEmpty(entry.label) ? entry.binding : entry.label;
+            object okVal;
+            if (!root.TryGetValue("ok", out okVal) || !(okVal is bool) || !(bool)okVal)
+            {
+                object err;
+                root.TryGetValue("error", out err);
+                return title + ": " + (err != null ? err.ToString() : "não foi possível aplicar.");
+            }
+            object dataVal;
+            Dictionary<string, object> data = root.TryGetValue("data", out dataVal) ? dataVal as Dictionary<string, object> : null;
+            object warnVal;
+            System.Collections.IList warns = data != null && data.TryGetValue("warnings", out warnVal) ? warnVal as System.Collections.IList : null;
+            return warns != null && warns.Count > 0 ? title + ": " + warns[0] : null;
         }
 
         private static string FormatModifiers(bool ctrlDown, bool altDown, bool shiftDown)
@@ -1275,6 +1460,12 @@ namespace TotusTuusMariae.OverlayHost
             if (nCode >= 0)
             {
                 int msg = wParam.ToInt32();
+                if ((msg == NativeWin32.WM_LBUTTONDOWN || msg == NativeWin32.WM_RBUTTONDOWN)
+                    && !_capturingBinding && _undoArmed && _smartPremiereUndo && IsPremiereStrictlyForeground())
+                {
+                    DisarmUndoFromPremiereInteraction();
+                }
+
                 string mouseKind = null;
                 bool isWheel = false;
 
@@ -1420,7 +1611,7 @@ namespace TotusTuusMariae.OverlayHost
                     }
                     if (!IsPlaybackOrNavKey(vkCode))
                     {
-                        SetUndoArmed(false);
+                        DisarmUndoFromPremiereInteraction();
                     }
                 }
 
@@ -1619,6 +1810,12 @@ namespace TotusTuusMariae.OverlayHost
                         if (cmd == "SHOW") BeginInvoke(new Action(ShowOverlay));
                         else if (cmd == "HIDE") BeginInvoke(new Action(HideOverlay));
                         else if (cmd == "QUIT") BeginInvoke(new Action(Application.Exit));
+                        else if (cmd == "RESTART")
+                        {
+                            // Só trocando de instância com o Premiere aberto: a fila fica para a próxima
+                            Program.SkipPresetFlush = true;
+                            BeginInvoke(new Action(Application.Exit));
+                        }
                         else if (cmd == "RELOAD_KEYBINDS")
                         {
                             RefreshKeybindsAsync();
@@ -1648,6 +1845,9 @@ namespace TotusTuusMariae.OverlayHost
                         }
                     }
                 }
+                catch { }
+                // stdin fechado = o serviço do Augustinus foi embora: não ficar órfão
+                try { BeginInvoke(new Action(Application.Exit)); }
                 catch { }
             });
             t.IsBackground = true;
@@ -1812,8 +2012,292 @@ namespace TotusTuusMariae.OverlayHost
         }
     }
 
+    internal static class PremierePresetFlusher
+    {
+        private static bool IsSafeLocalPath(string p)
+        {
+            if (string.IsNullOrWhiteSpace(p)) return false;
+            if (p.IndexOf('\0') != -1) return false;
+            if (p.IndexOf("..", StringComparison.Ordinal) != -1) return false;
+            if (p.IndexOf("://", StringComparison.Ordinal) != -1) return false;
+            if (p.StartsWith("\\\\", StringComparison.Ordinal) || p.StartsWith("//", StringComparison.Ordinal)) return false;
+            if (p.StartsWith("-", StringComparison.Ordinal)) return false;
+            return true;
+        }
+
+        private static XmlDocument LoadSafeXml(string xml)
+        {
+            XmlReaderSettings settings = new XmlReaderSettings();
+            settings.DtdProcessing = DtdProcessing.Prohibit;
+            settings.XmlResolver = null;
+            using (StringReader sr = new StringReader(xml))
+            using (XmlReader xr = XmlReader.Create(sr, settings))
+            {
+                XmlDocument doc = new XmlDocument();
+                doc.XmlResolver = null;
+                doc.Load(xr);
+                return doc;
+            }
+        }
+
+        private const int MaxWaitForPremiereMs = 5 * 60 * 1000;
+        private const string FlushMutexName = "Local\\TotusTuusMariae.Augustinus.PresetFlush";
+
+        private static bool IsPremiereRunning(string processName)
+        {
+            try
+            {
+                Process[] found = Process.GetProcessesByName(string.IsNullOrWhiteSpace(processName) ? "Adobe Premiere Pro" : processName);
+                foreach (Process p in found) p.Dispose();
+                return found.Length > 0;
+            }
+            catch
+            {
+                // Na dúvida, considera aberto: gravar com o Premiere aberto faria ele sobrescrever o arquivo
+                return true;
+            }
+        }
+
+        private static System.Collections.ArrayList ReadQueue(string queuePath)
+        {
+            if (!IsSafeLocalPath(queuePath) || !File.Exists(queuePath)) return null;
+            string rawQueue = File.ReadAllText(queuePath, Encoding.UTF8);
+            if (string.IsNullOrWhiteSpace(rawQueue)) return null;
+            Dictionary<string, object> qObj = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(rawQueue);
+            if (qObj == null || !qObj.ContainsKey("items")) return null;
+            System.Collections.ArrayList items = qObj["items"] as System.Collections.ArrayList;
+            return (items == null || items.Count == 0) ? null : items;
+        }
+
+        private static string EntryText(Dictionary<string, object> entry, string key)
+        {
+            return entry.ContainsKey(key) ? Convert.ToString(entry[key]) : "";
+        }
+
+        private static int FindMaxObjectId(string xml)
+        {
+            int maxId = 4;
+            MatchCollection ms = Regex.Matches(xml, "ObjectID=\"(\\d+)\"");
+            foreach (Match m in ms)
+            {
+                int val;
+                if (int.TryParse(m.Groups[1].Value, out val) && val > maxId)
+                {
+                    maxId = val;
+                }
+            }
+            return maxId;
+        }
+
+        private static int FindNextItemIndex(string binXml)
+        {
+            int maxIdx = -1;
+            MatchCollection ms = Regex.Matches(binXml, "<Item\\s+Index=\"(\\d+)\"");
+            foreach (Match m in ms)
+            {
+                int val;
+                if (int.TryParse(m.Groups[1].Value, out val) && val > maxIdx)
+                {
+                    maxIdx = val;
+                }
+            }
+            return maxIdx + 1;
+        }
+
+        public static void FlushIfPending(string queuePath, string defaultPremierePath, string processName)
+        {
+            try
+            {
+                if (ReadQueue(queuePath) == null) return;
+
+                // Recarregar o painel pode deixar duas instâncias esperando: só uma grava por vez
+                using (Mutex flushLock = new Mutex(false, FlushMutexName))
+                {
+                    bool owned = false;
+                    try
+                    {
+                        try { owned = flushLock.WaitOne(MaxWaitForPremiereMs); }
+                        catch (AbandonedMutexException) { owned = true; }
+                        if (owned) FlushAfterPremiereCloses(queuePath, defaultPremierePath, processName);
+                    }
+                    finally
+                    {
+                        if (owned) flushLock.ReleaseMutex();
+                    }
+                }
+            }
+            catch
+            {
+                // Never crash on exit flush
+            }
+        }
+
+        private static void FlushAfterPremiereCloses(string queuePath, string defaultPremierePath, string processName)
+        {
+            try
+            {
+                // Projetos grandes demoram para fechar; o Premiere regrava o arquivo de presets no final
+                Stopwatch waited = Stopwatch.StartNew();
+                while (IsPremiereRunning(processName))
+                {
+                    if (waited.ElapsedMilliseconds >= MaxWaitForPremiereMs) return; // A fila continua intacta
+                    Thread.Sleep(400);
+                }
+                Thread.Sleep(1200);
+
+                // Relê: a fila pode ter mudado durante a espera
+                System.Collections.ArrayList items = ReadQueue(queuePath);
+                if (items == null) return;
+                List<object> remaining = new List<object>();
+
+                Dictionary<string, List<Dictionary<string, object>>> byTarget = new Dictionary<string, List<Dictionary<string, object>>>(StringComparer.OrdinalIgnoreCase);
+                foreach (object rawItem in items)
+                {
+                    Dictionary<string, object> entry = rawItem as Dictionary<string, object>;
+                    if (entry == null) continue;
+                    string sPath = EntryText(entry, "standalonePath");
+                    string tPath = EntryText(entry, "targetPrfpsetPath");
+                    // Sem o .prfpset exportado não há o que gravar: sai da fila
+                    if (!IsSafeLocalPath(sPath) || !File.Exists(sPath)) continue;
+                    // Perfil/versão antiga do Premiere: usa o arquivo de presets atual
+                    if (!IsSafeLocalPath(tPath) || !File.Exists(tPath)) tPath = defaultPremierePath;
+                    if (!IsSafeLocalPath(tPath) || !File.Exists(tPath)) { remaining.Add(entry); continue; }
+                    if (!byTarget.ContainsKey(tPath)) byTarget[tPath] = new List<Dictionary<string, object>>();
+                    byTarget[tPath].Add(entry);
+                }
+
+                foreach (KeyValuePair<string, List<Dictionary<string, object>>> kv in byTarget)
+                {
+                    try
+                    {
+                        string targetPath = kv.Key;
+                        string destXml = File.ReadAllText(targetPath, Encoding.UTF8);
+                        LoadSafeXml(destXml);
+
+                        string marker = "<HandlerEffects.EffectItemTree.PresetsBin>1</HandlerEffects.EffectItemTree.PresetsBin>";
+                        int mIdx = destXml.IndexOf(marker, StringComparison.Ordinal);
+                        if (mIdx == -1) { remaining.AddRange(kv.Value.ToArray()); continue; }
+                        int binStart = destXml.LastIndexOf("<BinTreeItem ", mIdx, StringComparison.Ordinal);
+                        int binEndTag = destXml.IndexOf("</BinTreeItem>", mIdx, StringComparison.Ordinal);
+                        int rootClose = destXml.LastIndexOf("</PremiereData>", StringComparison.Ordinal);
+                        if (binStart == -1 || binEndTag == -1 || rootClose == -1) { remaining.AddRange(kv.Value.ToArray()); continue; }
+                        int binEnd = binEndTag + "</BinTreeItem>".Length;
+
+                        string binXml = destXml.Substring(binStart, binEnd - binStart);
+                        int nextItemIdx = FindNextItemIndex(binXml);
+                        int maxObjId = FindMaxObjectId(destXml);
+
+                        StringBuilder newItems = new StringBuilder();
+                        StringBuilder newBlocks = new StringBuilder();
+                        int injected = 0;
+                        HashSet<string> seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                        foreach (Dictionary<string, object> entry in kv.Value)
+                        {
+                            string sPath = EntryText(entry, "standalonePath");
+                            string uid = EntryText(entry, "uid");
+                            string pName = EntryText(entry, "name");
+                            if (!string.IsNullOrEmpty(uid) && !seenKeys.Add("uid:" + uid)) continue;
+                            if (!string.IsNullOrEmpty(pName) && !seenKeys.Add("name:" + pName)) continue;
+                            if (!string.IsNullOrEmpty(uid) && destXml.IndexOf("<MZ.EffectPresets.PresetUID>" + uid + "</MZ.EffectPresets.PresetUID>", StringComparison.Ordinal) != -1)
+                            {
+                                continue;
+                            }
+                            string sXml = File.ReadAllText(sPath, Encoding.UTF8);
+                            // Um preset ilegível não pode impedir os outros de entrar
+                            try { LoadSafeXml(sXml); }
+                            catch (XmlException) { continue; }
+
+                            int treeStart = sXml.IndexOf("<TreeItem ", StringComparison.Ordinal);
+                            int sRootClose = sXml.LastIndexOf("</PremiereData>", StringComparison.Ordinal);
+                            if (treeStart == -1 || sRootClose == -1 || sRootClose <= treeStart) continue;
+
+                            if (!string.IsNullOrEmpty(pName))
+                            {
+                                string escapedName = System.Security.SecurityElement.Escape(pName);
+                                if (destXml.IndexOf("<Name>" + escapedName + "</Name>", StringComparison.OrdinalIgnoreCase) != -1)
+                                {
+                                    continue;
+                                }
+                            }
+
+                            string fragment = sXml.Substring(treeStart, sRootClose - treeStart);
+                            int offset = maxObjId - 4;
+                            string remapped = Regex.Replace(fragment, "(ObjectID|ObjectRef)=\"(\\d+)\"", delegate (Match m)
+                            {
+                                int oldId;
+                                if (!int.TryParse(m.Groups[2].Value, out oldId) || oldId < 5) return m.Value;
+                                return m.Groups[1].Value + "=\"" + (oldId + offset) + "\"";
+                            });
+
+                            int fragMax = FindMaxObjectId(remapped);
+                            if (fragMax > maxObjId) maxObjId = fragMax;
+                            int newTreeId = 5 + offset;
+                            newItems.Append("\t\t\t<Item Index=\"" + nextItemIdx + "\" ObjectRef=\"" + newTreeId + "\"/>\n");
+                            nextItemIdx++;
+                            newBlocks.Append(remapped);
+                            injected++;
+                        }
+
+                        if (injected > 0)
+                        {
+                            string updatedBin = binXml;
+                            int itemsClose = binXml.LastIndexOf("</Items>", StringComparison.Ordinal);
+                            if (itemsClose != -1)
+                            {
+                                updatedBin = binXml.Substring(0, itemsClose) + newItems.ToString() + binXml.Substring(itemsClose);
+                            }
+                            else
+                            {
+                                int selfClose = binXml.IndexOf("<Items Version=\"1\"/>", StringComparison.Ordinal);
+                                if (selfClose != -1)
+                                {
+                                    updatedBin = binXml.Substring(0, selfClose) + "<Items Version=\"1\">\n" + newItems.ToString() + "\t\t</Items>" + binXml.Substring(selfClose + "<Items Version=\"1\"/>".Length);
+                                }
+                                else
+                                {
+                                    throw new InvalidDataException("Lista de presets do Premiere sem <Items>.");
+                                }
+                            }
+
+                            string finalXml =
+                                destXml.Substring(0, binStart) +
+                                updatedBin +
+                                destXml.Substring(binEnd, rootClose - binEnd) +
+                                newBlocks.ToString() +
+                                destXml.Substring(rootClose);
+
+                            LoadSafeXml(finalXml);
+
+                            string bakPath = targetPath + ".augustinus.bak";
+                            string tmpPath = targetPath + ".augustinus.tmp";
+                            File.Copy(targetPath, bakPath, true);
+                            File.WriteAllText(tmpPath, finalXml, new UTF8Encoding(false));
+                            File.Replace(tmpPath, targetPath, null, true);
+                        }
+                    }
+                    catch
+                    {
+                        // Nada foi gravado neste arquivo: tudo volta para a fila
+                        remaining.AddRange(kv.Value.ToArray());
+                    }
+                }
+
+                Dictionary<string, object> nextQueue = new Dictionary<string, object>();
+                nextQueue["items"] = remaining;
+                File.WriteAllText(queuePath, new JavaScriptSerializer().Serialize(nextQueue), new UTF8Encoding(false));
+            }
+            catch
+            {
+                // Never crash on exit flush
+            }
+        }
+    }
+
     internal static class Program
     {
+        internal static volatile bool SkipPresetFlush = false;
+
         [STAThread]
         private static void Main()
         {
@@ -1846,6 +2330,10 @@ namespace TotusTuusMariae.OverlayHost
             }
 
             Application.Run(new OverlayForm(cfg));
+            if (!SkipPresetFlush)
+            {
+                PremierePresetFlusher.FlushIfPending(cfg.pendingPremiereQueuePath, cfg.premierePresetsPath, cfg.premiereProcessName);
+            }
         }
     }
 }

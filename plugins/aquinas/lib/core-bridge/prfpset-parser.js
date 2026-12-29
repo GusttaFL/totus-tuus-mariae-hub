@@ -456,7 +456,7 @@ function parseObjectGraphPresets(xml, sourceLabel) {
       compatibilityNote = "Contém Lumetri/Máscara ou parâmetro complexo: recomendado Clipe-Template (.prproj) para fidelidade total.";
     } else if (hasBezier) {
       compatibility = "partial_bezier";
-      compatibilityNote = "Contém keyframes Bézier: a curva fica aproximada; ative Fidelidade exata para ficar idêntica.";
+      compatibilityNote = "Contém keyframes Bézier: o Motor TTM grava a mesma curva. Sem ele, a curva fica aproximada.";
     }
 
     var mediaHint = components.length && components[0].mediaType === "audio" ? "audio" : "video";

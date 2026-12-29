@@ -74,6 +74,7 @@ Write-Output "Compilando AugustinusOverlay.exe..."
     "/r:System.Net.Http.dll" `
     "/r:System.Web.Extensions.dll" `
     "/r:System.Windows.Forms.dll" `
+    "/r:System.Xml.dll" `
     $SrcFile
 
 if ($LASTEXITCODE -ne 0) {

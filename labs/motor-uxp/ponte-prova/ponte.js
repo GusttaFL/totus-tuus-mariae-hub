@@ -6,6 +6,26 @@
   var pasta = LAB.replace(/\\/g, "/").toLowerCase() + "/projetos/", j = function (x) { return JSON.stringify(x); };
   // O Aquinas instalado (versão antiga) divide o mesmo ExtendScript e pode trocar as funções: garante as do repositório
   var h = AQ.replace(/\\/g, "/") + "/host/", garante = "if(!$._TTM_AQUINAS||!$._TTM_AQUINAS.prepareNativeExact){$.evalFile(" + j(h + "json2.jsx") + ");$.evalFile(" + j(h + "PPRO.jsx") + ");}";
+  // O Augustinus sempre do repositório: a cópia instalada tem o mesmo nome e pode ser de outra versão
+  var AU = path.join(cfg.repo, "plugins", "augustinus"), hu = AU.replace(/\\/g, "/") + "/host/", curvas = null;
+  garante += "if(!$._TTM_AUGUSTINUS||$._TTM_AUGUSTINUS.origem!=='prova'){$.evalFile(" + j(hu + "json2.jsx") + ");$.evalFile(" + j(hu + "PPRO.jsx") + ");$._TTM_AUGUSTINUS.origem='prova';}";
+  function curvasAugustinus() {
+    if (!curvas) curvas = require(path.join(AU, "lib", "preset-curves.js")).createPresetCurves({ core: require(path.join(AU, "lib", "core-bridge")), premiereMajor: parseInt(JSON.parse(window.__adobe_cep__.getHostEnvironment()).appVersion, 10), evalHost: function (n, a) { return chama("augustinus." + n, a); } });
+    return curvas;
+  }
+  // Mesma sequência do serviço do Augustinus: aplica, completa o que faltou e só então grava as curvas
+  function presetAugustinus(p) {
+    return chama(p.steps ? "augustinus.runMacro" : "augustinus.applyPreset", p).then(function (r) {
+      if (!r.ok) return r;
+      return (r.data.pendingParams > 0 ? chama("augustinus.completePendingParams") : Promise.resolve(null)).then(function (x) {
+        if (x && x.ok) r.data.warnings = r.data.warnings.concat(x.data.warnings);
+        return curvasAugustinus().applyPending(p.name);
+      }).then(function (c) { r.data.curvas = c; return r; });
+    });
+  }
+  function capturaAugustinus() {
+    return chama("augustinus.captureClipPreset", { anchorMode: "anchor_in" }).then(function (r) { if (r.ok) r.data.semLeitura = curvasAugustinus().readCaptured(r.data.components); return r; });
+  }
   function chama(nome, a) { return new Promise(function (ok) { window.__adobe_cep__.evalScript(garante + "TTMPROVA.chama(" + j(pasta) + "," + j(nome) + "," + j(j(a || {})) + ")", function (r) { try { ok(JSON.parse(r)); } catch (e) { ok({ ok: false, error: String(r) }); } }); }); }
   function responde(id, r) { ocupado = false; var f = path.join(LAB, "ponte-resposta.json"); fs.writeFileSync(f, j({ id: id, r: r })); }
   // O mesmo caminho do plugin: painel oculto do CEP chamando o módulo do Aquinas
@@ -27,6 +47,7 @@
       if (Date.now() > m.ate) return;
       ocupado = true;
       var t0 = Date.now(), p = m.cmd === "exato" ? motorAquinas().apply(m.a.ops, m.a.nome).then(function (r) { if (r.ok && r.data.undoEntry) exato.pilha.push(r.data.undoEntry); return r; })
+        : m.cmd === "preset" ? presetAugustinus(m.a) : m.cmd === "captura" ? capturaAugustinus()
         : m.cmd === "exatoDesfaz" ? motorAquinas().undoLast() : chama(m.cmd, m.a);
       p.then(function (r) { r.ms = Date.now() - t0; responde(m.id, r); }, function (e) { responde(m.id, { ok: false, error: String(e.message) }); });
     } catch (e) {}

@@ -1,5 +1,5 @@
 ﻿# Prova completa: instala o Motor TTM e a ponte de teste, abre o projeto do laboratório, mede e limpa. Exige o Premiere fechado.
-param([switch]$SoLimpar, [switch]$DeixarAberto)
+param([switch]$SoLimpar, [switch]$DeixarAberto, [string]$Prova = 'prova-motor.js')
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path "$PSScriptRoot\..\..").Path; $lab = "$repo\tmp\motor-lab"
 $cep = "$env:APPDATA\Adobe\CEP\extensions\com.totustuusmariae.motorprova"; $base = "$lab\projetos\TTM Motor Lab.prproj"
@@ -21,6 +21,6 @@ node -e "require('fs').writeFileSync(process.argv[1], require(process.argv[2]).b
 Start-Process explorer.exe -ArgumentList "`"$base`""
 for ($i = 0; $i -lt 240 -and -not (Test-Path "$lab\ponte-vivo.json"); $i++) { Start-Sleep -Milliseconds 500 }
 Start-Sleep 5
-node "$PSScriptRoot\prova-motor.js"; $codigo = $LASTEXITCODE
+node "$PSScriptRoot\$Prova"; $codigo = $LASTEXITCODE
 if (-not $DeixarAberto) { Fecha; Remove-Item -LiteralPath $cep -Recurse -Force }
 exit $codigo
