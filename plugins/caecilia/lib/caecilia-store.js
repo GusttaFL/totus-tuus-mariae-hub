@@ -2,10 +2,11 @@
 
 var fs = require("fs");
 var path = require("path");
+var geminiModel = require("./gemini-model");
 
 var PLUGIN_ID = "com.totustuusmariae.caecilia";
 var PLUGIN_NAME = "Caecilia";
-var PLUGIN_VERSION = "1.1.0";
+var PLUGIN_VERSION = require("../hub.manifest.json").version;
 var MAX_FAVORITES = 200;
 var MAX_CREDITS = 500;
 var MAX_HUB_COMMANDS = 200;
@@ -96,9 +97,10 @@ function defaultCaeciliaConfig() {
     previewMuted: false,
     licenseMode: "separated_all",
     aiMode: "local",
-    geminiModel: "gemini-2.5-flash",
+    geminiModel: geminiModel.DEFAULT_GEMINI_MODEL,
     geminiOptIn: false,
     defenderScanOnDownload: true,
+    autoOptimizeStorage: true,
     watchdogIntervalHours: 12,
     defaultStillDurationSec: 5,
     addLicenseMarker: true,
@@ -139,33 +141,29 @@ function createCaeciliaStore(options) {
     return path.join(dataDir, safe);
   }
 
+  // Só o que o usuário não consegue refazer tem backup. Chaves de API nunca são copiadas e caches são descartáveis.
+  var BACKED_UP_FILES = {
+    "caecilia-config.json": true,
+    "favorites.json": true,
+    "project-credits.json": true,
+    "local-library.json": true
+  };
+  var jsonIo = core.createSafeJsonIo({
+    getBackupDir: function (filePath) {
+      return BACKED_UP_FILES[path.basename(filePath)] ? path.join(dataDir, ".backups") : "";
+    },
+    acceptsRoot: function (parsed) {
+      return Boolean(parsed) && typeof parsed === "object" && !Array.isArray(parsed) && !hasProtoKey(parsed);
+    }
+  });
+
   function writeJsonAtomic(name, data) {
-    var fp = resolveDataFile(name);
     ensureDir(dataDir);
-    var tmp = fp + ".tmp-" + process.pid + "-" + Date.now() + "-" + Math.floor(Math.random() * 10000);
-    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), "utf8");
-    fs.renameSync(tmp, fp);
-    return { written: true, path: fp };
+    return jsonIo.write(resolveDataFile(name), data);
   }
 
   function readJsonSafe(name, fallbackFactory) {
-    var fp = resolveDataFile(name);
-    if (!fs.existsSync(fp)) return fallbackFactory();
-    try {
-      var raw = fs.readFileSync(fp, "utf8");
-      var parsed = JSON.parse(raw);
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || hasProtoKey(parsed)) {
-        throw new Error("JSON inválido.");
-      }
-      return parsed;
-    } catch (_e) {
-      try {
-        fs.copyFileSync(fp, fp + ".corrupt-" + Date.now() + ".bak");
-      } catch (_b) {}
-      var recovered = fallbackFactory();
-      writeJsonAtomic(name, recovered);
-      return recovered;
-    }
+    return jsonIo.read(resolveDataFile(name), fallbackFactory);
   }
 
   function validateConfig(raw, baseCfg) {
@@ -217,7 +215,7 @@ function createCaeciliaStore(options) {
     if (Object.prototype.hasOwnProperty.call(raw, "geminiModel")) {
       var gm = String(raw.geminiModel || "").trim();
       if (!/^[a-zA-Z0-9._-]{1,64}$/.test(gm)) return { ok: false, error: "Nome de modelo Gemini inválido." };
-      next.geminiModel = gm;
+      next.geminiModel = geminiModel.resolveGeminiModel(gm);
     }
     if (Object.prototype.hasOwnProperty.call(raw, "geminiOptIn")) {
       if (typeof raw.geminiOptIn !== "boolean") return { ok: false, error: "geminiOptIn deve ser booleano." };
@@ -226,6 +224,10 @@ function createCaeciliaStore(options) {
     if (Object.prototype.hasOwnProperty.call(raw, "defenderScanOnDownload")) {
       if (typeof raw.defenderScanOnDownload !== "boolean") return { ok: false, error: "defenderScanOnDownload deve ser booleano." };
       next.defenderScanOnDownload = raw.defenderScanOnDownload;
+    }
+    if (Object.prototype.hasOwnProperty.call(raw, "autoOptimizeStorage")) {
+      if (typeof raw.autoOptimizeStorage !== "boolean") return { ok: false, error: "autoOptimizeStorage deve ser booleano." };
+      next.autoOptimizeStorage = raw.autoOptimizeStorage;
     }
     if (Object.prototype.hasOwnProperty.call(raw, "watchdogIntervalHours")) {
       var wh = Number(raw.watchdogIntervalHours);
@@ -507,10 +509,15 @@ function createCaeciliaStore(options) {
   }
 
   function clearMediaCache() {
+    // "verified" é a pasta padrão de downloads: os projetos do Premiere apontam para esses arquivos
     if (fs.existsSync(cacheDir)) {
-      fs.rmSync(cacheDir, { recursive: true, force: true });
+      var names = fs.readdirSync(cacheDir);
+      for (var i = 0; i < names.length; i++) {
+        if (names[i].toLowerCase() === "verified") continue;
+        fs.rmSync(path.join(cacheDir, names[i]), { recursive: true, force: true });
+      }
     }
-    return { ok: true };
+    return { ok: true, keptDownloads: true };
   }
 
   // ---- Search TTL Cache ----
@@ -586,6 +593,301 @@ function createCaeciliaStore(options) {
     writeJsonAtomic("lexicon-cache.json", raw);
   }
 
+  // ---- Local PC Library Index (max 2000 items, zero duplicate copies on disk) ----
+  var MAX_LOCAL_ITEMS = 10000;
+
+  function normLocalPath(p) {
+    return path.resolve(String(p || "")).toLowerCase();
+  }
+
+  function getLocalLibrary() {
+    var raw = readJsonSafe("local-library.json", function () { return { folders: [], items: [] }; });
+    return {
+      folders: Array.isArray(raw.folders) ? raw.folders.slice(0, 50) : [],
+      items: Array.isArray(raw.items) ? raw.items.slice(0, MAX_LOCAL_ITEMS) : [],
+      // Arquivos que a pessoa tirou do plugin: a pasta ao vivo não pode trazer de volta
+      excluded: Array.isArray(raw.excluded) ? raw.excluded.filter(function (p) { return typeof p === "string"; }) : []
+    };
+  }
+
+  function saveLocalLibrary(lib) {
+    if (!lib || typeof lib !== "object") return { ok: false, error: "Biblioteca local inválida." };
+    var cleanFolders = Array.isArray(lib.folders) ? lib.folders.slice(0, 50) : [];
+    var cleanItems = Array.isArray(lib.items) ? lib.items.slice(0, MAX_LOCAL_ITEMS) : [];
+    var excluded = Array.isArray(lib.excluded) ? lib.excluded : getLocalLibrary().excluded;
+    writeJsonAtomic("local-library.json", { folders: cleanFolders, items: cleanItems, excluded: excluded.slice(-MAX_LOCAL_ITEMS) });
+    return { ok: true, count: cleanItems.length, folderCount: cleanFolders.length };
+  }
+
+  // Reescanear não pode apagar o que a IA analisou nem a categoria escolhida à mão
+  function mergeRescannedItem(prev, incoming) {
+    var next = Object.assign({}, incoming);
+    var chosenNow = incoming.categoryChosen === true;
+    delete next.categoryChosen;
+    if (chosenNow) next.categoryEdited = true;
+    if (!prev) return next;
+    if (!next.audio && prev.audio && prev.audio.sizeBytes === incoming.sizeBytes) next.audio = prev.audio;
+    if (!next.sounds && prev.sounds && prev.sounds.sizeBytes === incoming.sizeBytes) next.sounds = prev.sounds;
+    if (prev.tagsEdited) { next.tagsEdited = true; next.tags = prev.tags; next.moods = prev.moods; }
+    if (prev.aiAnalyzed && !incoming.aiAnalyzed) {
+      next.bpm = prev.bpm;
+      next.moods = prev.moods;
+      next.tags = prev.tags;
+      next.moodCoords = prev.moodCoords;
+      next.aiSummary = prev.aiSummary;
+      next.aiAnalyzed = true;
+      if (prev.aiV) next.aiV = prev.aiV;
+    }
+    if (!chosenNow && (prev.aiAnalyzed || prev.categoryEdited)) {
+      next.category = prev.category;
+      if (prev.categoryEdited) next.categoryEdited = true;
+    }
+    return next;
+  }
+
+  function upsertLocalFolderItems(folderPath, items, discardedCount, uncheckedPaths) {
+    var normFolder = path.resolve(String(folderPath || "")).toLowerCase();
+    var lib = getLocalLibrary();
+    var prevByPath = {};
+    lib.items.forEach(function (it) {
+      if (it && it.filePath) prevByPath["p:" + path.resolve(String(it.filePath)).toLowerCase()] = it;
+    });
+    items = (Array.isArray(items) ? items : []).map(function (it) {
+      if (!it || !it.filePath) return it;
+      return mergeRescannedItem(prevByPath["p:" + path.resolve(String(it.filePath)).toLowerCase()], it);
+    });
+    var keptItems = lib.items.filter(function (it) {
+      return it && path.resolve(String(it.folderRoot || "")).toLowerCase() !== normFolder;
+    });
+    var nextItems = (Array.isArray(items) ? items : []).concat(keptItems).slice(0, MAX_LOCAL_ITEMS);
+    var inNow = {};
+    nextItems.forEach(function (it) { if (it && it.filePath) inNow["p:" + normLocalPath(it.filePath)] = true; });
+    var excluded = lib.excluded.concat((uncheckedPaths || []).map(normLocalPath)).filter(function (p, i, all) {
+      return inNow["p:" + p] !== true && all.indexOf(p) === i;
+    });
+    var keptFolders = lib.folders.filter(function (f) {
+      return f && path.resolve(String(f.path || "")).toLowerCase() !== normFolder;
+    });
+    keptFolders.unshift({
+      path: path.resolve(String(folderPath || "")),
+      addedAt: new Date().toISOString(),
+      itemCount: Array.isArray(items) ? items.length : 0,
+      discardedCount: Number(discardedCount || 0)
+    });
+    return saveLocalLibrary({ folders: keptFolders.slice(0, 50), items: nextItems, excluded: excluded });
+  }
+
+  function removeLocalFolder(folderPath) {
+    var normFolder = path.resolve(String(folderPath || "")).toLowerCase();
+    var lib = getLocalLibrary();
+    var nextItems = lib.items.filter(function (it) {
+      return it && path.resolve(String(it.folderRoot || "")).toLowerCase() !== normFolder;
+    });
+    var nextFolders = lib.folders.filter(function (f) {
+      return f && path.resolve(String(f.path || "")).toLowerCase() !== normFolder;
+    });
+    var excluded = lib.excluded.filter(function (p) { return p.indexOf(normFolder + path.sep) !== 0; });
+    return saveLocalLibrary({ folders: nextFolders, items: nextItems, excluded: excluded });
+  }
+
+  function removeLocalItem(itemId) {
+    var targetId = String(itemId || "").trim();
+    if (!targetId) return { ok: false, error: "ID de item inválido." };
+    var lib = getLocalLibrary();
+    var removedItem = null;
+    var nextItems = [];
+    for (var i = 0; i < lib.items.length; i++) {
+      var it = lib.items[i];
+      if (it && String(it.id || "") === targetId && !removedItem) {
+        removedItem = it;
+        continue;
+      }
+      if (it) nextItems.push(it);
+    }
+    if (!removedItem) return { ok: true, removed: false, count: nextItems.length };
+    var countsByRoot = {};
+    for (var j = 0; j < nextItems.length; j++) {
+      var rt = nextItems[j].folderRoot ? path.resolve(String(nextItems[j].folderRoot)).toLowerCase() : "";
+      if (rt) countsByRoot[rt] = (countsByRoot[rt] || 0) + 1;
+    }
+    var nextFolders = (lib.folders || []).map(function (f) {
+      if (!f || !f.path) return f;
+      var fk = path.resolve(String(f.path)).toLowerCase();
+      return Object.assign({}, f, { itemCount: countsByRoot[fk] || 0 });
+    });
+    var gone = normLocalPath(removedItem.filePath);
+    saveLocalLibrary({ folders: nextFolders, items: nextItems, excluded: lib.excluded.filter(function (p) { return p !== gone; }).concat([gone]) });
+    return { ok: true, removed: true, count: nextItems.length };
+  }
+
+  var ALLOWED_LOCAL_CATEGORIES = {
+    music: true, sfx: true, ambience: true, video: true, image: true,
+    historical: true, maps: true, texture: true, icon: true, logo: true
+  };
+
+  function updateLocalItemCategory(itemId, newCategory) {
+    var targetId = String(itemId || "").trim();
+    var cat = String(newCategory || "").trim();
+    if (!targetId) return { ok: false, error: "ID de item inválido." };
+    if (!ALLOWED_LOCAL_CATEGORIES[cat]) return { ok: false, error: "Categoria inválida: " + cat };
+    var lib = getLocalLibrary();
+    var updated = null;
+    var nextItems = (lib.items || []).map(function (it) {
+      if (it && String(it.id || "") === targetId) {
+        updated = Object.assign({}, it, { category: cat, categoryEdited: true });
+        return updated;
+      }
+      return it;
+    });
+    if (!updated) return { ok: false, error: "Item local não encontrado." };
+    saveLocalLibrary({ folders: lib.folders || [], items: nextItems });
+    return { ok: true, item: updated };
+  }
+
+  function upsertSingleLocalItems(newItems) {
+    var list = Array.isArray(newItems) ? newItems : [];
+    if (!list.length) return { ok: true, addedCount: 0, count: getLocalLibrary().items.length };
+    var lib = getLocalLibrary();
+    var existingByPath = {};
+    var kept = (lib.items || []).slice();
+    for (var e = 0; e < kept.length; e++) {
+      if (kept[e] && kept[e].filePath) {
+        existingByPath[path.resolve(String(kept[e].filePath)).toLowerCase()] = e;
+      }
+    }
+    var addedCount = 0;
+    var toPrepend = [];
+    for (var i = 0; i < list.length; i++) {
+      var ni = list[i];
+      if (!ni || !ni.filePath) continue;
+      var normP = path.resolve(String(ni.filePath)).toLowerCase();
+      if (Object.prototype.hasOwnProperty.call(existingByPath, normP)) {
+        kept[existingByPath[normP]] = Object.assign({}, kept[existingByPath[normP]], mergeRescannedItem(kept[existingByPath[normP]], ni));
+      } else {
+        toPrepend.push(ni);
+        addedCount++;
+      }
+    }
+    var nextItems = toPrepend.concat(kept).slice(0, MAX_LOCAL_ITEMS);
+    var added = {};
+    list.forEach(function (it) { if (it && it.filePath) added["p:" + normLocalPath(it.filePath)] = true; });
+    var res = saveLocalLibrary({ folders: lib.folders || [], items: nextItems, excluded: lib.excluded.filter(function (p) { return added["p:" + p] !== true; }) });
+    return { ok: res.ok, addedCount: addedCount, count: nextItems.length };
+  }
+
+  // Entrada automática da pasta ao vivo. `moves` = { caminhoNovo: idAntigo } para arquivo renomeado/movido
+  function addWatchedLocalItems(folderPath, newItems, moves) {
+    var lib = getLocalLibrary();
+    var known = {};
+    lib.items.forEach(function (it) { if (it && it.filePath) known["p:" + normLocalPath(it.filePath)] = true; });
+    lib.excluded.forEach(function (p) { known["p:" + p] = true; });
+    var movedFrom = {};
+    var added = [];
+    var movedCount = 0;
+    var byId = {};
+    lib.items.forEach(function (it) { if (it) byId["i:" + it.id] = it; });
+    (newItems || []).forEach(function (it) {
+      if (!it || !it.filePath) return;
+      var key = "p:" + normLocalPath(it.filePath);
+      if (known[key]) return;
+      known[key] = true;
+      var oldId = moves && Object.prototype.hasOwnProperty.call(moves, it.filePath) ? moves[it.filePath] : "";
+      var prev = oldId ? byId["i:" + oldId] : null;
+      if (prev && !movedFrom["i:" + oldId]) {
+        movedFrom["i:" + oldId] = mergeRescannedItem(prev, it);
+        movedCount++;
+      } else {
+        added.push(it);
+      }
+    });
+    var room = Math.max(0, MAX_LOCAL_ITEMS - lib.items.length);
+    var skipped = Math.max(0, added.length - room);
+    added = added.slice(0, room);
+    if (!added.length && !movedCount) return { ok: true, added: [], movedCount: 0, skippedCount: skipped };
+    var nextItems = added.concat(lib.items.map(function (it) {
+      return it && movedFrom["i:" + it.id] ? movedFrom["i:" + it.id] : it;
+    }));
+    var rootKey = normLocalPath(folderPath);
+    var folders = lib.folders.map(function (f) {
+      if (!f || normLocalPath(f.path) !== rootKey) return f;
+      return Object.assign({}, f, { itemCount: Number(f.itemCount || 0) + added.length });
+    });
+    var res = saveLocalLibrary({ folders: folders, items: nextItems, excluded: lib.excluded });
+    return { ok: res.ok, added: added, movedCount: movedCount, skippedCount: skipped };
+  }
+
+  // Medidas feitas no PC. Relê a biblioteca a cada lote: a pessoa pode ter mudado algo enquanto media
+  function applyAudioAnalysis(byId) {
+    var lib = getLocalLibrary();
+    var count = 0;
+    var items = lib.items.map(function (it) {
+      if (!it || !Object.prototype.hasOwnProperty.call(byId, it.id)) return it;
+      var a = byId[it.id];
+      count++;
+      var next = Object.assign({}, it, { audio: a });
+      if (!a.failed && !a.silent && !it.aiAnalyzed && !it.categoryEdited) {
+        // Sem IA, a duração real corrige o palpite feito pelo tamanho do arquivo
+        if (it.category === "music" && a.durationSec > 0 && a.durationSec < 8) next.category = "sfx";
+        else if (it.category === "sfx" && a.durationSec > 90 && a.bpm > 0) next.category = "music";
+        if (a.bpm) next.bpm = a.bpm;
+      }
+      return next;
+    });
+    if (count) saveLocalLibrary({ folders: lib.folders, items: items, excluded: lib.excluded });
+    return { ok: true, count: count };
+  }
+
+  function applySoundTags(byId) {
+    var lib = getLocalLibrary();
+    var items = lib.items.map(function (it) {
+      return it && Object.prototype.hasOwnProperty.call(byId, it.id) ? Object.assign({}, it, { sounds: byId[it.id] }) : it;
+    });
+    return saveLocalLibrary({ folders: lib.folders, items: items, excluded: lib.excluded });
+  }
+
+  // Correção feita à mão: a IA e o re-escanear não desfazem
+  function correctLocalItem(itemId, change) {
+    var c = change || {};
+    if (!ALLOWED_LOCAL_CATEGORIES[c.category]) return { ok: false, error: "Categoria inválida." };
+    function words(list, max) {
+      return (Array.isArray(list) ? list : []).map(function (t) { return String(t || "").trim().slice(0, 32); }).filter(function (t, i, all) { return t && all.indexOf(t) === i; }).slice(0, max);
+    }
+    var lib = getLocalLibrary();
+    var updated = null;
+    var items = lib.items.map(function (it) {
+      if (!it || it.id !== itemId) return it;
+      updated = Object.assign({}, it, { category: c.category, categoryEdited: true, tags: words(c.tags, 18), moods: words(c.moods, 8), tagsEdited: true });
+      return updated;
+    });
+    if (!updated) return { ok: false, error: "Arquivo não encontrado na biblioteca." };
+    var saved = saveLocalLibrary({ folders: lib.folders, items: items, excluded: lib.excluded });
+    return saved && saved.ok === false ? saved : { ok: true, item: updated };
+  }
+
+  function clearLocalLibrary() {
+    return saveLocalLibrary({ folders: [], items: [], excluded: [] });
+  }
+
+  function getStorageMeta() {
+    var raw = readJsonSafe("storage-meta.json", function () {
+      return { lastMediumCleanupAt: "", lastLongCleanupAt: "", lastBytesFreed: 0 };
+    });
+    return {
+      lastMediumCleanupAt: String(raw.lastMediumCleanupAt || ""),
+      lastLongCleanupAt: String(raw.lastLongCleanupAt || ""),
+      lastBytesFreed: Number(raw.lastBytesFreed || 0)
+    };
+  }
+
+  function saveStorageMeta(meta) {
+    if (!meta || typeof meta !== "object") return;
+    writeJsonAtomic("storage-meta.json", {
+      lastMediumCleanupAt: String(meta.lastMediumCleanupAt || ""),
+      lastLongCleanupAt: String(meta.lastLongCleanupAt || ""),
+      lastBytesFreed: Number(meta.lastBytesFreed || 0)
+    });
+  }
+
   function buildHubBusPayload() {
     var commands = [
       { id: "open-panel", name: "Caecilia: Abrir Biblioteca", description: "Abre o painel de músicas, SFX, vídeos e acervo histórico livres." },
@@ -647,6 +949,20 @@ function createCaeciliaStore(options) {
     setSearchCacheEntry: setSearchCacheEntry,
     getLexiconEntry: getLexiconEntry,
     setLexiconEntry: setLexiconEntry,
+    getLocalLibrary: getLocalLibrary,
+    saveLocalLibrary: saveLocalLibrary,
+    upsertLocalFolderItems: upsertLocalFolderItems,
+    upsertSingleLocalItems: upsertSingleLocalItems,
+    addWatchedLocalItems: addWatchedLocalItems,
+    applyAudioAnalysis: applyAudioAnalysis,
+    applySoundTags: applySoundTags,
+    correctLocalItem: correctLocalItem,
+    removeLocalFolder: removeLocalFolder,
+    removeLocalItem: removeLocalItem,
+    updateLocalItemCategory: updateLocalItemCategory,
+    clearLocalLibrary: clearLocalLibrary,
+    getStorageMeta: getStorageMeta,
+    saveStorageMeta: saveStorageMeta,
     getHubConfig: function () { return storage.getHubConfig(); },
     saveHubConfig: function (cfg) { return storage.saveHubConfig(cfg); },
     buildHubBusPayload: buildHubBusPayload

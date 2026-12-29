@@ -14,6 +14,7 @@
 
   var MEDIA_CATEGORIES = [
     { id: "ALL", label: "Todos" },
+    { id: "my_imports", label: "Minhas Importações" },
     { id: "music", label: "Música" },
     { id: "sfx", label: "SFX" },
     { id: "ambience", label: "Ambientes" },
@@ -28,6 +29,7 @@
 
   var DEFAULT_CATEGORY_QUERIES = {
     ALL: "cinematic",
+    my_imports: "",
     music: "piano",
     sfx: "whoosh",
     ambience: "rain",
@@ -48,6 +50,14 @@
       { label: "Natureza & Paisagem", query: "natureza paisagem", cat: "ALL", reason: "Vídeo e fotos" },
       { label: "Épico & Impacto", query: "epico impacto", cat: "ALL", reason: "Clímax" },
       { label: "Histórico & Clássico", query: "medieval historico", cat: "historical", reason: "CC0 / Museus" }
+    ],
+    my_imports: [
+      { label: "Músicas", query: "music", cat: "my_imports", reason: "Biblioteca local" },
+      { label: "SFX", query: "sfx", cat: "my_imports", reason: "Efeitos locais" },
+      { label: "Vídeos", query: "video", cat: "my_imports", reason: "B-roll local" },
+      { label: "Fotos", query: "foto", cat: "my_imports", reason: "Imagens locais" },
+      { label: "Engraçado", query: "engracada", cat: "my_imports", reason: "Humor / tags IA" },
+      { label: "Épico", query: "epico", cat: "my_imports", reason: "Clímax / tags IA" }
     ],
     music: [
       { label: "Fundo para Narração", query: "musica de fundo", cat: "music", reason: "Instrumental" },
@@ -388,6 +398,31 @@
     "estrada": { en: "road", synonyms: ["highway", "path", "street"], pt: "estrada" },
     "fogo": { en: "fire", synonyms: ["flames", "bonfire", "burn"], pt: "fogo" },
     "explosao": { en: "explosion", synonyms: ["blast", "boom", "detonation"], pt: "explosao" },
+    "arma": { en: "gun", synonyms: ["weapon", "gunshot", "pistol"], pt: "arma" },
+    "vinheta": { en: "jingle", synonyms: ["intro", "sting", "bumper"], pt: "vinheta" },
+    "quebrar": { en: "break", synonyms: ["smash", "shatter", "crack"], pt: "quebrar" },
+    "quebrando": { en: "breaking", synonyms: ["break", "smash", "shatter", "crack"], pt: "quebrando" },
+    "soco": { en: "punch", synonyms: ["hit", "fight"], pt: "soco" },
+    "beijo": { en: "kiss", synonyms: ["smooch"], pt: "beijo" },
+    "bebe": { en: "baby", synonyms: ["infant"], pt: "bebe" },
+    "moto": { en: "motorcycle", synonyms: ["motorbike"], pt: "moto" },
+    "flash": { en: "flash", synonyms: ["camera shutter"], pt: "flash" },
+    "erro": { en: "error", synonyms: ["wrong", "fail", "buzzer"], pt: "erro" },
+    "acerto": { en: "correct", synonyms: ["ding", "success"], pt: "acerto" },
+    "sucesso": { en: "success", synonyms: ["win", "victory"], pt: "sucesso" },
+    "falha": { en: "fail", synonyms: ["error", "glitch"], pt: "falha" },
+    "riso": { en: "laugh", synonyms: ["laughter", "giggle"], pt: "riso" },
+    "susto": { en: "jumpscare", synonyms: ["scare", "stinger"], pt: "susto" },
+    "violao": { en: "acoustic guitar", synonyms: ["guitar"], pt: "violao" },
+    "natal": { en: "christmas", synonyms: ["xmas"], pt: "natal" },
+    "monstro": { en: "monster", synonyms: ["creature", "roar"], pt: "monstro" },
+    "zumbi": { en: "zombie", synonyms: ["undead"], pt: "zumbi" },
+    "robo": { en: "robot", synonyms: ["robotic"], pt: "robo" },
+    "laser": { en: "laser", synonyms: ["zap"], pt: "laser" },
+    "glitch": { en: "glitch", synonyms: ["static", "digital noise"], pt: "glitch" },
+    "chute": { en: "kick", synonyms: ["hit"], pt: "chute" },
+    "vaia": { en: "boo", synonyms: ["booing", "crowd"], pt: "vaia" },
+    "luta": { en: "fight", synonyms: ["punch", "battle"], pt: "luta" },
     "tiro": { en: "gunshot", synonyms: ["shot", "rifle", "bang"], pt: "tiro" },
     "risada": { en: "laugh", synonyms: ["laughter", "giggle", "chuckle"], pt: "risada" },
     "aplausos": { en: "applause", synonyms: ["clapping", "ovations", "crowd"], pt: "aplausos" },
@@ -708,7 +743,7 @@
       var morph = normalizePtToken(w);
       if (
         !w ||
-        w.length < 4 ||
+        w.length < 5 || // palavra curta vira outra com 1 letra: "arma" -> "alma", "boom" -> "book"
         STOP_WORDS[w] ||
         VOCAB_SET[w] ||
         VOCAB_SET[morph] ||
@@ -777,11 +812,12 @@
     return false;
   }
 
-  function expandSentimentQuery(rawQuery, category, externalLexiconMap) {
+  function expandSentimentQuery(rawQuery, category, externalLexiconMap, opts) {
     var cat = String(category || "").trim();
     var isMusicContext = (cat === "music");
     var allowBpm = (!cat || cat === "ALL" || cat === "music");
     var extMap = (externalLexiconMap && typeof externalLexiconMap === "object") ? externalLexiconMap : null;
+    var skipTypo = Boolean(opts && opts.skipTypoCorrection);
 
     var norm = normalizeText(rawQuery);
     if (!norm) {
@@ -806,7 +842,7 @@
     }
 
     var rawTerms = norm.split(" ").filter(function (w) { return w.length > 1; });
-    var typoRes = correctTypos(rawTerms);
+    var typoRes = skipTypo ? { corrected: rawTerms.slice(), corrections: [] } : correctTypos(rawTerms);
     var baseTerms = typoRes.corrected;
     var morphTerms = baseTerms.map(normalizePtToken);
     var normCorrected = baseTerms.join(" ");
@@ -1376,8 +1412,11 @@
     if (f.category && f.category !== "ALL" && asset.category !== f.category) return -1;
 
     var score = 40;
+    var rawTitle = String(asset.title || "");
+    var titleNorm = normalizeText(rawTitle);
+    var titleTokens = titleNorm ? titleNorm.split(" ") : [];
     var hay = normalizeText([
-      asset.title,
+      rawTitle,
       asset.author,
       asset.sourceName,
       (asset.tags || []).join(" "),
@@ -1386,18 +1425,42 @@
       asset.era,
       asset.instrument
     ].join(" "));
+    var hayTokens = hay ? hay.split(" ") : [];
 
     if (expandedQuery && expandedQuery.baseTerms && expandedQuery.baseTerms.length > 0) {
-      var directHits = 0;
+      var titleDirectHits = 0;
+      var metaDirectHits = 0;
       var synHits = 0;
       for (var i = 0; i < expandedQuery.baseTerms.length; i++) {
-        if (hay.indexOf(expandedQuery.baseTerms[i]) !== -1) directHits++;
+        var bt = expandedQuery.baseTerms[i];
+        if (!bt || STOP_WORDS[bt] === true) continue; // "de", "para" não provam nada
+        var isPhrase = bt.indexOf(" ") !== -1;
+        var inTitleExact = isPhrase ? hasWholeWordOrPhrase(titleNorm, bt, titleTokens) : (titleTokens.indexOf(bt) !== -1);
+        var inHayExact = isPhrase ? hasWholeWordOrPhrase(hay, bt, hayTokens) : (hayTokens.indexOf(bt) !== -1);
+        if (inTitleExact) titleDirectHits++;
+        else if (inHayExact) metaDirectHits++;
+        else if (bt.length >= 5 && hasWholeWordOrPhrase(hay, bt, hayTokens)) synHits++;
       }
       for (var j = 0; j < expandedQuery.expandedTerms.length; j++) {
         var nt = normalizeText(expandedQuery.expandedTerms[j]);
-        if (nt && hay.indexOf(nt) !== -1) synHits++;
+        if (!nt) continue;
+        var ntPhrase = nt.indexOf(" ") !== -1;
+        var ntHit = ntPhrase ? hasWholeWordOrPhrase(hay, nt, hayTokens) : (hayTokens.indexOf(nt) !== -1);
+        if (ntHit) synHits++;
       }
-      score += directHits * 20 + Math.min(24, synHits * 6);
+      score += titleDirectHits * 24 + metaDirectHits * 12 + Math.min(20, synHits * 5);
+    }
+
+    // Penalize noisy archival/vinyl scan filenames outside historical/maps
+    if (f.category !== "historical" && f.category !== "maps") {
+      if (/\b(side-[ab]|single|vinyl|record label|7-inch|45 rpm|djvu|scan page)\b/i.test(rawTitle + " " + (asset.tags || []).join(" ")) ||
+          /\.(tiff?|pdf|djvu)(\?|$)/i.test(rawTitle) ||
+          rawTitle.length > 72) {
+        score -= 18;
+      }
+    }
+    if ((!f.category || f.category === "ALL") && asset.sourceId === "wikimedia") {
+      score -= 8;
     }
 
     if (compass && typeof compass.x === "number" && typeof compass.y === "number") {
@@ -1458,6 +1521,7 @@
     MUSIC_GENRES: MUSIC_GENRES,
     CURATED_LEXICON: CURATED_LEXICON,
     CONCEPT_PHRASES: CONCEPT_PHRASES,
+    STOP_WORDS: STOP_WORDS,
     normalizeText: normalizeText,
     normalizePtToken: normalizePtToken,
     hasWholeWordOrPhrase: hasWholeWordOrPhrase,

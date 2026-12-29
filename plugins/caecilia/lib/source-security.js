@@ -7,6 +7,7 @@ var fs = require("fs");
 var path = require("path");
 var crypto = require("crypto");
 var cp = require("child_process");
+var guard = require("./local-guard");
 var coreSec = require(path.join(__dirname, "core-bridge", "security.js"));
 
 var MAX_REDIRECTS = 3;
@@ -1035,7 +1036,7 @@ function killProcessTree(pid) {
   if (!pid) return;
   try {
     if (process.platform === "win32") {
-      cp.spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore" });
+      cp.spawnSync(guard.systemExe("taskkill"), ["/PID", String(pid), "/T", "/F"], { stdio: "ignore" });
     } else {
       process.kill(pid, "SIGKILL");
     }
@@ -1285,6 +1286,21 @@ function createSourceWatchdog(options) {
     return state.providers[pid];
   }
 
+  // Queda de rede ou bloqueio temporário não prova que a fonte voltou a ser segura:
+  // quem está em quarentena só sai com uma verificação íntegra.
+  function markDegraded(pid, rec, eventText) {
+    var cur = state.providers[pid];
+    if (cur && cur.status === "quarantined") {
+      state.providers[pid] = Object.assign({}, cur, { lastCheckedAt: rec.lastCheckedAt });
+      pushEvent(pid, "warn", "Quarentena mantida. " + eventText);
+    } else {
+      state.providers[pid] = rec;
+      pushEvent(pid, "warn", eventText);
+    }
+    persist();
+    return Object.assign({ providerId: pid }, state.providers[pid]);
+  }
+
   function probeProvider(providerId) {
     var pid = String(providerId || "");
     var spec = WATCHDOG_PROBES[pid];
@@ -1310,17 +1326,14 @@ function createSourceWatchdog(options) {
       if (spec.expect === "json") {
         // Cloudflare / WAF / Rate-limit returning HTML on 403/429/503 is degraded, NOT compromised
         if (code === 403 || code === 429 || code === 503) {
-          state.providers[pid] = {
+          return markDegraded(pid, {
             status: "degraded",
             reason: "Site bloqueou acesso automático (HTTP " + code + ") — fonte segura, mas indisponível agora.",
             latencyMs: latencyMs,
             lastStatusCode: code,
             lastCheckedAt: new Date().toISOString(),
             contentType: ct.slice(0, 64)
-          };
-          pushEvent(pid, "warn", "Fonte degradada (WAF/limite): HTTP " + code);
-          persist();
-          return Object.assign({ providerId: pid }, state.providers[pid]);
+          }, "Fonte degradada (WAF/limite): HTTP " + code);
         }
         // Only treat HTML/script as genuine hijack/compromise when endpoint returns HTTP 2xx!
         if (code >= 200 && code < 300) {
@@ -1383,17 +1396,14 @@ function createSourceWatchdog(options) {
       }
 
       // Temporary outage / rate limit -> degraded (not quarantined)
-      state.providers[pid] = {
+      return markDegraded(pid, {
         status: "degraded",
         reason: "Resposta temporária inesperada (HTTP " + code + ").",
         latencyMs: latencyMs,
         lastStatusCode: code,
         lastCheckedAt: new Date().toISOString(),
         contentType: ct.slice(0, 64)
-      };
-      pushEvent(pid, "warn", "Fonte degradada: HTTP " + code);
-      persist();
-      return Object.assign({ providerId: pid }, state.providers[pid]);
+      }, "Fonte degradada: HTTP " + code);
     }).catch(function (err) {
       var code = err && err.code;
       var msg = (err && err.message) || String(err);
@@ -1413,14 +1423,11 @@ function createSourceWatchdog(options) {
         return Object.assign({ providerId: pid }, qRec);
       }
 
-      state.providers[pid] = {
+      return markDegraded(pid, {
         status: "degraded",
         reason: "Sem conexão ou timeout: " + msg.slice(0, 140),
         lastCheckedAt: new Date().toISOString()
-      };
-      pushEvent(pid, "warn", "Falha de sonda: " + msg.slice(0, 120));
-      persist();
-      return Object.assign({ providerId: pid }, state.providers[pid]);
+      }, "Falha de sonda: " + msg.slice(0, 120));
     });
   }
 

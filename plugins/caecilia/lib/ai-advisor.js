@@ -5,7 +5,9 @@ var path = require("path");
 var coreSec = require(path.join(__dirname, "core-bridge", "security.js"));
 var sentiment = require("../client/shared/sentiment-engine");
 var sourceSec = require("./source-security");
+var geminiModel = require("./gemini-model");
 
+var guard = require("./local-guard");
 var MAX_FRAME_BYTES = 1536 * 1024; // 1.5 MB per PNG frame
 var MAX_FRAMES = 4;
 
@@ -131,6 +133,27 @@ function createMcpContextPack(store, timelineInfo, transcriptText, framePaths) {
   return { ok: true, requestPath: reqPath, responsePath: respPath, prompt: prompt };
 }
 
+// Resposta de IA é texto de fora: só passam os campos esperados, com tipo e tamanho certos
+var QUERY_CATEGORIES = { music: true, sfx: true, ambience: true, video: true, image: true, historical: true, maps: true, texture: true, icon: true, logo: true };
+
+function cleanQueries(list) {
+  return (Array.isArray(list) ? list : []).filter(function (q) { return q && typeof q === "object" && String(q.query || "").trim(); }).slice(0, 8).map(function (q) {
+    return {
+      category: QUERY_CATEGORIES[String(q.category)] === true ? String(q.category) : "ALL",
+      label: String(q.label || "Sugestão da IA").slice(0, 48),
+      query: String(q.query).slice(0, 80),
+      reason: String(q.reason || "").slice(0, 180)
+    };
+  });
+}
+
+function cleanArc(list) {
+  var out = (Array.isArray(list) ? list : []).filter(function (a) { return a && typeof a === "object" && isFinite(Number(a.val)); }).slice(0, 8).map(function (a) {
+    return { label: String(a.label || "").slice(0, 24), val: Math.max(0, Math.min(1, Number(a.val))) };
+  });
+  return out.length ? out : null;
+}
+
 function readMcpResponsePack(store) {
   var mcpCheck = coreSec.validateCommonPath(store && store.mcpDir);
   if (!mcpCheck.ok) {
@@ -141,7 +164,7 @@ function readMcpResponsePack(store) {
     return { ok: false, error: "Arquivo caecilia-mcp-response.json ainda não foi criado pelo MCP." };
   }
   try {
-    var raw = JSON.parse(fs.readFileSync(respPath, "utf8"));
+    var raw = guard.readJsonFile(respPath);
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
       return { ok: false, error: "Resposta MCP inválida." };
     }
@@ -155,17 +178,10 @@ function readMcpResponsePack(store) {
         compass: (raw.compass && typeof raw.compass.x === "number" && typeof raw.compass.y === "number")
           ? { x: Math.max(-1, Math.min(1, raw.compass.x)), y: Math.max(-1, Math.min(1, raw.compass.y)) }
           : { x: 0, y: 0 },
-        arc: Array.isArray(raw.arc) ? raw.arc.slice(0, 8) : buildEmotionalArc(0.5, 10, 100),
+        arc: cleanArc(raw.arc) || buildEmotionalArc(0.5, 10, 100),
         summaryPtBr: String(raw.summaryPtBr || "Análise importada do premiere-super-mcp.").slice(0, 800),
-        recommendedQueries: Array.isArray(raw.recommendedQueries) ? raw.recommendedQueries.slice(0, 8).map(function (q) {
-          return {
-            category: String(q.category || "music").slice(0, 20),
-            label: String(q.label || "Sugestão MCP").slice(0, 48),
-            query: String(q.query || "").slice(0, 80),
-            reason: String(q.reason || "").slice(0, 180)
-          };
-        }) : [],
-        detectedTerms: Array.isArray(raw.detectedTerms) ? raw.detectedTerms.slice(0, 8) : [],
+        recommendedQueries: cleanQueries(raw.recommendedQueries),
+        detectedTerms: (Array.isArray(raw.detectedTerms) ? raw.detectedTerms : []).slice(0, 8).map(function (t) { return String(t).slice(0, 48); }),
         privacyNote: "Análise carregada localmente via ponte premiere-super-mcp."
       }
     };
@@ -183,7 +199,7 @@ function analyzeWithGemini(options) {
   if (!apiKey) {
     return Promise.reject(new Error("Configure sua chave Gemini API nas configurações de Segurança & Config."));
   }
-  var model = String(o.model || "gemini-2.5-flash").trim();
+  var model = geminiModel.resolveGeminiModel(o.model);
   if (!/^[a-zA-Z0-9._-]{1,64}$/.test(model)) {
     return Promise.reject(new Error("Nome de modelo Gemini inválido."));
   }
@@ -253,7 +269,7 @@ function analyzeWithGemini(options) {
         : { x: 0, y: 0 },
       arc: buildEmotionalArc(0.55, (o.timelineInfo && o.timelineInfo.cutsPerMin) || 12, String(o.transcriptText || "").length),
       summaryPtBr: String(parsed.summaryPtBr || "").slice(0, 800),
-      recommendedQueries: Array.isArray(parsed.recommendedQueries) ? parsed.recommendedQueries.slice(0, 8) : [],
+      recommendedQueries: cleanQueries(parsed.recommendedQueries),
       detectedTerms: [],
       privacyNote: "Análise feita via Gemini API (com seu consentimento explícito; chave enviada somente por cabeçalho)."
     };

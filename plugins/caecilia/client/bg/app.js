@@ -61,6 +61,7 @@
     var core = cepRequire(path.join(pluginRoot, "lib", "core-bridge"));
     var storeMod = cepRequire(path.join(pluginRoot, "lib", "caecilia-store.js"));
     var secMod = cepRequire(path.join(pluginRoot, "lib", "source-security.js"));
+    var optMod = cepRequire(path.join(pluginRoot, "lib", "storage-optimizer.js"));
 
     var STORE = storeMod.createCaeciliaStore({ core: core });
     var LOGGER = core.createLogger({
@@ -76,6 +77,29 @@
 
     var boundCmdListeners = {};
     var watchdogTimer = null;
+    var cleanupMediumTimer = null;
+    var cleanupLongTimer = null;
+
+    function runStorageCleanup(tier) {
+      var cfg = STORE.getConfig();
+      if (cfg.autoOptimizeStorage === false) return;
+      try {
+        var res = optMod.runStorageOptimization(STORE, { tier: tier });
+        if (res && (res.bytesFreed > 0 || res.filesRemoved > 0 || res.entriesPruned > 0 || res.rotatedLogs > 0)) {
+          LOGGER.info("Otimização automática de armazenamento (" + tier + ")", res);
+          dispatchCepEvent(PLUGIN_ID + ".storageOptimized", res);
+        }
+      } catch (e) {
+        LOGGER.warn("Erro na otimização automática de armazenamento", e && e.message);
+      }
+    }
+
+    function scheduleStorageCleanup() {
+      if (cleanupMediumTimer) clearInterval(cleanupMediumTimer);
+      if (cleanupLongTimer) clearInterval(cleanupLongTimer);
+      cleanupMediumTimer = setInterval(function () { runStorageCleanup("medium"); }, 30 * 60 * 1000);
+      cleanupLongTimer = setInterval(function () { runStorageCleanup("long"); }, 24 * 60 * 60 * 1000);
+    }
 
     function openPanelWithAction(action, extra) {
       // Delay briefly so Augustinus WebView2 overlay finishes hiding and Premiere regains clean OS focus
@@ -184,12 +208,14 @@
         });
         window.__adobe_cep__.addEventListener(PLUGIN_ID + ".configUpdated", function () {
           scheduleWatchdog();
+          scheduleStorageCleanup();
         });
       }
 
       registerOnHubBus();
       setTimeout(registerOnHubBus, 1500);
       scheduleWatchdog();
+      scheduleStorageCleanup();
 
       // Run initial Watchdog probe only if last full check is older than watchdogIntervalHours
       var st = STORE.getWatchdogState();
@@ -200,8 +226,20 @@
         setTimeout(runPeriodicWatchdog, 6000);
       }
 
+      // Deferred non-blocking automatic storage cleanup (medium every boot, long every >24h)
+      if (cfg.autoOptimizeStorage !== false) {
+        setTimeout(function () {
+          var sMeta = STORE.getStorageMeta();
+          var lastLong = sMeta.lastLongCleanupAt ? Date.parse(sMeta.lastLongCleanupAt) : 0;
+          var longDue = (Date.now() - (isFinite(lastLong) ? lastLong : 0)) >= 24 * 60 * 60 * 1000;
+          runStorageCleanup(longDue ? "all" : "medium");
+        }, 15000);
+      }
+
       window.addEventListener("beforeunload", function () {
         if (watchdogTimer) clearInterval(watchdogTimer);
+        if (cleanupMediumTimer) clearInterval(cleanupMediumTimer);
+        if (cleanupLongTimer) clearInterval(cleanupLongTimer);
         dispatchCepEvent("com.totustuusmariae.hub.unregister", { pluginId: PLUGIN_ID });
       });
     }

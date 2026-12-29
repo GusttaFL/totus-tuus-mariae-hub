@@ -3,6 +3,8 @@
 var sourceSec = require("./source-security");
 var sentiment = require("../client/shared/sentiment-engine");
 var lexicon = require("./lexicon-consensus");
+var localLib = require("./local-library");
+var geminiModel = require("./gemini-model");
 
 var HOUR = 60 * 60 * 1000;
 var DAY = 24 * HOUR;
@@ -188,17 +190,23 @@ function normalizeOpenverse(json, category) {
 
 function normalizeWikimedia(json, category) {
   var out = [];
+  var seenStems = {};
   var pages = (json && json.query && json.query.pages && typeof json.query.pages === "object") ? json.query.pages : {};
   var keys = Object.keys(pages);
   for (var i = 0; i < keys.length; i++) {
     var pg = pages[keys[i]];
     var info = pg && Array.isArray(pg.imageinfo) ? pg.imageinfo[0] : null;
     if (!info || !info.url) continue;
+    var rawPgTitle = String(pg.title || "").replace(/^File:/i, "");
+    var rawUrlStr = String(info.url || "");
+    var mime = String(info.mime || "").toLowerCase();
+    // Skip unusable archival document/raw raster formats
+    if (/\.(tiff?|pdf|djvu|xcf|stl|midi?|ogx)(\?|$)/i.test(rawUrlStr) || /\.(tiff?|pdf|djvu|xcf|stl|midi?|ogx)$/i.test(rawPgTitle)) continue;
+    if (mime === "image/tiff" || mime === "application/pdf") continue;
     var meta = info.extmetadata || {};
     var lic = (meta.LicenseShortName && meta.LicenseShortName.value) || "";
     var authorRaw = (meta.Artist && meta.Artist.value) || "Wikimedia Commons";
     var author = authorRaw.replace(/<[^>]+>/g, " ").trim();
-    var mime = String(info.mime || "").toLowerCase();
     var inferredCat = category;
     if (category === "ALL") {
       if (mime.indexOf("audio/") === 0) inferredCat = "music";
@@ -208,17 +216,21 @@ function normalizeWikimedia(json, category) {
     var wantAudio = (category === "music" || category === "sfx" || category === "ambience");
     var wantVideo = (category === "video");
     if (wantAudio) {
-      var isPlayableAudio = (mime.indexOf("audio/") === 0) || /\.(mp3|wav|ogg|flac|m4a)(\?|$)/i.test(String(info.url || ""));
+      var isPlayableAudio = (mime.indexOf("audio/") === 0) || /\.(mp3|wav|ogg|flac|m4a)(\?|$)/i.test(rawUrlStr);
       if (!isPlayableAudio) continue;
     }
     if (wantVideo) {
-      var isPlayableVideo = (mime.indexOf("video/") === 0) || /\.(mp4|webm|ogv|mov)(\?|$)/i.test(String(info.url || ""));
+      var isPlayableVideo = (mime.indexOf("video/") === 0) || /\.(mp4|webm|ogv|mov)(\?|$)/i.test(rawUrlStr);
       if (!isPlayableVideo) continue;
     }
+    var cleanTitle = rawPgTitle.replace(/\.(webp|jpe?g|png|gif|svg|mp3|wav|ogg|flac|m4a|mp4|webm|ogv|mov)$/i, "").replace(/_/g, " ").trim() || rawPgTitle;
+    var baseStem = sentiment.normalizeText(cleanTitle);
+    if (baseStem && seenStems[baseStem]) continue;
+    if (baseStem) seenStems[baseStem] = true;
     var it = buildItem(PROVIDER_BY_ID.wikimedia, {
       id: String(pg.pageid || keys[i]),
       category: inferredCat,
-      title: String(pg.title || "").replace(/^File:/i, ""),
+      title: cleanTitle,
       author: author,
       license: lic,
       width: info.width,
@@ -308,14 +320,16 @@ function normalizeLoc(json, category) {
     if (!r) continue;
     var img = Array.isArray(r.image_url) ? r.image_url[r.image_url.length - 1] : "";
     if (!img) continue;
-    var rights = String(r.rights_advisory || r.access_restricted === false ? "Public Domain" : "").trim();
     if (r.access_restricted === true) continue;
+    // O aviso de direitos vem em texto livre: sem uma liberação explícita, não dá para chamar de domínio público
+    var advisory = [].concat(r.rights_advisory || []).join(" ").trim();
+    if (advisory && !/no known (copyright )?restrictions|public domain|no copyright/i.test(advisory)) continue;
     var it = buildItem(PROVIDER_BY_ID.loc, {
       id: String(r.id || i),
       category: category === "maps" ? "maps" : "historical",
       title: r.title,
       author: (Array.isArray(r.contributor) && r.contributor[0]) || "Library of Congress",
-      license: rights || "Public Domain",
+      license: "Public Domain",
       era: r.date || "",
       tags: Array.isArray(r.subject) ? r.subject.slice(0, 5) : [],
       previewUrl: img,
@@ -714,7 +728,8 @@ function normalizeJamendo(json) {
       license: lic,
       durationSec: r.duration || 0,
       tags: (r.musicinfo && r.musicinfo.tags && Array.isArray(r.musicinfo.tags.genres)) ? r.musicinfo.tags.genres : ["music"],
-      previewUrl: r.image || r.audio,
+      previewUrl: r.audio,
+      thumbUrl: r.image,
       downloadUrl: r.audio,
       pageUrl: r.shareurl
     });
@@ -792,7 +807,9 @@ function buildProviderRequest(provider, queryEn, category, secrets, limit, expan
       break;
     }
     case "wikimedia": {
-      var wmType = (category === "music" || category === "sfx" || category === "ambience") ? "filetype:audio " : (category === "video" ? "filetype:video " : "");
+      var wmType = (category === "music" || category === "sfx" || category === "ambience")
+        ? "filetype:audio "
+        : (category === "video" ? "filetype:video " : ((category === "ALL" || category === "image") ? "filetype:bitmap " : ""));
       var wmQuery = (category === "music") ? musicQ : qStr;
       url = "https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrlimit=" + lim + "&gsrsearch=" + encodeURIComponent(wmType + (wmQuery || "history")) + "&prop=imageinfo&iiprop=url|size|mime|extmetadata&iiurlwidth=640&format=json";
       break;
@@ -954,7 +971,7 @@ function verifyApiKey(keyName, apiKey, opts) {
       headers.Authorization = "Client-ID " + key;
       break;
     case "gemini": {
-      var model = String(o.model || "gemini-2.5-flash").replace(/[^a-zA-Z0-9._-]/g, "") || "gemini-2.5-flash";
+      var model = geminiModel.resolveGeminiModel(String(o.model || "").replace(/[^a-zA-Z0-9._-]/g, ""));
       url = "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + "?fields=name";
       headers["x-goog-api-key"] = key;
       break;
@@ -1090,7 +1107,8 @@ function createMediaHub(options) {
     }
     var apiQuery = (expanded && (expanded.searchQuery || expanded.englishQuery)) || "";
     if (provider.id === "incompetech") {
-      return loadIncompetechCatalog(childAbort).then(function (arr) {
+      // O catálogo é compartilhado: cancelar uma busca não pode derrubar o download das outras
+      return loadIncompetechCatalog(null).then(function (arr) {
         return {
           providerId: "incompetech",
           items: normalizeIncompetech(arr, expanded, category, limit || 12)
@@ -1294,12 +1312,20 @@ function createMediaHub(options) {
     });
   }
 
+  // O endereço precisa ser do site (ou de um subdomínio dele); aparecer em outro ponto do link não conta
+  function isUrlOfHost(link, host) {
+    try {
+      var name = new URL(String(link || "")).hostname.toLowerCase();
+      return name === host || name.slice(-host.length - 1) === "." + host;
+    } catch (_e) { return false; }
+  }
+
   function applyCategoryPurityScore(it, category) {
     if (!it) return true;
     var text = [it.title || "", (it.tags || []).join(" ")].join(" ");
     if (category === "music") {
       if (MUSIC_SFX_BLOCK_RE.test(text)) return false;
-      if (it.sourceId === "openverse" && it.durationSec > 0 && it.durationSec < 25 && String(it.downloadUrl || "").indexOf("freesound.org") !== -1) {
+      if (it.sourceId === "openverse" && it.durationSec > 0 && it.durationSec < 25 && isUrlOfHost(it.downloadUrl, "freesound.org")) {
         it.affinityScore = Math.max(0, (it.affinityScore || 0) - 35);
       }
     } else if (category === "sfx") {
@@ -1314,6 +1340,9 @@ function createMediaHub(options) {
     var p = params || {};
     var query = String(p.query || "");
     var category = String(p.category || "ALL");
+    // "sound" = todos os sons: música, efeito e ambiente juntos
+    var isSound = category === "sound";
+    var textCat = isSound ? "ALL" : category;
     var compass = p.compass || null;
     var cfg = store ? store.getConfig() : { enabledProviders: {}, licenseMode: "separated_all" };
     var secrets = store ? store.getSecrets() : {};
@@ -1335,19 +1364,26 @@ function createMediaHub(options) {
       };
     }
 
-    var consensusPromise = (p.skipLexicon || p._isFallback || !query.trim())
+    var isMyImports = (category === "my_imports");
+    var localOnlyReq = Boolean(isMyImports || p.localOnly || (Array.isArray(p.providerIds) && p.providerIds.length === 1 && p.providerIds[0] === "local_pc"));
+    var localSubCat = isMyImports ? String(p.localSubCategory || "ALL") : category;
+
+    var consensusPromise = (localOnlyReq || p.skipLexicon || p._isFallback || !query.trim())
       ? Promise.resolve({})
-      : lexicon.resolveQueryConsensus(query, category, {
-          store: store,
-          transport: opts.lexiconTransport || null,
-          dnsLookup: dnsLookup,
-          abortRef: null
-        }).catch(function () { return {}; });
+      : Promise.race([
+          lexicon.resolveQueryConsensus(query, textCat, {
+            store: store,
+            transport: opts.lexiconTransport || null,
+            dnsLookup: dnsLookup,
+            abortRef: null
+          }).catch(function () { return {}; }),
+          new Promise(function (resolve) { setTimeout(function () { resolve({}); }, 1200); })
+        ]);
 
     return consensusPromise.then(function (consensusMap) {
       if (isAborted) {
         return {
-          expanded: sentiment.expandSentimentQuery(query, category),
+          expanded: sentiment.expandSentimentQuery(query, isMyImports ? localSubCat : textCat),
           licenseMode: licenseMode,
           freeNoAttr: [],
           ccBy: [],
@@ -1360,12 +1396,20 @@ function createMediaHub(options) {
           aborted: true
         };
       }
-      var expanded = sentiment.expandSentimentQuery(query, category, consensusMap);
-      var targetProviders = PROVIDERS.filter(function (prov) {
+      var expanded = sentiment.expandSentimentQuery(query, isMyImports ? localSubCat : textCat, consensusMap, localOnlyReq ? { skipTypoCorrection: false } : null);
+      var localOnly = localOnlyReq;
+      var includeLocal = localOnly || !p.excludeLocal && (!Array.isArray(p.providerIds) || p.providerIds.length === 0 || p.providerIds.indexOf("local_pc") !== -1);
+
+      var targetProviders = localOnly ? [] : PROVIDERS.filter(function (prov) {
         if (cfg.enabledProviders && cfg.enabledProviders[prov.id] === false) return false;
         if (Array.isArray(p.providerIds) && p.providerIds.length && p.providerIds.indexOf(prov.id) === -1) return false;
-        if (category !== "ALL" && prov.kinds.indexOf(category) === -1) return false;
+        if (!isSound && category !== "ALL" && prov.kinds.indexOf(category) === -1) return false;
         return true;
+      });
+      var jobs = [];
+      targetProviders.forEach(function (prov) {
+        if (!isSound) return jobs.push({ prov: prov, cat: category });
+        ["music", "sfx"].forEach(function (c) { if (prov.kinds.indexOf(c) !== -1) jobs.push({ prov: prov, cat: c }); });
       });
 
       var allItems = [];
@@ -1376,8 +1420,39 @@ function createMediaHub(options) {
       var skippedOptional = [];
       var partialTimer = null;
 
+      if (includeLocal && store && typeof store.getLocalLibrary === "function") {
+        var lib = store.getLocalLibrary();
+        if (lib && Array.isArray(lib.items) && lib.items.length > 0) {
+          var localHits = localLib.searchLocalLibrary(lib.items, expanded, localSubCat, compass, localOnly ? 200 : 24, { lexiconMap: consensusMap });
+          for (var lh = 0; lh < localHits.length; lh++) {
+            var lit = localHits[lh];
+            var lk = lit.sourceId + ":" + lit.id;
+            if (seen[lk]) continue;
+            seen[lk] = true;
+            allItems.push(lit);
+          }
+          if (localHits.length > 0) {
+            sourceCounts.local_pc = localHits.length;
+          }
+        }
+      }
+
       function buildSnapshot(isFinal) {
-        allItems.sort(function (a, b) { return (b.affinityScore || 0) - (a.affinityScore || 0); });
+        if ((category === "ALL" || isSound) && !localOnly) {
+          var baseSorted = allItems.slice().sort(function (a, b) { return (b.affinityScore || 0) - (a.affinityScore || 0); });
+          var srcSeen = {};
+          var decorated = baseSorted.map(function (it) {
+            var sid = String(it.sourceId || "");
+            var n = (srcSeen[sid] || 0) + 1;
+            srcSeen[sid] = n;
+            var penalty = n > 2 ? (n - 2) * 4 : 0;
+            return { it: it, rank: (it.affinityScore || 0) - penalty };
+          });
+          decorated.sort(function (a, b) { return b.rank - a.rank; });
+          allItems = decorated.map(function (d) { return d.it; });
+        } else {
+          allItems.sort(function (a, b) { return (b.affinityScore || 0) - (a.affinityScore || 0); });
+        }
         var split = sentiment.separateByLicenseTier(allItems, licenseMode);
         return {
           expanded: expanded,
@@ -1405,10 +1480,18 @@ function createMediaHub(options) {
         }, 45);
       }
 
-      return Promise.all(targetProviders.map(function (prov) {
+      if (localOnly) {
+        return Promise.resolve(buildSnapshot(true));
+      }
+      if (allItems.length > 0 && onPartial) {
+        try { onPartial(buildSnapshot(false)); } catch (_lp) {}
+      }
+
+      return Promise.all(jobs.map(function (job) {
+        var prov = job.prov;
         var cAbort = { abort: null, aborted: false };
         childAborts.push(cAbort);
-        return fetchProvider(prov, expanded, category, secrets, p.limitPerProvider || 8, cAbort).then(function (b) {
+        return fetchProvider(prov, expanded, job.cat, secrets, p.limitPerProvider || 8, cAbort).then(function (b) {
           if (isAborted || b.aborted) return b;
           if (b.quarantined) quarantinedSkipped.push(b.providerId);
           if (b.error) providerErrors.push({ providerId: b.providerId, error: b.error });
@@ -1418,8 +1501,8 @@ function createMediaHub(options) {
             var it = Object.assign({}, b.items[j]);
             var dKey = it.sourceId + ":" + it.id;
             if (seen[dKey]) continue;
-            it.affinityScore = sentiment.scoreAsset(it, expanded, compass, { category: category });
-            if (!applyCategoryPurityScore(it, category)) continue;
+            it.affinityScore = sentiment.scoreAsset(it, expanded, compass, { category: job.cat });
+            if (!applyCategoryPurityScore(it, job.cat)) continue;
             seen[dKey] = true;
             allItems.push(it);
             added++;

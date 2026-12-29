@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8" standalone="no"?>
-<ExtensionManifest Version="7.0" ExtensionBundleId="com.totustuusmariae.caecilia" ExtensionBundleVersion="1.1.0" ExtensionBundleName="Caecilia"
+<ExtensionManifest Version="7.0" ExtensionBundleId="com.totustuusmariae.caecilia" ExtensionBundleVersion="1.2.0" ExtensionBundleName="Caecilia"
     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
     <ExtensionList>
-        <Extension Id="com.totustuusmariae.caecilia.bg" Version="1.1.0"/>
-        <Extension Id="com.totustuusmariae.caecilia.panel" Version="1.1.0"/>
+        <Extension Id="com.totustuusmariae.caecilia.bg" Version="1.2.0"/>
+        <Extension Id="com.totustuusmariae.caecilia.panel" Version="1.2.0"/>
     </ExtensionList>
     <ExecutionEnvironment>
         <HostList>

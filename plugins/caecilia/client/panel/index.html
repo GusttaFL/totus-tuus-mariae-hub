@@ -3,6 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <!-- Só roda script que veio com o plugin: texto de site ou de IA nunca vira código -->
+  <meta http-equiv="Content-Security-Policy" content="script-src 'self' file:; object-src 'none'; base-uri 'none'" />
   <title>Caecilia — Totus Tuus Mariae</title>
   <link rel="stylesheet" href="../shared/theme-engine/base.css" />
   <link rel="stylesheet" href="panel.css" />
@@ -19,13 +21,10 @@
               <circle cx="18" cy="16" r="3"/>
             </svg>
           </div>
-          <div>
-            <div class="cc-title-row">
-              <h1 class="cc-title">Caecilia</h1>
-              <span id="cc-wd-pill" class="cc-badge cc-badge-free">Watchdog OK</span>
-              <span id="cc-seq-pill" class="cc-badge cc-badge-muted">Premiere</span>
-            </div>
-            <p class="cc-sub">Totus Tuus Mariae • Acervo Livre &amp; IA Híbrida</p>
+          <div class="cc-title-row" title="Totus Tuus Mariae">
+            <h1 class="cc-title">Caecilia</h1>
+            <span id="cc-wd-pill" class="cc-badge cc-badge-free" style="display:none"></span>
+            <span id="cc-seq-pill" class="cc-badge cc-badge-muted">Premiere</span>
           </div>
         </div>
         <nav class="cc-tabs" role="tablist" aria-label="Abas do Caecilia">
@@ -47,16 +46,57 @@
               <button id="btn-clear-search" type="button" class="cc-clear-x" title="Limpar busca" aria-label="Limpar busca" style="display:none">&times;</button>
             </div>
             <button id="btn-search" type="button" class="ttm-btn ttm-btn-primary">Buscar</button>
-            <button id="btn-toggle-compass" type="button" class="ttm-btn cc-btn-sm" title="Bússola emocional 2D">Bússola</button>
-            <button id="btn-save-search" type="button" class="ttm-btn cc-btn-sm" title="Salvar busca nos Favoritos e no Augustinus">Salvar</button>
+            <button id="btn-toggle-compass" type="button" class="ttm-btn" aria-expanded="false" aria-controls="cc-compass-wrap" title="Escolher pelo clima"><svg class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg><span id="cc-compass-btn-text">Bússola</span></button>
+            <button id="btn-toggle-filters" type="button" class="ttm-btn" aria-expanded="false" aria-controls="cc-filters">Filtros</button>
           </div>
 
-          <div class="cc-clean-row">
-            <div class="cc-filter-head">
-              <span class="cc-filter-label">Categoria</span>
-              <span id="cc-results-meta" class="cc-badge cc-badge-muted">0 itens</span>
+          <div id="cc-compass-wrap" class="cc-compass-wrap">
+            <svg id="cc-compass-svg" class="cc-compass-svg" viewBox="0 0 200 150" role="img" aria-label="Bússola de clima: clique ou arraste. Os botões ao lado fazem o mesmo.">
+              <line x1="100" y1="14" x2="100" y2="136" stroke="rgba(255,255,255,0.16)" stroke-dasharray="3 3"/>
+              <line x1="10" y1="75" x2="190" y2="75" stroke="rgba(255,255,255,0.16)" stroke-dasharray="3 3"/>
+              <circle cx="100" cy="75" r="28" fill="none" stroke="rgba(255,255,255,0.08)"/>
+              <circle cx="100" cy="75" r="54" fill="none" stroke="rgba(255,255,255,0.06)"/>
+              <text x="100" y="11" text-anchor="middle" fill="var(--ttm-text)" font-size="8.5" font-weight="600">AGITADO / INTENSO</text>
+              <text x="100" y="146" text-anchor="middle" fill="var(--ttm-text)" font-size="8.5" font-weight="600">CALMO / SUAVE</text>
+              <text x="6" y="71" fill="var(--ttm-text)" font-size="8.5" font-weight="600">TRISTE / TENSO</text>
+              <text x="194" y="71" text-anchor="end" fill="var(--ttm-text)" font-size="8.5" font-weight="600">ALEGRE / POSITIVO</text>
+              <g id="cc-compass-target" style="display:none">
+                <circle cx="100" cy="75" r="10" fill="none" stroke="var(--ttm-accent)" stroke-dasharray="2 2"/>
+                <circle cx="100" cy="75" r="3.5" fill="var(--ttm-accent)" stroke="#fff" stroke-width="1"/>
+              </g>
+            </svg>
+            <div style="display:flex;flex-direction:column;gap:5px">
+              <div id="cc-compass-label" class="cc-compass-label" aria-live="polite">Clique no clima que você quer</div>
+              <div class="cc-chips">
+                <button type="button" class="cc-chip js-mood-shortcut" data-q="alegre">Alegre</button>
+                <button type="button" class="cc-chip js-mood-shortcut" data-q="engracada">Engraçado</button>
+                <button type="button" class="cc-chip js-mood-shortcut" data-q="epico">Épico</button>
+                <button type="button" class="cc-chip js-mood-shortcut" data-q="calmo">Calmo</button>
+                <button type="button" class="cc-chip js-mood-shortcut" data-q="triste">Triste</button>
+                <button type="button" class="cc-chip js-mood-shortcut" data-q="suspense">Suspense</button>
+                <button type="button" class="cc-chip js-mood-shortcut" data-q="acao">Ação</button>
+                <button type="button" class="cc-chip js-mood-shortcut" data-q="sagrado">Sagrado</button>
+              </div>
+              <div>
+                <button id="btn-reset-compass" type="button" class="ttm-btn cc-btn-sm">Limpar clima</button>
+              </div>
             </div>
-            <div class="cc-chips" id="cc-cat-strip"></div>
+          </div>
+
+          <div class="cc-row">
+            <div class="cc-chips" id="cc-kind-strip" role="group" aria-label="O que você procura"></div>
+            <button id="btn-my-imports" type="button" class="ttm-btn cc-mine-btn js-cat" data-cat="my_imports" title="Seus arquivos do PC: pastas, análise e correções"><svg class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h6l2 3h10v10H3z"/></svg><span>Minhas importações</span><span id="cc-mine-count" class="cc-mine-count"></span></button>
+          </div>
+          <div class="cc-row" id="cc-refine-row">
+            <div class="cc-row-tight">
+              <div class="cc-chips" id="cc-src-strip" role="group" aria-label="De onde vem">
+                <button type="button" class="cc-chip is-active js-src" data-src="all" aria-pressed="true">PC e internet</button>
+                <button type="button" class="cc-chip js-src" data-src="pc" aria-pressed="false">Meu PC</button>
+                <button type="button" class="cc-chip js-src" data-src="web" aria-pressed="false">Internet</button>
+              </div>
+              <div class="cc-chips cc-cat-strip" id="cc-cat-strip" role="group" aria-label="Tipo"></div>
+            </div>
+            <span id="cc-results-meta" class="cc-count" aria-live="polite"></span>
           </div>
 
           <div id="cc-suggest-bar" class="cc-suggest-bar" style="display:none"></div>
@@ -82,46 +122,8 @@
             </div>
           </div>
 
-          <div id="cc-compass-wrap" class="cc-compass-wrap">
-            <svg id="cc-compass-svg" class="cc-compass-svg" viewBox="0 0 200 150" aria-label="Bússola Emocional 2D">
-              <line x1="100" y1="14" x2="100" y2="136" stroke="rgba(255,255,255,0.16)" stroke-dasharray="3 3"/>
-              <line x1="10" y1="75" x2="190" y2="75" stroke="rgba(255,255,255,0.16)" stroke-dasharray="3 3"/>
-              <circle cx="100" cy="75" r="28" fill="none" stroke="rgba(255,255,255,0.08)"/>
-              <circle cx="100" cy="75" r="54" fill="none" stroke="rgba(255,255,255,0.06)"/>
-              <text x="100" y="11" text-anchor="middle" fill="#cbd5e1" font-size="7.5" font-weight="600">AGITADO / INTENSO</text>
-              <text x="100" y="146" text-anchor="middle" fill="#cbd5e1" font-size="7.5" font-weight="600">CALMO / SUAVE</text>
-              <text x="6" y="71" fill="#cbd5e1" font-size="6.8" font-weight="600">TRISTE / TENSO</text>
-              <text x="194" y="71" text-anchor="end" fill="#cbd5e1" font-size="6.8" font-weight="600">ALEGRE / POSITIVO</text>
-              <text x="52" y="42" text-anchor="middle" fill="rgba(203,213,225,0.45)" font-size="6.5">Tenso / Ação</text>
-              <text x="148" y="42" text-anchor="middle" fill="rgba(203,213,225,0.45)" font-size="6.5">Alegre / Épico</text>
-              <text x="52" y="112" text-anchor="middle" fill="rgba(203,213,225,0.45)" font-size="6.5">Triste / Melancólico</text>
-              <text x="148" y="112" text-anchor="middle" fill="rgba(203,213,225,0.45)" font-size="6.5">Calmo / Leve</text>
-              <g id="cc-compass-target" style="display:none">
-                <circle cx="100" cy="75" r="10" fill="none" stroke="var(--ttm-accent)" stroke-dasharray="2 2"/>
-                <circle cx="100" cy="75" r="3.5" fill="var(--ttm-accent)" stroke="#fff" stroke-width="1"/>
-              </g>
-            </svg>
-            <div style="display:flex;flex-direction:column;gap:5px">
-              <div style="font-size:10.5px;font-weight:600">Bússola de Clima Musical</div>
-              <div id="cc-compass-label" style="font-size:10px;color:var(--ttm-muted)">Alvo: Livre (clique em uma região ou atalho abaixo).</div>
-              <div class="cc-chips">
-                <button type="button" class="cc-chip js-mood-shortcut" data-q="alegre">Alegre</button>
-                <button type="button" class="cc-chip js-mood-shortcut" data-q="engracada">Engraçado</button>
-                <button type="button" class="cc-chip js-mood-shortcut" data-q="epico">Épico</button>
-                <button type="button" class="cc-chip js-mood-shortcut" data-q="calmo">Calmo</button>
-                <button type="button" class="cc-chip js-mood-shortcut" data-q="triste">Triste</button>
-                <button type="button" class="cc-chip js-mood-shortcut" data-q="suspense">Suspense</button>
-                <button type="button" class="cc-chip js-mood-shortcut" data-q="acao">Ação</button>
-                <button type="button" class="cc-chip js-mood-shortcut" data-q="sagrado">Sagrado</button>
-              </div>
-              <div>
-                <button id="btn-reset-compass" type="button" class="ttm-btn cc-btn-sm">Resetar Bússola</button>
-              </div>
-            </div>
-          </div>
 
-          <div id="cc-exp-bar" class="cc-exp-bar" style="display:none"></div>
-
+          <div id="cc-filters" class="cc-filters">
           <div class="cc-clean-row cc-inline-bar">
             <div class="cc-seg cc-seg-inline" id="cc-license-seg" role="group" aria-label="Filtro de licença">
               <button type="button" class="cc-seg-btn is-active js-lic-mode" data-lic="separated_all">Todas</button>
@@ -130,10 +132,11 @@
             </div>
             <label style="display:flex;align-items:center;gap:5px;font-size:10px;color:var(--ttm-muted);cursor:pointer">
               <input id="chk-place-timeline" type="checkbox" checked />
-              <span>Trilha livre</span>
+              <span>Colocar em trilha livre</span>
             </label>
+            <button id="btn-save-search" type="button" class="ttm-btn cc-btn-sm" title="Salvar busca nos Favoritos e no Augustinus">Salvar esta busca</button>
             <button id="btn-toggle-external" type="button" class="cc-toggle-link" aria-expanded="false">
-              <span>Mais fontes / Importar PC</span>
+              <span>Mais sites</span>
               <svg class="cc-ico cc-ico-sm cc-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
             </button>
             <select id="sel-license-mode" style="display:none" aria-hidden="true">
@@ -145,119 +148,113 @@
 
           <div id="cc-external-drawer" class="cc-drawer">
             <span style="font-size:10px;color:var(--ttm-muted);line-height:1.35">
-              Sites com bloqueio anti-bot (WAF) e a YouTube Audio Library abrem direto no seu navegador oficial. Depois de baixar, importe aqui com 1 clique.
+              Estes sites abrem no seu navegador. Baixe por lá e traga o arquivo para uma pasta de Minhas importações.
             </span>
             <div class="cc-row-tight">
               <button type="button" class="ttm-btn cc-btn-sm js-open-ext" data-ext="youtube_audio_library">YouTube Audio Library</button>
+              <button type="button" class="ttm-btn cc-btn-sm js-open-ext" data-ext="pixabay_music">Pixabay Music (Site)</button>
               <button type="button" class="ttm-btn cc-btn-sm js-open-ext" data-ext="artic">ARTIC (CC0)</button>
               <button type="button" class="ttm-btn cc-btn-sm js-open-ext" data-ext="loc">Library of Congress (PD)</button>
-              <button id="btn-import-local" type="button" class="ttm-btn ttm-btn-primary cc-btn-sm">Importar Arquivo do PC</button>
+              <button id="btn-import-local" type="button" class="ttm-btn cc-btn-sm" title="Escolhe um arquivo do PC e coloca direto no projeto do Premiere">Levar 1 arquivo do PC ao Premiere</button>
             </div>
+          </div>
+          <div id="cc-exp-bar" class="cc-exp-bar" style="display:none"></div>
           </div>
         </div>
 
-        <!-- Custom Catholic Gothic Themed Audio Player (50% default saved volume) -->
-        <div id="cc-player" class="cc-player" role="region" aria-label="Reprodutor de preview">
-          <div class="cc-player-top">
+        <div id="cc-live-alert" class="cc-mcp-ready" role="status" style="display:none">
+          <span id="cc-live-alert-text" class="cc-live-alert-text"></span>
+          <div class="cc-row-tight">
+            <button id="btn-live-show" type="button" class="ttm-btn ttm-btn-primary cc-btn-sm">Ver novos</button>
+            <button id="btn-live-dismiss" type="button" class="ttm-btn cc-btn-sm">OK</button>
+          </div>
+        </div>
+
+        <!-- Minhas importações: análise, pastas e tipos -->
+        <div id="cc-my-imports-panel" class="cc-card cc-imports-panel" style="display:none">
+          <div class="cc-row">
             <div class="cc-row-tight">
-              <button id="btn-audio-toggle" type="button" class="ttm-btn ttm-btn-primary cc-btn-icon" title="Tocar / Pausar" aria-label="Tocar ou pausar">
-                <svg id="ico-audio-play" class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-                <svg id="ico-audio-pause" class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="currentColor" style="display:none"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
-              </button>
-              <button id="btn-audio-stop" type="button" class="ttm-btn cc-btn-icon" title="Parar e fechar" aria-label="Parar">
-                <svg class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12"/></svg>
-              </button>
+              <strong class="cc-h2">Minhas importações</strong>
+              <span id="cc-my-imports-count" class="cc-count"></span>
             </div>
-            <div class="cc-player-meta">
-              <div style="display:flex;align-items:center;gap:5px;min-width:0">
-                <div id="cc-audio-title" class="cc-player-title">Preview</div>
-                <span id="cc-audio-quality" class="cc-badge cc-badge-muted" style="display:none;font-size:8.5px;padding:1px 5px"></span>
+            <button id="btn-imports-back" type="button" class="ttm-btn">Voltar à busca</button>
+          </div>
+
+          <div id="cc-imports-mcp-hero" class="cc-mcp-hero">
+            <div class="cc-step" id="cc-step-hear">
+              <span class="cc-step-n" aria-hidden="true">1</span>
+              <div class="cc-step-body">
+                <div class="cc-row"><strong>Ouvir os sons no seu PC</strong><span class="cc-step-count"></span></div>
+                <div class="cc-bar" aria-hidden="true"><i></i></div>
+                <div class="cc-count cc-step-hint"></div>
               </div>
-              <div id="cc-audio-state" class="cc-player-sub">Carregando...</div>
             </div>
-            <div class="cc-player-vol">
-              <button id="btn-audio-mute" type="button" class="ttm-btn cc-btn-icon" title="Silenciar / Ativar som" aria-label="Alternar mudo">
-                <svg id="ico-vol-on" class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a9 9 0 0 1 0 14"/></svg>
-                <svg id="ico-vol-off" class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="display:none"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
-              </button>
-              <input id="rng-audio-vol" type="range" class="cc-range" min="0" max="100" step="1" value="50" aria-label="Volume do preview" />
-              <span id="lbl-audio-vol" class="cc-player-time">50%</span>
+            <div class="cc-step" id="cc-step-ai">
+              <span class="cc-step-n" aria-hidden="true">2</span>
+              <div class="cc-step-body">
+                <div class="cc-row"><strong>A IA dá tipo, palavras e clima</strong><span class="cc-step-count"></span></div>
+                <div class="cc-bar" aria-hidden="true"><i></i></div>
+                <div class="cc-count cc-step-hint"></div>
+              </div>
+            </div>
+            <div id="cc-imports-mcp-warn" class="cc-mcp-warn" style="display:none">
+              <span>Falta a chave do Gemini (grátis) para o passo 2.</span>
+              <button type="button" class="ttm-btn js-open-keys">Colocar chave</button>
+            </div>
+            <div class="cc-row">
+              <div class="cc-row-tight">
+                <button id="btn-imports-ai-auto" type="button" class="ttm-btn ttm-btn-primary cc-btn-main">Analisar</button>
+                <button id="btn-imports-redo" type="button" class="ttm-btn cc-btn-main">Refazer análise...</button>
+              </div>
+              <button id="btn-imports-mcp-help-toggle" type="button" class="cc-toggle-link" aria-expanded="false"><span>Outras formas</span><svg class="cc-ico cc-ico-sm cc-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></button>
+            </div>
+            <div id="cc-imports-mcp-help" class="cc-drawer">
+              <div class="cc-row"><span class="cc-count">Só o passo 1. Grátis, sem internet.</span><button id="btn-imports-measure" type="button" class="ttm-btn">Só ouvir no PC</button></div>
+              <div class="cc-row"><span class="cc-count">Passo 2 pelo seu chat de IA com o Premiere Super MCP. <span id="cc-imports-mcp-badge"></span></span><div class="cc-row-tight"><button id="btn-imports-mcp-run" type="button" class="ttm-btn">Copiar pedido</button><button id="btn-imports-mcp-apply" type="button" class="ttm-btn">Usar resposta</button></div></div>
+            </div>
+            <div id="cc-imports-mcp-ready" class="cc-mcp-ready" style="display:none">
+              <span id="cc-imports-mcp-ready-text" class="cc-live-alert-text">A resposta do chat chegou.</span>
+              <div class="cc-row-tight">
+                <button id="btn-imports-mcp-confirm-apply" type="button" class="ttm-btn ttm-btn-primary">Usar resposta</button>
+                <button id="btn-imports-mcp-dismiss" type="button" class="ttm-btn">Ignorar</button>
+              </div>
             </div>
           </div>
-          <div class="cc-player-seek">
-            <span id="lbl-audio-cur" class="cc-player-time">00:00</span>
-            <input id="rng-audio-seek" type="range" class="cc-range cc-range-seek" min="0" max="1000" step="1" value="0" aria-label="Progresso do áudio" />
-            <span id="lbl-audio-dur" class="cc-player-time">00:00</span>
+
+          <div id="cc-imports-dropzone" class="cc-dropzone">
+            <div id="cc-imports-folders" class="cc-lf-groups"></div>
+            <div class="cc-row">
+              <div class="cc-row-tight">
+                <button id="btn-import-folder" type="button" class="ttm-btn">Adicionar pasta</button>
+                <button id="btn-imports-add-files" type="button" class="ttm-btn">Adicionar arquivos</button>
+                <span class="cc-count">ou arraste para cá</span>
+              </div>
+              <button id="btn-imports-more" type="button" class="cc-toggle-link" aria-expanded="false"><span>Mais</span><svg class="cc-ico cc-ico-sm cc-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></button>
+            </div>
+            <div id="cc-imports-more" class="cc-drawer">
+              <div class="cc-row-tight">
+                <input id="inp-imports-path" type="text" class="ttm-input cc-grow" placeholder="Colar o caminho da pasta (ex.: D:\Musicas)" aria-label="Caminho da pasta" />
+                <button id="btn-imports-index-path" type="button" class="ttm-btn">Adicionar</button>
+              </div>
+              <div class="cc-row">
+                <button id="btn-imports-rescan" type="button" class="ttm-btn">Conferir todas as pastas</button>
+                <button id="btn-imports-clear" type="button" class="ttm-btn cc-btn-danger-soft">Esvaziar a lista</button>
+              </div>
+            </div>
+            <div id="cc-scan-progress" class="cc-scan-bar" style="display:none">
+              <span id="cc-scan-progress-text" class="cc-count">Lendo a pasta...</span>
+              <button id="btn-scan-cancel" type="button" class="ttm-btn">Parar</button>
+            </div>
           </div>
-          <audio id="cc-audio-el" preload="auto" style="display:none"></audio>
-          <audio id="cc-audio-el-b" preload="auto" style="display:none"></audio>
+
+          <div class="cc-row">
+            <div id="cc-imports-subcats" class="cc-chips" role="group" aria-label="Mostrar só este tipo"></div>
+            <span id="cc-imports-meta" class="cc-count" aria-live="polite"></span>
+          </div>
         </div>
 
-        <!-- Custom Catholic Gothic Themed Video Preview Player (shares global 50% saved volume) -->
-        <div id="cc-video-player" class="cc-player cc-video-player" role="region" aria-label="Reprodutor de preview de vídeo">
-          <div class="cc-player-top">
-            <div class="cc-row-tight">
-              <button id="btn-video-toggle" type="button" class="ttm-btn ttm-btn-primary cc-btn-icon" title="Tocar / Pausar vídeo" aria-label="Tocar ou pausar vídeo">
-                <svg id="ico-video-play" class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-                <svg id="ico-video-pause" class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="currentColor" style="display:none"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
-              </button>
-              <button id="btn-video-stop" type="button" class="ttm-btn cc-btn-icon" title="Parar e fechar vídeo" aria-label="Parar vídeo">
-                <svg class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12"/></svg>
-              </button>
-            </div>
-            <div class="cc-player-meta">
-              <div style="display:flex;align-items:center;gap:5px;min-width:0">
-                <div id="cc-video-title" class="cc-player-title">Preview de Vídeo</div>
-                <span id="cc-video-quality" class="cc-badge cc-badge-muted" style="display:none;font-size:8.5px;padding:1px 5px"></span>
-              </div>
-              <div id="cc-video-state" class="cc-player-sub">Carregando...</div>
-            </div>
-            <div class="cc-player-vol">
-              <button id="btn-video-mute" type="button" class="ttm-btn cc-btn-icon" title="Silenciar / Ativar som" aria-label="Alternar mudo">
-                <svg id="ico-vvol-on" class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a9 9 0 0 1 0 14"/></svg>
-                <svg id="ico-vvol-off" class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="display:none"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
-              </button>
-              <input id="rng-video-vol" type="range" class="cc-range" min="0" max="100" step="1" value="50" aria-label="Volume do preview de vídeo" />
-              <span id="lbl-video-vol" class="cc-player-time">50%</span>
-            </div>
-          </div>
-          <video id="cc-video-el" class="cc-video-el" playsinline preload="metadata"></video>
-          <div class="cc-player-seek">
-            <span id="lbl-video-cur" class="cc-player-time">00:00</span>
-            <input id="rng-video-seek" type="range" class="cc-range cc-range-seek" min="0" max="1000" step="1" value="0" aria-label="Progresso do vídeo" />
-            <span id="lbl-video-dur" class="cc-player-time">00:00</span>
-          </div>
-        </div>
-
-        <div id="cc-status" class="cc-status">Pronto. Busque em até 17 fontes confiáveis livres de copyright.</div>
-
-        <!-- Strictly separated License Tiers -->
         <div id="cc-results-stage" class="cc-results-stage">
-          <div id="cc-free-section" class="cc-tier-block is-free">
-            <div class="cc-tier-head">
-              <div>
-                <div class="cc-tier-title">100% Gratuitas — Sem Crédito Obrigatório</div>
-                <div class="cc-tier-sub">CC0, Domínio Público, Pixabay, Pexels, MIT / Simple Icons • Uso comercial liberado</div>
-              </div>
-              <span id="cc-free-count" class="cc-badge cc-badge-free">0</span>
-            </div>
-            <div id="cc-free-grid" class="cc-assets-grid">
-              <div class="cc-empty" style="grid-column:1/-1">Faça uma busca acima para consultar os bancos verificados.</div>
-            </div>
-          </div>
-
-          <div id="cc-by-section" class="cc-tier-block is-by">
-            <div class="cc-tier-head">
-              <div>
-                <div class="cc-tier-title">CC BY / Unsplash — Requer Crédito na Descrição</div>
-                <div class="cc-tier-sub">Uso comercial liberado • Basta colar o crédito pronto (1 clique) na descrição do vídeo</div>
-              </div>
-              <span id="cc-by-count" class="cc-badge cc-badge-by">0</span>
-            </div>
-            <div id="cc-by-grid" class="cc-assets-grid">
-              <div class="cc-empty" style="grid-column:1/-1">Nenhum item CC BY carregado ainda.</div>
-            </div>
-          </div>
+          <div id="cc-results-grid" class="cc-assets-grid"></div>
         </div>
       </section>
 
@@ -556,13 +553,161 @@
             <div class="cc-row">
               <label class="cc-field" style="flex-direction:row;align-items:center;gap:6px">
                 <span>Modelo Gemini:</span>
-                <input id="cfg-gemini-model" class="ttm-input" style="width:170px" value="gemini-2.5-flash" />
+                <input id="cfg-gemini-model" class="ttm-input" style="width:170px" value="gemini-3.5-flash-lite" />
               </label>
               <button id="btn-save-keys" type="button" class="ttm-btn ttm-btn-primary cc-btn-sm">Salvar e Testar Chaves</button>
             </div>
           </div>
         </div>
+        <!-- Accordion 5: Memória & Otimização Automática (collapsed by default) -->
+        <div class="cc-acc-card" data-acc="memory">
+          <button type="button" class="cc-acc-head">
+            <span style="display:flex;align-items:center;gap:6px">
+              <span>Memória &amp; Otimização Automática</span>
+              <span id="cc-mem-acc-badge" class="cc-badge cc-badge-muted">—</span>
+            </span>
+            <svg class="cc-ico cc-ico-sm cc-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+          <div class="cc-acc-body">
+            <p style="margin:0;font-size:9.8px;color:var(--ttm-muted);line-height:1.4">
+              Gerenciamento em <strong>3 camadas</strong>: <strong>Curto Prazo (RAM)</strong> com teto automático para previews, <strong>Médio Prazo (30 min)</strong> limpa quarentena, frames IA e rotaciona logs, e <strong>Longo Prazo (24h)</strong> remove backups antigos e entradas expiradas. <strong>Mídias importadas nunca são apagadas automaticamente</strong> (evita Media Offline).
+            </p>
+            <div id="cc-mem-report" class="cc-mem-grid"></div>
+            <div id="cc-mem-warn" class="cc-alert" role="status"></div>
+            <div class="cc-row">
+              <label style="display:flex;align-items:center;gap:6px;font-size:10px;cursor:pointer">
+                <input id="cfg-auto-optimize" type="checkbox" checked />
+                <span>Limpeza automática recorrente (médio e longo prazo)</span>
+              </label>
+              <button id="btn-optimize-now" type="button" class="ttm-btn ttm-btn-primary cc-btn-sm">Otimizar Agora</button>
+            </div>
+          </div>
+        </div>
       </section>
+      <div class="cc-foot">
+        <div id="cc-status" class="cc-status" role="status" title="Clique para fechar"></div>
+        <div id="cc-work" class="cc-work" style="display:none">
+          <div class="cc-row"><span id="cc-work-text" class="cc-work-text"></span><button id="btn-work-stop" type="button" class="ttm-btn">Parar</button></div>
+          <div class="cc-bar" aria-hidden="true"><i id="cc-work-bar"></i></div>
+        </div>
+        <div id="cc-dock" class="cc-dock">
+        <form id="cc-fix-panel" class="cc-fix-panel" aria-label="Corrigir o que a IA marcou">
+          <label class="cc-field">O que é <select id="sel-fix-cat" class="ttm-select"></select></label>
+          <label class="cc-field">Palavras (separe com vírgula) <input id="inp-fix-tags" type="text" class="ttm-input" maxlength="400" /></label>
+          <label class="cc-field">Clima (separe com vírgula) <input id="inp-fix-moods" type="text" class="ttm-input" maxlength="200" placeholder="alegre, épico..." /></label>
+          <div class="cc-row"><div class="cc-row-tight"><button id="btn-fix-redo" type="button" class="ttm-btn" title="Manda só este arquivo para a IA analisar outra vez">Analisar de novo</button><button id="btn-fix-remove" type="button" class="ttm-btn cc-btn-danger-soft js-remove-local-item" title="Sai só do Caecilia. O arquivo continua no PC">Tirar da lista</button></div><div class="cc-row-tight"><button id="btn-fix-cancel" type="button" class="ttm-btn">Cancelar</button><button type="submit" class="ttm-btn ttm-btn-primary">Salvar correção</button></div></div>
+        </form>
+        <!-- Custom Catholic Gothic Themed Audio Player (50% default saved volume) -->
+        <div id="cc-player" class="cc-player" role="region" aria-label="Reprodutor de preview">
+          <div class="cc-player-top">
+            <div class="cc-row-tight">
+              <button id="btn-audio-toggle" type="button" class="ttm-btn ttm-btn-primary cc-btn-icon" title="Tocar / Pausar" aria-label="Tocar ou pausar">
+                <svg id="ico-audio-play" class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                <svg id="ico-audio-pause" class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="currentColor" style="display:none"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+              </button>
+              <button id="btn-audio-stop" type="button" class="ttm-btn cc-btn-icon" title="Parar e fechar" aria-label="Parar">
+                <svg class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12"/></svg>
+              </button>
+            </div>
+            <div class="cc-player-meta">
+              <div style="display:flex;align-items:center;gap:5px;min-width:0">
+                <div id="cc-audio-title" class="cc-player-title">Preview</div>
+                <span id="cc-audio-quality" class="cc-badge cc-badge-muted" style="display:none;font-size:8.5px;padding:1px 5px"></span>
+              </div>
+              <div id="cc-audio-state" class="cc-player-sub">Carregando...</div>
+            </div>
+            <div class="cc-dock-actions">
+              <button type="button" class="ttm-btn js-dock-fav" aria-pressed="false"><svg class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4l2.4 5 5.6.7-4.1 3.8 1.1 5.5-5-2.8-5 2.8 1.1-5.5L4 9.700l5.600-.7z"/></svg><span>Salvar</span></button>
+              <button type="button" class="ttm-btn js-dock-fix"><svg class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19l1-4L16 5l3 3L9 18z"/></svg><span>Corrigir IA</span></button>
+              <button id="btn-audio-import" type="button" class="ttm-btn ttm-btn-primary cc-player-import" title="Importar este áudio para o Premiere">
+              <svg class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 4v11"/><polyline points="7 11 12 16 17 11"/><path d="M5 20h14"/></svg>
+              <span>Importar</span>
+            </button>
+            </div>
+          </div>
+          <svg id="cc-audio-wave" class="cc-audio-wave" viewBox="0 0 240 30" preserveAspectRatio="none" aria-hidden="true"></svg>
+          <div class="cc-player-seek">
+            <span id="lbl-audio-cur" class="cc-player-time">00:00</span>
+            <input id="rng-audio-seek" type="range" class="cc-range cc-range-seek" min="0" max="1000" step="1" value="0" aria-label="Progresso do áudio" />
+            <span id="lbl-audio-dur" class="cc-player-time">00:00</span>
+            <div class="cc-player-vol">
+              <button id="btn-audio-mute" type="button" class="ttm-btn cc-btn-icon" title="Silenciar / Ativar som" aria-label="Alternar mudo">
+                <svg id="ico-vol-on" class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a9 9 0 0 1 0 14"/></svg>
+                <svg id="ico-vol-off" class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="display:none"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+              </button>
+              <input id="rng-audio-vol" type="range" class="cc-range" min="0" max="100" step="1" value="50" aria-label="Volume do preview" />
+              <span id="lbl-audio-vol" class="cc-player-time">50%</span>
+            </div>
+          </div>
+          <audio id="cc-audio-el" preload="auto" style="display:none"></audio>
+          <audio id="cc-audio-el-b" preload="auto" style="display:none"></audio>
+        </div>
+
+        <!-- Custom Catholic Gothic Themed Video Preview Player (shares global 50% saved volume) -->
+        <div id="cc-video-player" class="cc-player cc-video-player" role="region" aria-label="Reprodutor de preview de vídeo">
+          <video id="cc-video-el" class="cc-video-el" playsinline preload="metadata"></video>
+          <div class="cc-view-side">
+          <div class="cc-player-top">
+            <div class="cc-row-tight">
+              <button id="btn-video-toggle" type="button" class="ttm-btn ttm-btn-primary cc-btn-icon" title="Tocar / Pausar vídeo" aria-label="Tocar ou pausar vídeo">
+                <svg id="ico-video-play" class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                <svg id="ico-video-pause" class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="currentColor" style="display:none"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+              </button>
+              <button id="btn-video-stop" type="button" class="ttm-btn cc-btn-icon" title="Parar e fechar vídeo" aria-label="Parar vídeo">
+                <svg class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12"/></svg>
+              </button>
+            </div>
+            <div class="cc-player-meta">
+              <div style="display:flex;align-items:center;gap:5px;min-width:0">
+                <div id="cc-video-title" class="cc-player-title">Preview de Vídeo</div>
+                <span id="cc-video-quality" class="cc-badge cc-badge-muted" style="display:none;font-size:8.5px;padding:1px 5px"></span>
+              </div>
+              <div id="cc-video-state" class="cc-player-sub">Carregando...</div>
+            </div>
+          </div>
+          <div class="cc-player-seek">
+            <span id="lbl-video-cur" class="cc-player-time">00:00</span>
+            <input id="rng-video-seek" type="range" class="cc-range cc-range-seek" min="0" max="1000" step="1" value="0" aria-label="Progresso do vídeo" />
+            <span id="lbl-video-dur" class="cc-player-time">00:00</span>
+            <div class="cc-player-vol">
+              <button id="btn-video-mute" type="button" class="ttm-btn cc-btn-icon" title="Silenciar / Ativar som" aria-label="Alternar mudo">
+                <svg id="ico-vvol-on" class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a9 9 0 0 1 0 14"/></svg>
+                <svg id="ico-vvol-off" class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="display:none"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+              </button>
+              <input id="rng-video-vol" type="range" class="cc-range" min="0" max="100" step="1" value="50" aria-label="Volume do preview de vídeo" />
+              <span id="lbl-video-vol" class="cc-player-time">50%</span>
+            </div>
+          </div>
+            <div class="cc-dock-actions">
+              <button type="button" class="ttm-btn js-dock-fav" aria-pressed="false"><svg class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4l2.4 5 5.6.7-4.1 3.8 1.1 5.5-5-2.8-5 2.8 1.1-5.5L4 9.700l5.600-.7z"/></svg><span>Salvar</span></button>
+              <button type="button" class="ttm-btn js-dock-fix"><svg class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19l1-4L16 5l3 3L9 18z"/></svg><span>Corrigir IA</span></button>
+              <button id="btn-video-import" type="button" class="ttm-btn ttm-btn-primary cc-player-import" title="Importar este vídeo para o Premiere">
+              <svg class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 4v11"/><polyline points="7 11 12 16 17 11"/><path d="M5 20h14"/></svg>
+              <span>Importar</span>
+            </button>
+            </div>
+          </div>
+        </div>
+
+        <div id="cc-image-player" class="cc-player cc-video-player" role="region" aria-label="Imagem escolhida">
+          <div id="cc-image-stage" class="cc-image-stage"><img id="cc-image-el" alt="" referrerpolicy="no-referrer" /></div>
+          <div class="cc-view-side">
+            <div class="cc-player-top">
+              <div class="cc-player-meta">
+                <div id="cc-image-title" class="cc-player-title">Imagem</div>
+                <div id="cc-image-state" class="cc-player-sub"></div>
+              </div>
+              <button type="button" class="ttm-btn cc-btn-icon js-dock-close" title="Fechar" aria-label="Fechar imagem"><svg class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+            </div>
+            <div class="cc-dock-actions">
+              <button type="button" class="ttm-btn js-dock-fav" aria-pressed="false"><svg class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4l2.4 5 5.6.7-4.1 3.8 1.1 5.5-5-2.8-5 2.8 1.1-5.5L4 9.700l5.600-.7z"/></svg><span>Salvar</span></button>
+              <button type="button" class="ttm-btn js-dock-fix"><svg class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19l1-4L16 5l3 3L9 18z"/></svg><span>Corrigir IA</span></button>
+              <button type="button" class="ttm-btn ttm-btn-primary cc-player-import js-dock-import"><svg class="cc-ico cc-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><polyline points="7 11 12 16 17 11"/><path d="M5 20h14"/></svg><span>Importar</span></button>
+            </div>
+          </div>
+        </div>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -584,6 +729,73 @@
           <button id="btn-fi-cancel" type="button" class="ttm-btn cc-btn-sm">Cancelar</button>
         </div>
         <button id="btn-fi-confirm" type="button" class="ttm-btn ttm-btn-primary cc-btn-sm">Entendi, Continuar Importação</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Local PC Folder Import & Categorization Modal -->
+  <div id="cc-local-folder-modal" class="cc-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="cc-lf-title">
+    <div class="cc-modal cc-modal-wide">
+      <div class="cc-row">
+        <strong id="cc-lf-title" style="font-size:12.5px">Adicionar esta pasta</strong>
+        <button id="btn-lf-cancel-top" type="button" class="ttm-btn cc-btn-sm">Fechar</button>
+      </div>
+      <div id="cc-lf-path" style="font-size:9.5px;color:var(--ttm-muted);word-break:break-all"></div>
+      <div id="cc-lf-discarded" class="cc-lf-warn" style="display:none"></div>
+      <div class="cc-row">
+        <span id="cc-lf-summary" class="cc-badge cc-badge-free">0 compatíveis</span>
+        <div class="cc-row-tight">
+          <button id="btn-lf-sel-all" type="button" class="ttm-btn cc-btn-sm">Marcar Todos</button>
+          <button id="btn-lf-sel-none" type="button" class="ttm-btn cc-btn-sm">Desmarcar</button>
+        </div>
+      </div>
+      <div id="cc-lf-groups" class="cc-lf-groups"></div>
+      <div id="cc-lf-items" class="cc-lf-items"></div>
+      <label style="display:flex;align-items:center;gap:6px;font-size:10px;color:var(--ttm-text);cursor:pointer">
+        <input id="chk-lf-mcp" type="checkbox" />
+        <span>Depois de adicionar, escolher como a IA vai analisar</span>
+      </label>
+      <div class="cc-row">
+        <button id="btn-lf-cancel" type="button" class="ttm-btn cc-btn-sm">Cancelar</button>
+        <button id="btn-lf-confirm" type="button" class="ttm-btn ttm-btn-primary cc-btn-sm">Adicionar marcados</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Local Library MCP AI Categorization Modal -->
+  <div id="cc-local-mcp-modal" class="cc-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="cc-lmcp-title">
+    <div class="cc-modal cc-modal-wide">
+      <div class="cc-row">
+        <strong id="cc-lmcp-title" style="font-size:12.5px">Análise IA da Biblioteca PC (via MCP)</strong>
+        <button id="btn-lmcp-close" type="button" class="ttm-btn cc-btn-sm">Fechar</button>
+      </div>
+      <div class="cc-mcp-warn">
+        Requer o servidor <strong>premiere-super-mcp</strong> conectado ao seu chat de IA. Se ainda não estiver conectado, a categorização offline por pasta e tags ID3 permanece ativa normalmente.
+      </div>
+      <p style="margin:0;font-size:10px;color:var(--ttm-muted);line-height:1.4">
+        Copie o prompt abaixo e envie ao chat conectado ao <strong>premiere-super-mcp</strong>. Depois de gerado o arquivo de resposta, clique em <strong>Importar Análise MCP</strong> para atualizar tags, humores, BPM e categorias na busca.
+      </p>
+      <textarea id="cc-lmcp-prompt" class="ttm-textarea" rows="7" readonly></textarea>
+      <div class="cc-row">
+        <span id="cc-lmcp-status" class="cc-badge cc-badge-muted">Pronto</span>
+        <div class="cc-row-tight">
+          <button id="btn-lmcp-copy" type="button" class="ttm-btn cc-btn-sm">Copiar Prompt</button>
+          <button id="btn-lmcp-import" type="button" class="ttm-btn ttm-btn-primary cc-btn-sm">Importar Análise MCP</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Escolher o que analisar -->
+  <div id="cc-ai-cat-confirm-modal" class="cc-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="cc-aic-title">
+    <div class="cc-modal">
+      <strong id="cc-aic-title" class="cc-h2">O que analisar?</strong>
+      <div id="sel-imports-ai-scope" class="cc-scope" role="radiogroup" aria-labelledby="cc-aic-title"></div>
+      <p id="cc-aic-summary" class="cc-p"></p>
+      <div class="cc-wd-legend">Vai para o Gemini: nome, pasta, medidas e o que foi ouvido, em texto. <strong>O som, o vídeo e a imagem não saem do PC.</strong> O que você corrigiu à mão não muda.</div>
+      <div class="cc-row">
+        <button id="btn-aic-cancel" type="button" class="ttm-btn cc-btn-main">Cancelar</button>
+        <button id="btn-aic-confirm" type="button" class="ttm-btn ttm-btn-primary cc-btn-main">Começar</button>
       </div>
     </div>
   </div>

@@ -303,15 +303,34 @@ $._TTM_CAECILIA = (function () {
                 }
             } catch (e) {}
         }
-        // Fallback: newest non-bin item
-        for (var j = n - 1; j >= 0; j--) {
-            var fb = bin.children[j];
-            if (!fb) continue;
-            var isBin = false;
-            try { isBin = (Number(fb.type) === 2); } catch (e2) {}
-            if (!isBin) return fb;
-        }
         return null;
+    }
+
+    function listBinMedia(bin) {
+        var out = [];
+        var n = (bin && bin.children) ? getCollectionCount(bin.children) : 0;
+        for (var i = 0; i < n; i++) {
+            var item = bin.children[i];
+            if (!item) continue;
+            var isBin = false;
+            try { isBin = (Number(item.type) === 2); } catch (e) {}
+            if (!isBin) out.push(item);
+        }
+        return out;
+    }
+
+    // Quando o Premiere não informa o caminho da mídia, só aceita o item se ele for o único novo na Bin
+    function findSingleNewItem(bin, before) {
+        var now = listBinMedia(bin);
+        var fresh = [];
+        for (var i = 0; i < now.length; i++) {
+            var known = false;
+            for (var j = 0; j < before.length; j++) {
+                if (before[j].item === now[i] || (before[j].nodeId && before[j].nodeId === String(now[i].nodeId || ""))) { known = true; break; }
+            }
+            if (!known) fresh.push(now[i]);
+        }
+        return fresh.length === 1 ? fresh[0] : null;
     }
 
     function trackRangeIsFree(track, startSec, endSec) {
@@ -332,17 +351,31 @@ $._TTM_CAECILIA = (function () {
         return true;
     }
 
-    function findOrCreateFreeTrack(seq, isAudio, startSec, endSec) {
+    // overwriteClip coloca a mídia com a duração REAL dela. Reservar só a duração estimada apagava o que vinha depois.
+    function getItemDurationSec(item) {
+        try {
+            var d = timeObjToSec(item.getOutPoint()) - timeObjToSec(item.getInPoint());
+            return isFinite(d) && d > 0 ? d : 0;
+        } catch (e) { return 0; }
+    }
+
+    function findOrCreateFreeTrack(seq, isAudio, startSec, endSec, hasLinkedAudio) {
         var tracks = isAudio ? seq.audioTracks : seq.videoTracks;
         var nTracks = getTracksCount(tracks);
+        // O som de um vídeo entra na trilha de áudio de mesmo número: ela também precisa estar livre
+        function isFree(idx) {
+            if (!trackRangeIsFree(tracks[idx], startSec, endSec)) return false;
+            if (isAudio || !hasLinkedAudio || idx >= getTracksCount(seq.audioTracks)) return true;
+            return trackRangeIsFree(seq.audioTracks[idx], startSec, endSec);
+        }
         // Prefer track index >= 1 (keep V1/A1 primary edit untouched) when possible
         for (var t = (nTracks > 1 ? 1 : 0); t < nTracks; t++) {
-            if (trackRangeIsFree(tracks[t], startSec, endSec)) {
+            if (isFree(t)) {
                 return { track: tracks[t], index: t, created: false };
             }
         }
         // If only track 0 exists or higher tracks are busy, check track 0 too
-        if (nTracks > 0 && trackRangeIsFree(tracks[0], startSec, endSec)) {
+        if (nTracks > 0 && isFree(0)) {
             return { track: tracks[0], index: 0, created: false };
         }
         // Create a brand new track via QE DOM (non-destructive)
@@ -350,7 +383,7 @@ $._TTM_CAECILIA = (function () {
             if (typeof app.enableQE === "function") app.enableQE();
             if (typeof qe !== "undefined" && qe && qe.project) {
                 var qeSeq = qe.project.getActiveSequence();
-                if (qeSeq && typeof qeSeq.addTracks === "function") {
+                for (var tries = 0; qeSeq && typeof qeSeq.addTracks === "function" && tries < 24; tries++) {
                     if (isAudio) {
                         qeSeq.addTracks(0, nTracks, 1, 1, nTracks, 0, 0);
                     } else {
@@ -358,7 +391,9 @@ $._TTM_CAECILIA = (function () {
                     }
                     tracks = isAudio ? seq.audioTracks : seq.videoTracks;
                     var newCount = getTracksCount(tracks);
-                    if (newCount > nTracks) {
+                    if (newCount <= nTracks) break;
+                    nTracks = newCount;
+                    if (isFree(newCount - 1)) {
                         return { track: tracks[newCount - 1], index: newCount - 1, created: true };
                     }
                 }
@@ -397,12 +432,16 @@ $._TTM_CAECILIA = (function () {
             if (existingItem && normalizePathForCompare(existingItem.getMediaPath ? existingItem.getMediaPath() : "") === normalizePathForCompare(filePath)) {
                 importedItem = existingItem;
             } else {
+                var mediaBefore = listBinMedia(targetBin);
+                for (var mb = 0; mb < mediaBefore.length; mb++) {
+                    mediaBefore[mb] = { item: mediaBefore[mb], nodeId: String(mediaBefore[mb].nodeId || "") };
+                }
                 var okImp = app.project.importFiles([filePath], true, targetBin, false);
                 if (!okImp) {
                     undoEnd();
                     return fail("O Premiere Pro recusou a importação do arquivo.");
                 }
-                importedItem = findImportedItemInBin(targetBin, filePath);
+                importedItem = findImportedItemInBin(targetBin, filePath) || findSingleNewItem(targetBin, mediaBefore);
             }
 
             if (!importedItem) {
@@ -434,9 +473,9 @@ $._TTM_CAECILIA = (function () {
                 var expectedDur = (typeof p.durationSec === "number" && isFinite(p.durationSec) && p.durationSec > 0)
                     ? p.durationSec
                     : (isAudio ? 15 : 5);
-                var endSec = atSec + expectedDur;
+                var endSec = atSec + Math.max(expectedDur, getItemDurationSec(importedItem));
 
-                var free = findOrCreateFreeTrack(seq, isAudio, atSec, endSec);
+                var free = findOrCreateFreeTrack(seq, isAudio, atSec, endSec, !isAudio && !p.isStill);
                 if (!free || !free.track) {
                     undoEnd();
                     return ok({
@@ -721,10 +760,29 @@ $._TTM_CAECILIA = (function () {
         }
     }
 
+    function pickLocalFolder(payloadJson) {
+        try {
+            var p = safeParse(payloadJson);
+            var title = String(p.title || "Escolher pasta");
+            if (typeof Folder === "undefined" || typeof Folder.selectDialog !== "function") {
+                return fail("Folder.selectDialog indisponivel neste host.");
+            }
+            var f = Folder.selectDialog(title);
+            if (!f) {
+                return ok({ cancelled: true, path: "" });
+            }
+            var rawPath = String(f.fsName || "").replace(/[\\\/]+$/, "");
+            return ok({ cancelled: false, path: rawPath });
+        } catch (e) {
+            return fail(e.message);
+        }
+    }
+
     return {
         ping: ping,
         importAndPlaceMedia: importAndPlaceMedia,
         inspectTimelineForAI: inspectTimelineForAI,
-        captureReviewFrames: captureReviewFrames
+        captureReviewFrames: captureReviewFrames,
+        pickLocalFolder: pickLocalFolder
     };
 })();
