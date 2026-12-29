@@ -126,7 +126,9 @@
       showSlotPreviews: true,
       showPreviewBar: true,
       showMiniTimeline: true,
-      dockOrder: "presets_first",
+      timelineOpen: false,
+      valuesOpen: false,
+      uiZoom: 0,
       screenArtGraph: "assets/art-aquinas.jpg",
       screenArtPresets: "assets/art-augustine.jpg",
       screenArtSettings: "assets/art-mary.jpg"
@@ -361,9 +363,7 @@
     state.mode = snap.mode;
     state.curve = JSON.parse(JSON.stringify(snap.curve));
     state.activePresetMeta = snap.activePresetMeta ? Object.assign({}, snap.activePresetMeta) : null;
-    Array.prototype.forEach.call(document.querySelectorAll(".aq-mode-btn"), function (b) {
-      b.classList.toggle("is-active", b.getAttribute("data-mode") === state.mode);
-    });
+    syncModeUI();
     renderParamControls();
     drawGraph();
     syncGraphToolbarUI();
@@ -381,23 +381,69 @@
     }
   }
 
+  /**
+   * O histórico é um só, na ordem em que as coisas foram feitas: edições do gráfico (fotos da curva)
+   * e curvas aplicadas na timeline (marcas com "applied").
+   */
+  function pushAppliedMark(redo, keepRedo) {
+    state.undoStack.push({ applied: true, redo: redo });
+    if (state.undoStack.length > MAX_HISTORY) state.undoStack.shift();
+    if (!keepRedo) state.redoStack = [];
+    syncGraphToolbarUI();
+  }
+
+  function undoOnTimeline(mark) {
+    state.timelineBusy = true;
+    return (NATIVE_EXACT ? NATIVE_EXACT.undoLast() : evalHost("undoLastApply")).then(function (res) {
+      if (res && res.ok && res.data) {
+        restoreBakedRecordsFromUndo(res.data.itemsMeta);
+        dispatchCepEvent("com.totustuusmariae.hub.undo.disarm", { pluginId: PLUGIN_ID });
+        if (mark && mark.redo) state.redoStack.push(mark);
+        state.lastDigest = "";
+        setResultStatus(res.data.alreadyUndone
+          ? "Essa curva já tinha sido desfeita no Premiere."
+          : ("Desfeito no Premiere (Ctrl+Z): " + (res.data.undoneLabel || "Curva") + (res.data.handlesLost ? ". As alças da curva anterior não voltaram." : "")), res.data.handlesLost ? "warn" : "ok");
+        return refreshSelection(false);
+      }
+      if (mark && res && res.retryable) state.undoStack.push(mark); // outra sequência aberta: nada foi desfeito
+      setStatus((res && res.error) || "Nada para desfazer no Premiere.", "warn");
+    }).catch(function (err) {
+      setStatus("Erro ao desfazer: " + (err && err.message ? err.message : String(err)), "err");
+    }).then(function () {
+      state.timelineBusy = false;
+      syncGraphToolbarUI();
+    });
+  }
+
+  function redoOnTimeline(mark) {
+    var redo = mark.redo;
+    var here = {};
+    state.spans.forEach(function (sp) { here[sp.id] = true; });
+    if (!redo.spanIds.every(function (id) { return here[id]; })) {
+      state.redoStack.push(mark);
+      setStatus("Selecione o mesmo clipe para refazer a curva.", "warn");
+      return;
+    }
+    state.timelineBusy = true;
+    redo.done = false;
+    applyCurveToSelectedSpans(redo.curve, redo.meta, redo.mode, redo).then(function () {
+      if (!redo.done) state.redoStack.push(mark);
+      state.timelineBusy = false;
+      syncGraphToolbarUI();
+    });
+  }
+
   function performUndo() {
+    if (state.timelineBusy || state.applying) return false; // tecla repetida enquanto o Premiere responde
     flushPendingEditBurst();
     if (state.undoStack.length === 0) {
-      (NATIVE_EXACT ? NATIVE_EXACT.undoLast() : evalHost("undoLastApply")).then(function (res) {
-        if (res && res.ok && res.data) {
-          restoreBakedRecordsFromUndo(res.data.itemsMeta);
-          dispatchCepEvent("com.totustuusmariae.hub.undo.disarm", { pluginId: PLUGIN_ID });
-          state.lastDigest = "";
-          refreshSelection(false);
-          setResultStatus(res.data.alreadyUndone
-            ? "Essa curva já tinha sido desfeita no Premiere."
-            : ("Desfeito no Premiere (Ctrl+Z): " + (res.data.undoneLabel || "Curva")), "ok");
-        } else {
-          setStatus((res && res.error) || "Nada para desfazer no Premiere.", "warn");
-        }
-      });
+      undoOnTimeline(null); // curva de uma sessão anterior do painel
       return false;
+    }
+    if (state.undoStack[state.undoStack.length - 1].applied) {
+      undoOnTimeline(state.undoStack.pop());
+      syncGraphToolbarUI();
+      return true;
     }
     var cur = captureCurveSnapshot();
     var prev = state.undoStack.pop();
@@ -409,8 +455,14 @@
   }
 
   function performRedo() {
+    if (state.timelineBusy || state.applying) return false;
     flushPendingEditBurst();
     if (state.redoStack.length === 0) return false;
+    if (state.redoStack[state.redoStack.length - 1].applied) {
+      redoOnTimeline(state.redoStack.pop());
+      syncGraphToolbarUI();
+      return true;
+    }
     var cur = captureCurveSnapshot();
     var next = state.redoStack.pop();
     state.undoStack.push(cur);
@@ -727,9 +779,11 @@
 
   function getCanvasRect(canvas) {
     var rect = canvas.getBoundingClientRect ? canvas.getBoundingClientRect() : { width: 440, height: 230 };
-    var w = Math.max(200, Math.round(rect.width || 440));
-    var h = Math.max(160, Math.round(rect.height || 230));
-    return { w: w, h: h, innerW: w - PAD_X * 2, innerH: h - PAD_TOP - PAD_BOT };
+    // Com a lupa, o retângulo na tela é menor ou maior que o do desenho
+    var scale = canvas.offsetWidth && rect.width ? rect.width / canvas.offsetWidth : 1;
+    var w = Math.max(200, Math.round((rect.width || 440) / scale));
+    var h = Math.max(130, Math.round((rect.height || 230) / scale));
+    return { w: w, h: h, scale: scale, innerW: w - PAD_X * 2, innerH: h - PAD_TOP - PAD_BOT };
   }
 
   function getActiveSpan() {
@@ -777,23 +831,6 @@
         qb.classList.remove("is-active");
       }
     });
-
-    var badge = document.getElementById("aq-mode-badge");
-    if (badge) {
-      if (isHold) {
-        badge.style.display = "";
-        badge.textContent = "Hold (2kf)";
-        badge.className = "aq-mode-badge is-hold";
-      } else if (isNativeOther) {
-        badge.style.display = "";
-        badge.textContent = mode === "native_exact" ? "Nativa exata" : "Nativo 2kf";
-        badge.className = "aq-mode-badge is-native";
-      } else {
-        badge.style.display = "none";
-        badge.textContent = "";
-        badge.className = "aq-mode-badge";
-      }
-    }
   }
 
   function exitNativeHoldIfNeeded(forceSmartBakeForComplex) {
@@ -839,25 +876,17 @@
   }
 
   function updateActiveSpanPill() {
-    var pill = document.getElementById("aq-active-span-pill");
     var desc = document.getElementById("aq-curve-desc");
     if (desc) {
       desc.textContent = isHoldModeActive()
         ? "Hold (Degrau · 2kf)"
         : curveEngine.describeCurve(state.curve);
     }
-    if (!pill) return;
-    var sp = getActiveSpan();
-    if (!sp) {
-      pill.textContent = "Trecho: Nenhum selecionado";
-      return;
-    }
-    var tag = sp.isBaked ? (" · " + sp.badge) : "";
-    pill.textContent = "Trecho: " + sp.propLabel + tag;
   }
 
   function getValueYBounds() {
-    if (state.config.clampGraphBounds) {
+    // Back e Elastic passam do limite por natureza: o gráfico abre espaço para a curva inteira aparecer
+    if (state.config.clampGraphBounds && state.curve.type !== "back" && state.curve.type !== "elastic") {
       return { minY: -0.10, maxY: 1.10 };
     }
     var minY = 0;
@@ -1179,7 +1208,7 @@
     var canvas = document.getElementById("aq-canvas");
     if (!canvas) return;
     var geom = getCanvasRect(canvas);
-    var dpr = (typeof window.devicePixelRatio === "number" && window.devicePixelRatio > 0) ? window.devicePixelRatio : 1;
+    var dpr = ((typeof window.devicePixelRatio === "number" && window.devicePixelRatio > 0) ? window.devicePixelRatio : 1) * geom.scale;
     if (canvas.width !== Math.round(geom.w * dpr) || canvas.height !== Math.round(geom.h * dpr)) {
       canvas.width = Math.round(geom.w * dpr);
       canvas.height = Math.round(geom.h * dpr);
@@ -1585,7 +1614,8 @@
 
   function getPointerPos(canvas, evt) {
     var rect = canvas.getBoundingClientRect();
-    return { x: evt.clientX - rect.left, y: evt.clientY - rect.top };
+    var scale = getCanvasRect(canvas).scale;
+    return { x: (evt.clientX - rect.left) / scale, y: (evt.clientY - rect.top) / scale };
   }
 
   function bindCanvasEvents() {
@@ -1991,14 +2021,81 @@
   }
 
   // ---- Dynamic Curve Parameter Controls ----
+  var MODE_LABELS = { bezier: "Bézier", speed: "Velocidade", dual: "Valor + Velocidade", multipoint: "Multi-Ponto", back: "Back", bounce: "Bounce", elastic: "Elastic" };
+
+  /** Estas curvas só se ajustam pelos valores: neles a gaveta "Valores exatos" abre sozinha. */
+  function modeNeedsValues() {
+    return state.mode !== "bezier" && state.mode !== "speed" && state.mode !== "dual";
+  }
+
+  function syncModeUI() {
+    Array.prototype.forEach.call(document.querySelectorAll(".aq-mode-btn"), function (b) {
+      b.classList.toggle("is-active", b.getAttribute("data-mode") === state.mode);
+    });
+    var current = document.getElementById("aq-mode-current");
+    if (current) current.textContent = MODE_LABELS[state.mode] || "Bézier";
+    var values = document.getElementById("aq-values");
+    if (values) values.open = modeNeedsValues() || Boolean(state.config.valuesOpen);
+    fitScreen();
+  }
+
+  var ZOOM_MIN = 0.6;
+  var ZOOM_MAX = 1.4;
+  var ZOOM_AUTO_MIN = 0.7;
+
+  function clampZoom(z) {
+    return Math.round(clamp(Number(z) || 1, ZOOM_MIN, ZOOM_MAX) * 20) / 20;
+  }
+
+  /** Aplica um tamanho de tela e escolhe a disposição: em painel largo e baixo, controles ao lado do gráfico. */
+  function setScreenZoom(z) {
+    var shell = document.getElementById("aq-shell");
+    if (!shell || !shell.style || typeof shell.style.setProperty !== "function") return;
+    state.uiZoomNow = z;
+    shell.style.setProperty("--aq-zoom", String(z));
+    var w = (Number(window.innerWidth) || 520) / z;
+    var h = (Number(window.innerHeight) || 680) / z;
+    shell.classList.toggle("is-narrow", w <= 460);
+    shell.classList.toggle("is-side", w >= 560 && h < 620);
+  }
+
+  /** No automático, usa o maior tamanho em que o gráfico e os controles aparecem juntos. */
+  function fitScreen() {
+    var auto = !state.config.uiZoom;
+    var card = document.getElementById("aq-graph-card");
+    var bar = document.getElementById("aq-bar");
+    var shell = document.getElementById("aq-shell");
+    if (!auto) {
+      setScreenZoom(clampZoom(state.config.uiZoom));
+    } else if (state.activeTab === "graph" && card && bar && shell && card.offsetHeight && bar.offsetHeight) {
+      for (var z = 1; z >= ZOOM_AUTO_MIN - 0.001; z = Math.round((z - 0.05) * 100) / 100) {
+        setScreenZoom(z);
+        // offsetTop e offsetHeight ignoram a escala e a rolagem
+        if (card.offsetTop + card.offsetHeight <= shell.clientHeight - bar.offsetHeight) break;
+      }
+      if (z < ZOOM_AUTO_MIN - 0.001) setScreenZoom(ZOOM_AUTO_MIN);
+    } else if (!state.uiZoomNow) {
+      setScreenZoom(1);
+    }
+    var label = document.getElementById("btn-zoom-auto");
+    if (label) {
+      label.textContent = auto ? "Auto" : Math.round(clampZoom(state.config.uiZoom) * 100) + "%";
+      label.classList.toggle("is-active", auto);
+    }
+  }
+
+  function stepZoom(delta) {
+    saveAquinasPatch({ uiZoom: clampZoom((state.uiZoomNow || 1) + delta) }, false);
+    fitScreen();
+    drawGraph();
+  }
+
   function setMode(mode, skipHistory) {
     if (!skipHistory && mode !== state.mode) {
       pushHistorySnapshot(captureCurveSnapshot());
     }
     state.mode = mode;
-    Array.prototype.forEach.call(document.querySelectorAll(".aq-mode-btn"), function (b) {
-      b.classList.toggle("is-active", b.getAttribute("data-mode") === mode);
-    });
+    syncModeUI();
     if (mode === "dual" || mode === "bezier" || mode === "speed") {
       if (state.curve.type !== "bezier") {
         state.curve = { type: "bezier", x1: 0.42, y1: 0, x2: 0.58, y2: 1 };
@@ -2047,9 +2144,7 @@
     } else {
       state.mode = state.curve.type;
     }
-    Array.prototype.forEach.call(document.querySelectorAll(".aq-mode-btn"), function (b) {
-      b.classList.toggle("is-active", b.getAttribute("data-mode") === state.mode);
-    });
+    syncModeUI();
     renderParamControls();
     drawGraph();
     syncGraphToolbarUI();
@@ -2582,9 +2677,45 @@
     state.selectedSpanIds = nextSel;
   }
 
+  /** Linha "Aplicar em" e botão principal: dizem onde a curva vai entrar, com a mini-timeline fechada ou não. */
+  function renderTargetSummary() {
+    var names = [];
+    var clipUids = {};
+    var count = 0;
+    var baked = "";
+    for (var i = 0; i < state.spans.length; i++) {
+      var sp = state.spans[i];
+      if (!state.selectedSpanIds[sp.id]) continue;
+      count++;
+      clipUids[sp.clipUid] = true;
+      if (sp.isBaked) baked = sp.badge;
+      if (names.indexOf(sp.propLabel) === -1) names.push(sp.propLabel);
+    }
+    var clipCount = Object.keys(clipUids).length;
+    var clipText = "";
+    if (state.clips.length === 1) clipText = state.clips[0].name;
+    else if (state.clips.length > 1) clipText = (count ? clipCount + " de " : "") + state.clips.length + " clipes";
+
+    var namesEl = document.getElementById("aq-target-names");
+    if (namesEl) {
+      namesEl.textContent = count ? names.join(", ")
+        : (state.clips.length === 0 ? "Selecione um clipe no Premiere" : (state.spans.length ? "Nenhum trecho escolhido" : "Clipe sem keyframes"));
+    }
+    var infoEl = document.getElementById("aq-target-info");
+    if (infoEl) {
+      infoEl.textContent = clipText + (state.spans.length ? " · " + count + " de " + state.spans.length + (state.spans.length === 1 ? " trecho" : " trechos") : "") +
+        (count === 1 && baked ? " · " + baked : "");
+    }
+    var toggle = document.getElementById("btn-target-toggle");
+    if (toggle) toggle.classList.toggle("is-empty", count === 0);
+    var applyLabel = document.getElementById("aq-apply-label");
+    if (applyLabel) applyLabel.textContent = count > 1 ? "Aplicar em " + count + " trechos" : (count === 1 ? "Aplicar curva" : "Escolha um trecho");
+  }
+
   function renderMiniTimeline() {
     var list = document.getElementById("aq-timeline-list");
     var summary = document.getElementById("aq-sel-summary");
+    renderTargetSummary();
     if (!list) return;
 
     var selectedCount = 0;
@@ -2631,13 +2762,14 @@
           var lbl = document.createElement("div");
           lbl.className = "aq-prop-label";
           lbl.title = prop.compLabel + " · " + prop.propLabel;
-          lbl.innerHTML = "<strong>" + escapeHtml(prop.propLabel) + "</strong><br/><span>" + escapeHtml(prop.compLabel) + "</span>";
+          lbl.innerHTML = "<strong>" + escapeHtml(prop.propLabel) + "</strong> <span>" + escapeHtml(prop.compLabel) + "</span>";
           row.appendChild(lbl);
 
           var track = document.createElement("div");
           track.className = "aq-prop-track";
           var dur = Math.max(0.01, clip.durationSec);
           var spans = prop._logicalSpans || [];
+          if (spans.some(function (x) { return state.selectedSpanIds[x.id]; })) row.className += " is-on";
 
           for (var s = 0; s < spans.length; s++) {
             (function (sp) {
@@ -2731,10 +2863,8 @@
         sequenceName: res.data.sequenceName || "",
         skippedTimeRemapping: Boolean(res.data.skippedTimeRemapping)
       };
-      var seqInfo = document.getElementById("aq-seq-info");
-      if (seqInfo) {
-        seqInfo.textContent = (state.seq.sequenceName || "Sem sequência") + " · " + state.seq.fps + " fps";
-      }
+      var brand = document.getElementById("aq-brand");
+      if (brand) brand.title = "Totus Tuus Mariae · " + (state.seq.sequenceName || "Sem sequência") + " · " + state.seq.fps + " fps";
       var prevActive = getActiveSpan();
       var prevActiveId = prevActive ? prevActive.id : "";
       state.clips = res.data.clips || [];
@@ -2833,17 +2963,25 @@
     return null;
   }
 
-  function applyCurveToSelectedSpans(curveToApply, metaOverride, forceMode) {
+  function applyCurveToSelectedSpans(curveToApply, metaOverride, forceMode, redoing) {
+    flushPendingEditBurst(); // a edição do gráfico entra no histórico antes da aplicação
     var selected = [];
     for (var i = 0; i < state.spans.length; i++) {
-      if (state.selectedSpanIds[state.spans[i].id]) selected.push(state.spans[i]);
+      if (redoing ? redoing.spanIds.indexOf(state.spans[i].id) !== -1 : state.selectedSpanIds[state.spans[i].id]) selected.push(state.spans[i]);
     }
     if (selected.length === 0) {
       setStatus("Selecione pelo menos um trecho na Mini-Timeline.", "warn");
       return Promise.resolve();
     }
     var md = getSelectedModeAndDensity();
+    if (redoing) md = { applyMode: redoing.mode, density: redoing.density };
     var mode = forceMode || md.applyMode;
+    var redoInfo = redoing || {
+      curve: curveToApply ? JSON.parse(JSON.stringify(curveToApply)) : curveToApply,
+      meta: metaOverride || state.activePresetMeta || null,
+      mode: mode, density: md.density,
+      spanIds: selected.map(function (sp) { return sp.id; })
+    };
     var firstWarning = null;
     var exactCurve = null;
     if (mode === "native_exact") {
@@ -3019,6 +3157,8 @@
           }
         }
         if (res.data && res.data.undoCaptured && res.data.undoEntry) {
+          redoInfo.done = true;
+          pushAppliedMark(redoInfo, Boolean(redoing));
           if (STORE && typeof STORE.pushUndoEntry === "function") {
             STORE.pushUndoEntry(res.data.undoEntry);
           }
@@ -3098,22 +3238,27 @@
     if (previewBar) previewBar.style.display = cfg.showPreviewBar === false ? "none" : "";
 
     var timelineCard = document.getElementById("aq-timeline-card");
-    if (timelineCard) timelineCard.style.display = cfg.showMiniTimeline === false ? "none" : "";
-
-    var stack = document.getElementById("aq-graph-dock-stack");
-    if (stack && stack.classList) {
-      stack.classList.toggle("is-timeline-first", cfg.dockOrder === "timeline_first");
+    var showTargets = cfg.showMiniTimeline !== false;
+    if (timelineCard) timelineCard.style.display = showTargets && cfg.timelineOpen ? "" : "none";
+    var targetToggle = document.getElementById("btn-target-toggle");
+    if (targetToggle) {
+      targetToggle.style.display = showTargets ? "" : "none";
+      targetToggle.setAttribute("aria-expanded", cfg.timelineOpen ? "true" : "false");
     }
+
+    var libraryToggle = document.getElementById("btn-library-toggle");
+    if (libraryToggle) libraryToggle.textContent = (view === "expanded" || view === "both") ? "Fechar biblioteca" : "Ver biblioteca";
+    fitScreen();
+    drawGraph();
 
     var clickModeBtn = document.getElementById("btn-slot-click-mode");
     if (clickModeBtn) {
       var isApply = cfg.slotClickAction === "apply";
-      clickModeBtn.textContent = isApply ? "1x: Aplicar" : "1x: Carregar";
-      clickModeBtn.classList.toggle("is-active", isApply);
+      clickModeBtn.textContent = isApply ? "Carrega e aplica na timeline" : "Só carrega no gráfico";
     }
 
     var editToggle = document.getElementById("btn-slot-edit-toggle");
-    if (editToggle) editToggle.classList.toggle("is-active", Boolean(state.slotEditorOpen));
+    if (editToggle) editToggle.textContent = state.slotEditorOpen ? "Fechar o editor de slots" : "Editar bancos e slots";
     var editorBox = document.getElementById("aq-slot-editor");
     if (editorBox) editorBox.style.display = state.slotEditorOpen ? "" : "none";
   }
@@ -3718,7 +3863,6 @@
       ["cfg-presets-view", cfg.presetsViewMode || "compact"],
       ["cfg-slots-cols", String(cfg.slotsPerRow || 6)],
       ["cfg-slot-click", cfg.slotClickAction || "load"],
-      ["cfg-dock-order", cfg.dockOrder || "presets_first"],
       ["cfg-art-graph", cfg.screenArtGraph || "assets/art-aquinas.jpg"],
       ["cfg-art-presets", cfg.screenArtPresets || "assets/art-augustine.jpg"],
       ["cfg-art-settings", cfg.screenArtSettings || "assets/art-mary.jpg"]
@@ -3822,6 +3966,8 @@
 
   function switchTab(name) {
     state.activeTab = name;
+    var bar = document.getElementById("aq-bar");
+    if (bar) bar.classList.toggle("is-status-only", name !== "graph"); // em Config só o aviso aparece
     Array.prototype.forEach.call(document.querySelectorAll(".aq-tab[data-tab]"), function (b) {
       b.classList.toggle("ttm-btn-active", b.getAttribute("data-tab") === name);
     });
@@ -3840,6 +3986,51 @@
       updateSpanCacheLabel();
       syncSettingsUIFromConfig();
     }
+  }
+
+  function setPresetsView(view) {
+    saveAquinasPatch({ presetsViewMode: view }, false);
+    applyModularLayout();
+    syncSettingsUIFromConfig();
+    if (view === "expanded" || view === "both") renderPresetsGrid();
+    if (view === "compact" || view === "both") renderSlotBanks();
+  }
+
+  /** Menus (tipo de curva, presets e "Mais ações"): fecham ao escolher, ao clicar fora e no Esc. */
+  function bindMenus() {
+    function closeMenus(except) {
+      Array.prototype.forEach.call(document.querySelectorAll(".aq-menu"), function (m) { if (m !== except) m.open = false; });
+    }
+    document.addEventListener("click", function (evt) {
+      var t = evt && evt.target;
+      var menu = t && t.closest ? t.closest(".aq-menu") : null;
+      closeMenus(menu && !t.closest(".aq-menu-list button") ? menu : null);
+    });
+    // Perto do rodapé o menu abre para cima, senão ficaria cortado
+    Array.prototype.forEach.call(document.querySelectorAll(".aq-menu"), function (m) {
+      m.addEventListener("toggle", function () {
+        var list = m.querySelector(".aq-menu-list");
+        var bar = document.getElementById("aq-bar");
+        var wrap = document.getElementById("aq-graph-wrap");
+        if (m.id === "aq-mode-menu" && wrap) wrap.classList.toggle("is-menu-open", m.open);
+        if (!m.open || !list || !bar || m.id === "aq-more-menu") return;
+        if (m.id === "aq-mode-menu") {
+          // Painel baixo: a lista usa até o fim da tela e rola se precisar
+          var left = (window.innerHeight - m.getBoundingClientRect().bottom) / (state.uiZoomNow || 1);
+          list.style.maxHeight = Math.max(120, Math.floor(left) - 12) + "px";
+          return;
+        }
+        m.classList.remove("aq-menu-up");
+        var room = m.getBoundingClientRect().top;
+        if (list.getBoundingClientRect().bottom > bar.getBoundingClientRect().top && room > list.offsetHeight) m.classList.add("aq-menu-up");
+      });
+    });
+    // No gráfico o clique vira arraste e não chega até o documento
+    document.addEventListener("pointerdown", function (evt) {
+      if (evt && evt.target && evt.target.id === "aq-canvas") closeMenus(null);
+    }, true);
+    document.addEventListener("keydown", function (evt) { if (evt && evt.key === "Escape") closeMenus(null); });
+    if (typeof window !== "undefined" && window.addEventListener) window.addEventListener("blur", function () { closeMenus(null); });
   }
 
   function bindUIEvents() {
@@ -3878,9 +4069,7 @@
     var presetsShortcut = document.getElementById("btn-tab-presets-shortcut");
     if (presetsShortcut) {
       presetsShortcut.addEventListener("click", function () {
-        if (state.config.presetsViewMode === "collapsed") {
-          saveAquinasPatch({ presetsViewMode: "expanded" }, false);
-        }
+        if (state.config.presetsViewMode === "collapsed" || state.config.presetsViewMode === "compact") setPresetsView("both");
         switchTab("graph");
         var dock = document.getElementById("aq-presets-dock");
         if (dock && typeof dock.scrollIntoView === "function") {
@@ -3892,6 +4081,35 @@
     Array.prototype.forEach.call(document.querySelectorAll(".aq-mode-btn"), function (b) {
       b.addEventListener("click", function () { setMode(b.getAttribute("data-mode")); });
     });
+
+    var targetToggle = document.getElementById("btn-target-toggle");
+    if (targetToggle) {
+      targetToggle.addEventListener("click", function () {
+        saveAquinasPatch({ timelineOpen: !state.config.timelineOpen }, false);
+        applyModularLayout();
+      });
+    }
+    var valuesHead = document.getElementById("aq-values-head");
+    if (valuesHead) {
+      valuesHead.addEventListener("click", function () {
+        // Só vira preferência nas curvas em que a gaveta não abre sozinha; o clique chega antes de ela mudar
+        if (!modeNeedsValues()) saveAquinasPatch({ valuesOpen: !document.getElementById("aq-values").open }, false);
+      });
+      document.getElementById("aq-values").addEventListener("toggle", function () { fitScreen(); drawGraph(); });
+    }
+    [["btn-zoom-out", -0.1], ["btn-zoom-in", 0.1]].forEach(function (z) {
+      var zoomBtn = document.getElementById(z[0]);
+      if (zoomBtn) zoomBtn.addEventListener("click", function () { stepZoom(z[1]); });
+    });
+    var zoomAuto = document.getElementById("btn-zoom-auto");
+    if (zoomAuto) {
+      zoomAuto.addEventListener("click", function () {
+        saveAquinasPatch({ uiZoom: 0 }, false);
+        fitScreen();
+        drawGraph();
+      });
+    }
+    bindMenus();
 
     // Quick-Ease 1-click bar (stays in dual/speed mode when clicking Bezier presets)
     var QUICK_EASE_CURVES = {
@@ -4178,14 +4396,16 @@
     // Modular Presets Dock controls
     Array.prototype.forEach.call(document.querySelectorAll(".aq-pview-btn[data-pview]"), function (b) {
       b.addEventListener("click", function () {
-        var view = b.getAttribute("data-pview");
-        saveAquinasPatch({ presetsViewMode: view }, false);
-        applyModularLayout();
-        syncSettingsUIFromConfig();
-        if (view === "expanded" || view === "both") renderPresetsGrid();
-        if (view === "compact" || view === "both") renderSlotBanks();
+        setPresetsView(b.getAttribute("data-pview"));
       });
     });
+    var libraryToggle = document.getElementById("btn-library-toggle");
+    if (libraryToggle) {
+      libraryToggle.addEventListener("click", function () {
+        var open = state.config.presetsViewMode === "expanded" || state.config.presetsViewMode === "both";
+        setPresetsView(open ? "compact" : "both");
+      });
+    }
     var slotClickBtn = document.getElementById("btn-slot-click-mode");
     if (slotClickBtn) {
       slotClickBtn.addEventListener("click", function () {
@@ -4532,13 +4752,6 @@
         applyModularLayout();
       });
     }
-    var cfgOrder = document.getElementById("cfg-dock-order");
-    if (cfgOrder) {
-      cfgOrder.addEventListener("change", function (e) {
-        saveAquinasPatch({ dockOrder: e.target.value }, false);
-        applyModularLayout();
-      });
-    }
     var cfgSlotPrev = document.getElementById("cfg-slot-previews");
     if (cfgSlotPrev) {
       cfgSlotPrev.addEventListener("change", function (e) {
@@ -4617,7 +4830,16 @@
           data = evt && typeof evt.data === "string" ? JSON.parse(evt.data) : (evt && evt.data) || null;
         } catch (_e) {}
         refreshSelection(false).then(function () {
+          if (data && data.source === "hub-bus") pushAppliedMark(null); // aplicada pelo Augustinus: dá para desfazer daqui
           if (data && data.source === "undo") {
+            // O Ctrl+Z global já desfez no Premiere: a marca correspondente sai do histórico do painel
+            for (var mi = state.undoStack.length - 1; mi >= 0; mi--) {
+              if (!state.undoStack[mi].applied) continue;
+              var mark = state.undoStack.splice(mi, 1)[0];
+              if (mark.redo && mi === state.undoStack.length) state.redoStack.push(mark);
+              break;
+            }
+            syncGraphToolbarUI();
             setStatus("Desfeito no Premiere (Ctrl+Z): " + (data.undoneLabel || "Curva"), "ok");
           }
         });
@@ -4642,7 +4864,7 @@
       });
     }
 
-    window.addEventListener("resize", function () { drawGraph(); });
+    window.addEventListener("resize", function () { fitScreen(); drawGraph(); });
     window.addEventListener("focus", function () { pollSelectionDigest(); });
     window.addEventListener("blur", function () {
       if (state.previewContinuous || state.previewRafId !== 0) {
@@ -4666,6 +4888,8 @@
       applyHubTheme();
       bindCanvasEvents();
       bindUIEvents();
+      syncModeUI();
+      renderTargetSummary();
       renderParamControls();
       syncGraphToolbarUI();
       syncApplyModeVisuals();

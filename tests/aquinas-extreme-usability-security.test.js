@@ -795,14 +795,14 @@ test("Extreme 5: Hold-trap auto-heal on boot & EVERY curve-editing exit path", f
   try {
     // 1. Stuck native_hold persisted on disk MUST auto-heal to smart_bake on boot
     assert.equal(h.elements["sel-apply-mode"].value, "smart_bake:1frame");
-    assert.equal(h.elements["aq-mode-badge"].style.display, "none");
+    assert.equal(h.elements["sel-apply-mode"].classList.contains("is-mode-hold"), false);
 
-    // 2. Clicking Hold enters Hold visually (badge, button active, step curve label)
+    // 2. Clicking Hold enters Hold visually (select, button active, step curve label)
     h.canvasTextLog.length = 0;
     h.quickBtns[5].click(); // hold
     assert.equal(h.elements["sel-apply-mode"].value, "native_hold:1frame");
     assert.equal(h.quickBtns[5].classList.contains("is-active"), true);
-    assert.equal(h.elements["aq-mode-badge"].textContent, "Hold (2kf)");
+    assert.equal(h.elements["sel-apply-mode"].classList.contains("is-mode-hold"), true);
     assert.equal(h.elements["aq-curve-desc"].textContent, "Hold (Degrau · 2kf)");
     assert.ok(h.canvasTextLog.some(function (t) { return t.indexOf("HOLD") !== -1; }), "Canvas must visibly render Hold step indicator");
 
@@ -863,7 +863,7 @@ test("Extreme 5: Hold-trap auto-heal on boot & EVERY curve-editing exit path", f
     // 4. Switching to Bounce while in native_bezier MUST switch to smart_bake (cannot represent Bounce natively)
     h.elements["sel-apply-mode"].value = "native_bezier:1frame";
     h.elements["sel-apply-mode"].dispatch("change", { target: h.elements["sel-apply-mode"] });
-    assert.equal(h.elements["aq-mode-badge"].textContent, "Nativo 2kf");
+    assert.equal(h.elements["sel-apply-mode"].classList.contains("is-mode-native"), true);
     h.modeBtns[5].click(); // bounce
     assert.equal(h.elements["sel-apply-mode"].value, "smart_bake:1frame", "Bounce must auto-fallback out of native_bezier");
   } finally {
@@ -1479,4 +1479,69 @@ test("Extreme 10: clipes empilhados com o mesmo começo e fim — a curva exata 
     var r = JSON.parse(host.prepareNativeExact(JSON.stringify({ operations: [{ clipUid: clip.nodeId, compIndex: 0, compMatchName: "AE.ADBE Motion", propIndex: 0, propDisplayName: "Scale", startSec: 1, endSec: 2 }] })));
     assert.equal(r.data.items[0].target.trackIndex, track);
   });
+});
+
+test("Tela nova: onde aplicar no topo, ações à vista e nenhuma opção perdida", async function () {
+  var dir = path.join(ROOT, "plugins", "aquinas", "client", "panel"), html = fs.readFileSync(path.join(dir, "index.html"), "utf8"), css = fs.readFileSync(path.join(dir, "panel.css"), "utf8"), app = fs.readFileSync(path.join(dir, "app.js"), "utf8");
+  var at = function (id) { var i = html.indexOf("id=\"" + id + "\""); assert.ok(i > 0, id); return i; };
+  assert.ok(at("btn-target-toggle") < at("aq-timeline-card") && at("aq-timeline-card") < at("aq-canvas") && at("aq-canvas") < at("aq-presets-dock"), "ordem da tela");
+  // Pedido do usuário: Copiar, Colar e Salvar nunca dentro de um menu
+  var menus = html.match(/<details class="aq-menu[\s\S]*?<\/details>/g); assert.equal(menus.length, 3);
+  ["btn-copy-curve", "btn-paste-curve", "btn-quick-save-preset", "btn-apply-curve", "sel-apply-mode"].forEach(function (id) { at(id); assert.ok(menus.every(function (m) { return m.indexOf("\"" + id + "\"") === -1; }), id + " à vista"); });
+  ["btn-unbake", "btn-prfpset-toggle", "btn-mode-help", "btn-link-handles", "btn-clamp-bounds", "btn-undo", "btn-redo", "btn-sel-all", "btn-sel-none", "btn-sel-playhead", "btn-refresh", "btn-export-presets", "btn-import-presets"].forEach(at);
+  assert.equal((html.match(/data-mode="/g) || []).length, 7); assert.equal((html.match(/data-quick-ease="/g) || []).length, 6);
+  assert.match(css, /\.aq-clip-block \{[^}]*flex-shrink: 0/, "3+ clipes não podem esconder linhas"); assert.doesNotMatch(css, /:has\(|backdrop-filter/);
+  // Todo id que o painel usa sem conferir precisa existir
+  (app.match(/document\.getElementById\("[^"]+"\)\.addEventListener/g) || []).forEach(function (t) { var id = /"([^"]+)"/.exec(t)[1]; if (id.indexOf("p-") !== 0) at(id); });
+
+  var ticks = function (s) { return String(s * TICKS_PER_SEC); };
+  var prop = function (i, name, list) { return { compIndex: 1, compMatchName: "AE.ADBE Motion", compDisplayName: "Motion", compLabel: "Movimento", propIndex: i, propDisplayName: name, propLabel: name, keys: list.map(function (k) { return { timeSec: k[0], ticks: ticks(k[0]), relSec: k[0], value: k[1], isArray: false }; }) }; };
+  var clip = { clipUid: "c1", name: "<b>foto</b>.png", mediaType: "video", trackIndex: 0, startSec: 0, endSec: 4, inPointSec: 0, durationSec: 4, properties: [prop(1, "Escala", [[0, 100], [1, 120], [2, 90]]), prop(4, "Rotação", [[0, 0], [2, 10]])] };
+  var clips = [clip], reply = function (data) { return JSON.stringify({ ok: true, data: data }); };
+  var h = mountHeadlessAquinasPanel({ initialConfig: { applyMode: "smart_bake" }, host: { getSelectionDigest: function () { return reply({ digest: "x" }); }, inspectSelectedClips: function () { return reply({ sequenceName: "S", fps: 60, timebase: String(TB_60), playheadSec: 0, clips: clips }); }, ping: function () { return reply({ playheadSec: 0.5 }); } } });
+  var text = function (id) { return h.elements[id].textContent; }, cfg = function () { return JSON.parse(fs.readFileSync(findFile(h.tmpDir, "aquinas-config.json"), "utf8")); };
+  function findFile(d, n) { var all = fs.readdirSync(d, { recursive: true }).map(String).filter(function (p) { return path.basename(p) === n && p.indexOf(".backups") === -1; }).map(function (p) { return path.join(d, p); }); return all.sort(function (x, y) { return fs.statSync(y).mtimeMs - fs.statSync(x).mtimeMs; })[0]; }
+  try {
+    h.elements["btn-refresh"].click(); await h.flushMicrotasks();
+    assert.equal(text("aq-target-names"), "Escala, Rotação"); assert.equal(text("aq-target-info"), "<b>foto</b>.png · 3 de 3 trechos"); assert.equal(text("aq-apply-label"), "Aplicar em 3 trechos");
+    h.elements["btn-sel-playhead"].click(); await h.flushMicrotasks(); assert.equal(text("aq-apply-label"), "Aplicar em 2 trechos");
+    h.elements["btn-sel-none"].click(); assert.equal(text("aq-target-names"), "Nenhum trecho escolhido"); assert.equal(text("aq-apply-label"), "Escolha um trecho");
+    clips = []; h.elements["btn-refresh"].click(); await h.flushMicrotasks(); assert.equal(text("aq-target-names"), "Selecione um clipe no Premiere");
+    // Abrir a linha é lembrado; a gaveta de valores abre sozinha só nas curvas que precisam dela
+    assert.equal(h.elements["aq-timeline-card"].style.display, "none"); h.elements["btn-target-toggle"].click();
+    assert.equal(h.elements["aq-timeline-card"].style.display, ""); assert.equal(cfg().timelineOpen, true);
+    assert.equal(h.elements["aq-values"].open, false); h.modeBtns[5].click(); assert.equal(h.elements["aq-values"].open, true); assert.equal(text("aq-mode-current"), "Bounce");
+    h.elements["aq-values-head"].click(); assert.equal(cfg().valuesOpen, false, "fechar no Bounce não vira preferência"); h.modeBtns[1].click(); assert.equal(h.elements["aq-values"].open, false);
+    h.elements["btn-library-toggle"].click(); assert.equal(cfg().presetsViewMode, "both"); assert.equal(text("btn-library-toggle"), "Fechar biblioteca");
+  } finally { h.cleanup(); }
+});
+
+test("Ctrl+Z e Ctrl+Shift+Z seguem a ordem do que foi feito, no gráfico e na timeline", async function () {
+  var ticks = function (s) { return String(s * TICKS_PER_SEC); }, reply = function (d) { return JSON.stringify({ ok: true, data: d }); }, calls = [], other = false, clips = [{ clipUid: "c1", name: "f.png", mediaType: "video", trackIndex: 0, startSec: 0, endSec: 4, inPointSec: 0, durationSec: 4, properties: [{ compIndex: 1, compMatchName: "AE.ADBE Motion", compDisplayName: "Motion", compLabel: "Movimento", propIndex: 1, propDisplayName: "Scale", propLabel: "Escala", keys: [0, 1].map(function (t) { return { timeSec: t, ticks: ticks(t), relSec: t, value: 100 + t * 20, isArray: false }; }) }] }];
+  var h = mountHeadlessAquinasPanel({ initialConfig: { applyMode: "smart_bake" }, host: {
+    getSelectionDigest: function () { return reply({ digest: "x" }); }, inspectSelectedClips: function () { return reply({ sequenceName: "S", fps: 60, timebase: String(TB_60), playheadSec: 0, clips: clips }); },
+    readLiveAnchorValues: function () { return reply({ anchors: {} }); },
+    applyBakedSpans: function (p) { calls.push("aplica " + JSON.parse(p).operations[0].keys.length); return reply({ appliedSpans: 1, appliedOps: [0], writtenKeys: 60, undoCaptured: true, undoEntry: { seqId: "s", seqName: "S", label: "Bounce", items: [{ clipUid: "c1", startSec: 0, endSec: 1, keys: [] }] }, undoStackCount: 1 }); },
+    undoLastApply: function () { if (other) return JSON.stringify({ ok: false, retryable: true, error: "Outra sequência" }); calls.push("desfaz"); return reply({ undoneLabel: "Bounce", restoredSpans: 1, itemsMeta: [] }); } } });
+  var hit = async function (id) { h.elements[id].click(); await h.flushMicrotasks(); }, mode = function () { return h.elements["aq-mode-current"].textContent; };
+  try {
+    await hit("btn-refresh"); h.modeBtns[5].click(); await hit("btn-apply-curve"); assert.equal(calls.length, 1);
+    await hit("btn-undo"); assert.equal(calls[1], "desfaz", "o 1º Ctrl+Z já tira a curva da timeline"); assert.equal(mode(), "Bounce", "e o desenho continua");
+    await hit("btn-redo"); assert.equal(calls[2], calls[0], "Ctrl+Shift+Z devolve a mesma curva"); assert.equal(h.elements["btn-redo"].disabled, true);
+    h.modeBtns[6].click(); await hit("btn-undo"); assert.equal(calls.length, 3, "edição feita depois de aplicar é desfeita antes"); assert.equal(mode(), "Bounce");
+    other = true; await hit("btn-undo"); other = false; assert.equal(calls.length, 3); await hit("btn-undo"); assert.equal(calls.length, 4, "outra sequência aberta não gasta o passo");
+    var had = clips; clips = []; await hit("btn-refresh"); await hit("btn-redo"); assert.equal(calls.length, 4); assert.match(h.elements["aq-status"].textContent, /mesmo clipe/);
+    clips = had; await hit("btn-refresh"); await hit("btn-redo"); assert.equal(calls.length, 5, "com o clipe de volta, refaz");
+    await hit("btn-undo"); h.elements["btn-undo"].click(); assert.equal(mode(), "Bézier");
+  } finally { h.cleanup(); }
+});
+
+test("Lupa: tamanho automático ou escolhido, guardado e com limites", function () {
+  var dir = fs.mkdtempSync(path.join(os.tmpdir(), "ttm-aq-zoom-")), store = aquinasStoreMod.createAquinasStore({ core: core, curveEngine: curveEngine, baseDir: dir });
+  try {
+    assert.equal(store.getConfig().uiZoom, 0); assert.equal(store.saveConfig({ uiZoom: 0.8 }).ok, true); assert.equal(store.getConfig().uiZoom, 0.8);
+    [0.2, 5, -1, "x", null].forEach(function (v) { if (v !== null) assert.equal(store.saveConfig({ uiZoom: v }).ok, false, String(v)); }); assert.equal(store.getConfig().uiZoom, 0.8);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  var css = fs.readFileSync(path.join(ROOT, "plugins", "aquinas", "client", "panel", "panel.css"), "utf8");
+  assert.match(css, /transform: scale\(var\(--aq-zoom\)\)/); assert.doesNotMatch(css, /[^-]zoom:/, "zoom do CSS desvia o mouse no Chromium do Premiere");
 });

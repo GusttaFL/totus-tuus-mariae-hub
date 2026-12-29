@@ -16,7 +16,7 @@ function createNativeExact(options) {
   }
 
   /** operations = trechos do Aquinas + curve (Bézier). Devolve o mesmo formato de applyBakedSpans. */
-  function apply(operations, label) {
+  function apply(operations, label, restoring) {
     if (busy) return Promise.resolve({ ok: false, error: "Ainda estou aplicando a curva anterior." });
     busy = true;
     var prep, props = [], owners = [], errors = [], text = String(label || "Curva").slice(0, 60);
@@ -44,13 +44,13 @@ function createNativeExact(options) {
       res.applied.forEach(function (n) { appliedOps = appliedOps.concat(owners[n]); });
       appliedOps.sort(function (a, b) { return a - b; });
       res.skipped.forEach(function (s) { errors.push(s.error); });
-      appliedOps.forEach(function (i) { if (prep.items[i].undoItem) items.push(prep.items[i].undoItem); });
+      appliedOps.forEach(function (i) { if (prep.items[i].undoItem) items.push(Object.assign({}, prep.items[i].undoItem, { exactCurve: operations[i].curve })); });
       var data = {
         appliedSpans: appliedOps.length, appliedOps: appliedOps, writtenKeys: res.writtenKeys || 0, removedKeys: 0,
         skipped: operations.length - appliedOps.length, errors: errors, limited: Boolean(res.limited),
         undoCaptured: false, undoEntry: null, undoStackCount: 0
       };
-      if (!items.length) return { ok: true, data: data };
+      if (!items.length || restoring) return { ok: true, data: data };
       var entry = { seqId: prep.sequenceId, seqName: prep.sequenceName, label: text, motorUndoId: res.undoId, items: items };
       return evalHost("pushUndoEntry", { entry: entry }).then(function (r) {
         data.undoCaptured = Boolean(r && r.ok);
@@ -61,6 +61,34 @@ function createNativeExact(options) {
     }).then(done, function (e) { return done({ ok: false, error: e.message, code: e.code }); });
   }
 
+  /**
+   * O script do Premiere devolve valores e tipos dos keyframes, mas não o tamanho das alças.
+   * Se antes da ação desfeita o trecho tinha uma curva exata nossa, ela é gravada de novo.
+   */
+  function restoreHandles(entry) {
+    var older = store && typeof store.listUndoEntries === "function" ? store.listUndoEntries() : [];
+    function near(a, b) { return Math.abs(Number(a) - Number(b)) <= 0.001; }
+    function lastCurve(it) {
+      for (var n = older.length - 1; n >= 0; n--) {
+        if (older[n].seqId !== entry.seqId) continue;
+        var hit = (older[n].items || []).filter(function (o) {
+          return o && o.clipUid === it.clipUid && o.compIndex === it.compIndex && o.compMatchName === it.compMatchName && o.propIndex === it.propIndex &&
+            Number(o.startSec) < Number(it.endSec) - 0.001 && Number(o.endSec) > Number(it.startSec) + 0.001;
+        })[0];
+        if (hit) return near(hit.startSec, it.startSec) && near(hit.endSec, it.endSec) ? hit.exactCurve : null; // só vale a ação mais recente do trecho
+      }
+      return null;
+    }
+    var ops = [];
+    (entry.items || []).forEach(function (it) {
+      var k = it && it.keys, curve = k && k.length === 2 && (k[0].interp === 5 || k[1].interp === 5) ? lastCurve(it) : null;
+      if (curve) ops.push({ clipUid: it.clipUid, compIndex: it.compIndex, compMatchName: it.compMatchName, compDisplayName: it.compDisplayName, propIndex: it.propIndex, propDisplayName: it.propDisplayName,
+        startSec: it.startSec, endSec: it.endSec, startTicks: k[0].ticks, endTicks: k[1].ticks, curve: curve });
+    });
+    if (!ops.length) return Promise.resolve(false);
+    return apply(ops, "voltar a curva anterior", true).then(function (r) { return !r.ok || r.data.appliedSpans < ops.length; });
+  }
+
   /** Desfaz a última curva do Aquinas, de qualquer modo. Mesmo formato de undoLastApply. */
   function undoLast() {
     var entry = store && typeof store.peekUndoEntry === "function" ? store.peekUndoEntry() : null;
@@ -68,7 +96,8 @@ function createNativeExact(options) {
       return evalHost("undoLastApply", entry ? { fallbackEntry: entry } : undefined).then(function (r) {
         // A entrada só sai do histórico quando o Premiere confirma (ou diz que ela não serve mais)
         if (r && (r.ok || r.discarded) && entry) store.popUndoEntry();
-        return r;
+        if (!r || !r.ok || !entry || !r.data) return r;
+        return restoreHandles(entry).then(function (lost) { r.data.handlesLost = lost; return r; });
       });
     }
     if (!entry || !entry.motorUndoId) return classic();

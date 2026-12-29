@@ -9,9 +9,9 @@
 </head>
 <body>
   <div class="ttm-panel-shell">
-    <div class="aq-shell">
+    <div class="aq-shell" id="aq-shell">
       <header class="aq-header">
-        <div class="aq-brand">
+        <div class="aq-brand" id="aq-brand" title="Totus Tuus Mariae">
           <div class="aq-emblem" aria-hidden="true">
             <svg class="aq-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
               <path d="M4 19L19 4" opacity="0.28"/>
@@ -28,60 +28,82 @@
                 <span id="aq-live-text">Ao vivo</span>
               </span>
             </div>
-            <p class="aq-sub" id="aq-seq-info">Totus Tuus Mariae · Curvas de Keyframe</p>
           </div>
+        </div>
+        <div class="aq-zoom" role="group" aria-label="Tamanho da tela">
+          <button type="button" class="aq-tool-btn aq-tool-icon" id="btn-zoom-out" title="Diminuir: cabe mais coisa na tela" aria-label="Diminuir a tela"><svg class="aq-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21M7.5 10.5h6"/></svg></button>
+          <button type="button" class="aq-tool-btn" id="btn-zoom-auto" title="Ajuste automático: mostra o gráfico e os controles juntos">Auto</button>
+          <button type="button" class="aq-tool-btn aq-tool-icon" id="btn-zoom-in" title="Aumentar" aria-label="Aumentar a tela"><svg class="aq-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21M7.5 10.5h6M10.5 7.5v6"/></svg></button>
         </div>
         <nav class="aq-tabs" aria-label="Abas do Aquinas">
           <button type="button" class="ttm-btn aq-tab ttm-btn-active" data-tab="graph">Gráfico</button>
-          <button type="button" class="ttm-btn aq-tab" id="btn-tab-presets-shortcut" title="Ir para Presets &amp; Slots logo abaixo do gráfico">Presets</button>
+          <button type="button" class="ttm-btn aq-tab" id="btn-tab-presets-shortcut" title="Abrir a biblioteca de presets">Presets</button>
           <button type="button" class="ttm-btn aq-tab" data-tab="settings">Config</button>
         </nav>
       </header>
 
-      <!-- TAB 1: GRAPH EDITOR + MODULAR PRESETS DOCK + MINI-TIMELINE -->
+      <!-- TAB 1: onde aplicar → gráfico → presets. A barra do rodapé fica sempre à vista -->
       <section id="tab-graph" class="aq-section is-active">
-        <div class="ttm-card aq-card aq-graph-card" id="aq-graph-card">
-          <span class="aq-corner-orn aq-tl" data-corner="tl" aria-hidden="true"></span>
-          <span class="aq-corner-orn aq-tr" data-corner="tr" aria-hidden="true"></span>
-          <span class="aq-corner-orn aq-bl" data-corner="bl" aria-hidden="true"></span>
-          <span class="aq-corner-orn aq-br" data-corner="br" aria-hidden="true"></span>
-
-          <div class="aq-row" style="gap:5px">
-            <div class="aq-row-tight" style="gap:5px;min-width:0">
-              <div class="aq-active-span-pill" id="aq-active-span-pill">Trecho: Nenhum selecionado</div>
-              <span class="aq-mode-badge" id="aq-mode-badge" style="display:none"></span>
-            </div>
-            <span class="ttm-muted" id="aq-curve-desc" style="font-size:10px">Bézier (0.42, 0, 0.58, 1)</span>
-          </div>
-
-          <div class="aq-mode-bar" role="tablist" aria-label="Modo de curva">
-            <button type="button" class="aq-mode-btn" data-mode="dual" title="Gráfico duplo simultâneo (Valor em cima + Velocidade embaixo)">Duplo</button>
-            <button type="button" class="aq-mode-btn is-active" data-mode="bezier">Bézier</button>
-            <button type="button" class="aq-mode-btn" data-mode="speed">Velocidade</button>
-            <button type="button" class="aq-mode-btn" data-mode="multipoint">Multi-Ponto</button>
-            <button type="button" class="aq-mode-btn" data-mode="back">Back</button>
-            <button type="button" class="aq-mode-btn" data-mode="bounce">Bounce</button>
-            <button type="button" class="aq-mode-btn" data-mode="elastic">Elastic</button>
-          </div>
-
-          <div class="aq-graph-toolbar" aria-label="Ferramentas do gráfico">
-            <div class="aq-row-tight" style="gap:4px">
-              <button type="button" class="aq-tool-btn" id="btn-link-handles" title="Selecionar e mover as 2 alças juntas (ou arraste uma caixa no gráfico / Shift+clique)">
-                <svg class="aq-ico aq-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="6" cy="12" r="2.6"/><circle cx="18" cy="12" r="2.6"/><line x1="8.6" y1="12" x2="15.4" y2="12"/></svg>
-                <span>2 Alças</span>
-              </button>
-              <button type="button" class="aq-tool-btn is-active" id="btn-clamp-bounds" title="Travar e dar snap nas linhas limite padrão (0.0 e 1.0)">
-                <svg class="aq-ico aq-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M4 6h16M4 18h16"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/></svg>
-                <span>Snap Limites</span>
+        <!-- Onde aplicar: uma linha, que abre a mini-timeline completa -->
+        <button type="button" class="aq-target" id="btn-target-toggle" aria-expanded="false" aria-controls="aq-timeline-card" title="Ver e escolher os trechos">
+          <span class="aq-target-lbl">Aplicar em</span>
+          <strong id="aq-target-names">Nenhum trecho</strong>
+          <span class="aq-target-info" id="aq-target-info"></span>
+          <svg class="aq-ico aq-ico-sm aq-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
+        <div class="ttm-card aq-card aq-timeline-card" id="aq-timeline-card" style="display:none">
+          <div class="aq-row">
+            <span class="ttm-muted" id="aq-sel-summary" style="font-size:10.5px">0 clipes · 0 trechos</span>
+            <div class="aq-row-tight">
+              <button type="button" class="aq-tool-btn" id="btn-sel-all">Todos</button>
+              <button type="button" class="aq-tool-btn" id="btn-sel-playhead" title="Só os trechos que estão sob o playhead">No playhead</button>
+              <button type="button" class="aq-tool-btn" id="btn-sel-none">Nenhum</button>
+              <button type="button" class="aq-tool-btn aq-tool-icon" id="btn-refresh" title="Atualizar a seleção" aria-label="Atualizar a seleção">
+                <svg class="aq-ico aq-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3"/><polyline points="20 4 20 11 13 11"/></svg>
               </button>
             </div>
-            <div class="aq-row-tight" style="gap:4px">
-              <button type="button" class="aq-tool-btn aq-tool-icon" id="btn-undo" title="Desfazer (Ctrl+Z)" disabled>
-                <svg class="aq-ico aq-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
-              </button>
-              <button type="button" class="aq-tool-btn aq-tool-icon" id="btn-redo" title="Refazer (Ctrl+Shift+Z)" disabled>
-                <svg class="aq-ico aq-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 14 20 9 15 4"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>
-              </button>
+          </div>
+          <div id="aq-timeline-list" class="aq-timeline-list">
+            <div class="aq-timeline-empty">Selecione um clipe com 2+ keyframes na timeline do Premiere Pro.</div>
+          </div>
+          <span class="aq-timeline-tip">Clique escolhe só um trecho. Ctrl+clique soma ou tira. O losango leva o playhead até o keyframe.</span>
+        </div>
+
+        <div class="aq-graph-card" id="aq-graph-card">
+          <div class="aq-graph-wrap" id="aq-graph-wrap">
+            <canvas id="aq-canvas" class="aq-graph-canvas"></canvas>
+            <span class="aq-corner-orn aq-bl" data-corner="bl" aria-hidden="true"></span>
+            <span class="aq-corner-orn aq-br" data-corner="br" aria-hidden="true"></span>
+            <div class="aq-graph-hint" id="aq-graph-hint">Arraste as alças (Shift = 5%)</div>
+            <div class="aq-graph-tools" aria-label="Ferramentas do gráfico">
+              <details class="aq-menu aq-mode-menu" id="aq-mode-menu">
+                <summary title="Tipo de curva"><span id="aq-mode-current">Bézier</span><svg class="aq-ico aq-ico-sm aq-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></summary>
+                <div class="aq-menu-list" role="group" aria-label="Tipo de curva">
+                  <span class="aq-menu-lbl">Você desenha</span>
+                  <button type="button" class="aq-mode-btn is-active" data-mode="bezier"><span>Bézier</span><small>duas alças, como no After Effects</small></button>
+                  <button type="button" class="aq-mode-btn" data-mode="speed"><span>Velocidade</span><small>o desenho visto como velocidade</small></button>
+                  <button type="button" class="aq-mode-btn" data-mode="dual"><span>Valor + Velocidade</span><small>os dois gráficos juntos</small></button>
+                  <button type="button" class="aq-mode-btn" data-mode="multipoint"><span>Multi-Ponto</span><small>vários pontos no caminho</small></button>
+                  <span class="aq-menu-lbl">Movimento pronto</span>
+                  <button type="button" class="aq-mode-btn" data-mode="back"><span>Back</span><small>passa do ponto e volta</small></button>
+                  <button type="button" class="aq-mode-btn" data-mode="bounce"><span>Bounce</span><small>quica ao chegar</small></button>
+                  <button type="button" class="aq-mode-btn" data-mode="elastic"><span>Elastic</span><small>balança como elástico</small></button>
+                </div>
+              </details>
+              <div class="aq-graph-icons">
+                <button type="button" class="aq-tool-btn aq-tool-icon" id="btn-link-handles" title="Mover as 2 alças juntas (ou arraste uma caixa no gráfico / Shift+clique)" aria-label="Mover as 2 alças juntas">
+                  <svg class="aq-ico aq-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="6" cy="12" r="2.6"/><circle cx="18" cy="12" r="2.6"/><line x1="8.6" y1="12" x2="15.4" y2="12"/></svg>
+                </button>
+                <button type="button" class="aq-tool-btn aq-tool-icon is-active" id="btn-clamp-bounds" title="Snap Limites: trava as alças entre 0.0 e 1.0" aria-label="Snap Limites">
+                  <svg class="aq-ico aq-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M4 6h16M4 18h16"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/></svg>
+                </button>
+                <button type="button" class="aq-tool-btn aq-tool-icon" id="btn-undo" title="Desfazer (Ctrl+Z)" aria-label="Desfazer" disabled>
+                  <svg class="aq-ico aq-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+                </button>
+                <button type="button" class="aq-tool-btn aq-tool-icon" id="btn-redo" title="Refazer (Ctrl+Shift+Z)" aria-label="Refazer" disabled>
+                  <svg class="aq-ico aq-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 14 20 9 15 4"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>
+                </button>
+              </div>
             </div>
           </div>
 
@@ -94,16 +116,10 @@
             <button type="button" class="aq-quick-btn aq-quick-btn-hold" data-quick-ease="hold" title="Nativo 2kf: Hold / Degrau (sem suavização; escolha outra curva para sair)">Hold</button>
           </div>
 
-          <div class="aq-graph-wrap" id="aq-graph-wrap">
-            <canvas id="aq-canvas" class="aq-graph-canvas"></canvas>
-            <div class="aq-graph-hint" id="aq-graph-hint">Arraste as alças (Shift = 5%)</div>
-          </div>
-
           <div class="aq-preview-bar" id="aq-preview-bar">
             <button type="button" class="ttm-btn aq-btn-sm" id="btn-preview-toggle" title="Tocar/Pausar pré-visualização da curva (não reproduz a timeline do Premiere)">
               <svg class="aq-ico aq-ico-sm" id="ico-preview-state" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
             </button>
-            <span class="aq-preview-label" title="Pré-visualiza o ritmo desta curva (não altera nem reproduz a timeline do Premiere)">Preview</span>
             <div class="aq-preview-track" aria-hidden="true">
               <div class="aq-preview-rail"></div>
               <div class="aq-preview-fill" id="aq-preview-fill"></div>
@@ -116,252 +132,158 @@
             </select>
           </div>
 
-          <!-- Dynamic curve parameter controls -->
-          <div id="aq-param-controls"></div>
-
-          <div class="aq-actions">
-            <button type="button" class="ttm-btn ttm-btn-primary aq-btn-grow" id="btn-apply-curve">
-              <svg class="aq-ico aq-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
-              <span>Aplicar Curva</span>
-            </button>
-            <button type="button" class="ttm-btn" id="btn-unbake" title="Restaurar para 2 keyframes lineares limpos">Limpar (Linear)</button>
-            <button type="button" class="ttm-btn aq-btn-sm" id="btn-copy-curve" title="Copiar curva atual">Copiar</button>
-            <button type="button" class="ttm-btn aq-btn-sm" id="btn-paste-curve" title="Colar curva copiada">Colar</button>
-            <select id="sel-apply-mode" class="ttm-select aq-select-inline" title="Como o Aquinas aplica a curva nos keyframes (clique em ? para entender)">
-              <option value="smart_bake:1frame">Curva 1f (Máx. precisão)</option>
-              <option value="smart_bake:2frames">Curva 2f (Mais leve)</option>
-              <option value="smart_bake:adaptive">Adaptativo (Mín. kf)</option>
-              <option value="native_exact:1frame">Curva nativa exata</option>
-              <option value="native_bezier:1frame">Nativo 2kf: Bézier</option>
-              <option value="native_ease_out:1frame">Nativo 2kf: Ease Out</option>
-              <option value="native_ease_in:1frame">Nativo 2kf: Ease In</option>
-              <option value="native_hold:1frame">Nativo 2kf: Hold (Degrau)</option>
-            </select>
-            <button type="button" class="aq-tool-btn aq-tool-icon" id="btn-mode-help" title="Entender os modos de aplicação de curva">?</button>
-            <button type="button" class="ttm-btn aq-btn-sm" id="btn-quick-save-preset" title="Salvar curva atual rapidamente em Meus Presets (renomeie depois na biblioteca)">
-              <svg class="aq-ico aq-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
-              <span>Salvar Curva</span>
-            </button>
-            <button type="button" class="ttm-btn aq-btn-sm" id="btn-prfpset-toggle" title="Exportar preset nativo .prfpset com 2 keyframes e alças Bézier reais">Exportar .prfpset</button>
+          <div class="aq-curve-acts">
+            <button type="button" class="aq-tool-btn" id="btn-copy-curve" title="Copiar a curva do gráfico"><svg class="aq-ico aq-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="1.5"/><path d="M5 15V5a1 1 0 0 1 1-1h9"/></svg><span>Copiar</span></button>
+            <button type="button" class="aq-tool-btn" id="btn-paste-curve" title="Colar a curva copiada"><svg class="aq-ico aq-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><rect x="6" y="5" width="12" height="16" rx="1.5"/><path d="M9 5V3h6v2"/></svg><span>Colar</span></button>
+            <button type="button" class="aq-tool-btn" id="btn-quick-save-preset" title="Salvar a curva do gráfico em Meus Presets (renomeie depois na biblioteca)"><svg class="aq-ico aq-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg><span>Salvar nos meus presets</span></button>
           </div>
 
-          <div id="aq-mode-help-box" class="aq-mode-help-box" style="display:none">
-            <strong>Por que o Aquinas cria keyframes?</strong>
-            <p>O script comum do Premiere só escolhe o <em>tipo</em> da curva, não o tamanho das alças. Por isso os modos Curva desenham com vários keyframes.</p>
-            <p><strong>Curva nativa exata:</strong> grava as alças do desenho nos keyframes que você já tem, sem criar outros, e dá para editar depois no Premiere. Precisa do Motor TTM (instalado pelo HUB). Bounce, Elastic, Back In Out e Multi-Ponto continuam usando keyframes. Não vale para áudio, nem para Posição com caminho curvo ou com curva que passa do ponto e volta (Back).</p>
-            <p><strong>Curva 1f / 2f / Adaptativo:</strong> desenha a curva fielmente com keyframes alinhados ao frame (suporta Back, Bounce, Elastic e Multi-Ponto).</p>
-            <p><strong>Nativo 2kf (Bézier / Ease Out / Ease In / Hold):</strong> mantém só 2 keyframes usando os tipos oficiais do Premiere (0 = Linear, 4 = Hold, 5 = Bézier), zero keyframes extras.</p>
-            <p><strong>Exportar .prfpset:</strong> gera um preset nativo do Premiere com 2 keyframes e tangentes Bézier exatas embutidas no XML.</p>
-          </div>
-
-          <div id="aq-prfpset-drawer" class="aq-prfpset-drawer" style="display:none">
-            <div class="aq-row" style="gap:6px">
-              <strong style="font-size:11.5px">Exportar Preset Nativo (.prfpset · 2 keyframes reais)</strong>
-              <button type="button" class="aq-tool-btn aq-tool-icon" id="btn-close-prfpset" title="Fechar exportador">×</button>
-            </div>
-            <p class="ttm-muted" style="margin:0;font-size:10px">Gera um preset nativo do Premiere Pro com 2 keyframes e alças Bézier reais embutidas (sem keyframes intermediários).</p>
-            <div class="aq-grid-2">
-              <label class="aq-field">Nome do preset
-                <input type="text" id="inp-prfpset-name" class="ttm-input" maxlength="64" placeholder="Aquinas Ease" />
-              </label>
-              <label class="aq-field">Propriedade
-                <select id="sel-prfpset-prop" class="ttm-select">
-                  <option value="scale">Movimento → Escala</option>
-                  <option value="rotation">Movimento → Rotação</option>
-                  <option value="position">Movimento → Posição</option>
-                  <option value="opacity">Opacidade</option>
-                </select>
-              </label>
-            </div>
-            <div class="aq-controls-grid">
-              <label class="aq-field">Inicial
-                <input type="text" id="inp-prfpset-start" class="ttm-input" value="100" placeholder="100" />
-              </label>
-              <label class="aq-field">Final
-                <input type="text" id="inp-prfpset-end" class="ttm-input" value="120" placeholder="120" />
-              </label>
-              <label class="aq-field">Duração (s)
-                <input type="number" id="inp-prfpset-dur" class="ttm-input" min="0.05" max="60" step="0.05" value="1.0" />
-              </label>
-              <label class="aq-field">Ancoragem
-                <select id="sel-prfpset-anchor" class="ttm-select">
-                  <option value="scale">Escalar duração</option>
-                  <option value="anchor_in">Ancorar no In</option>
-                  <option value="anchor_out">Ancorar no Out</option>
-                </select>
-              </label>
-            </div>
-            <div id="aq-prfpset-warn" class="aq-prfpset-warn" style="display:none">
-              <span id="aq-prfpset-warn-text">Curvas físicas/multi-ponto não cabem em 2 keyframes nativos no Premiere.</span>
-              <label style="display:flex;align-items:center;gap:5px;font-size:10px;cursor:pointer;color:var(--ttm-text)">
-                <input type="checkbox" id="chk-prfpset-baked" />
-                <span>Permitir baking no .prfpset para curvas físicas/multi-ponto</span>
-              </label>
-            </div>
-            <div class="aq-row" style="gap:6px">
-              <span class="ttm-muted" style="font-size:9.5px">No Premiere: Effects → botão direito em Presets → Import Presets…</span>
-              <button type="button" class="ttm-btn ttm-btn-primary aq-btn-sm" id="btn-download-prfpset">Baixar .prfpset</button>
-            </div>
-          </div>
+          <!-- Abre sozinho nas curvas que dependem destes valores (Multi-Ponto, Back, Bounce, Elastic) -->
+          <details class="aq-values" id="aq-values">
+            <summary id="aq-values-head"><span>Valores exatos</span><span class="aq-values-desc" id="aq-curve-desc">Bézier (0.42, 0, 0.58, 1)</span><svg class="aq-ico aq-ico-sm aq-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></summary>
+            <div id="aq-param-controls"></div>
+          </details>
         </div>
 
-        <div class="aq-status" id="aq-status">Aguardando seleção no Premiere Pro...</div>
-
-        <!-- Modular Stack: Presets Dock + Mini-Timeline (reorderable & saved) -->
-        <div id="aq-graph-dock-stack" class="aq-dock-stack">
-          <!-- MODULAR PRESETS & AUGUSTINUS-STYLE SLOTS DOCK -->
-          <div class="ttm-card aq-card aq-presets-dock" id="aq-presets-dock">
-            <div class="aq-row" style="gap:6px">
-              <div class="aq-row-tight" style="gap:6px;min-width:0">
-                <strong style="font-size:12px">Presets &amp; Slots</strong>
-                <span class="aq-bank-badge" id="aq-slot-bank-badge">Banco 1/3 · Essenciais</span>
-              </div>
-              <div class="aq-row-tight" style="gap:4px">
-                <div class="aq-pview-tabs" role="tablist" aria-label="Modo de visualização dos presets">
-                  <button type="button" class="aq-pview-btn is-active" data-pview="compact" title="Slots compactos estilo Augustinus">Slots</button>
-                  <button type="button" class="aq-pview-btn" data-pview="expanded" title="Biblioteca completa em grade">Grande</button>
-                  <button type="button" class="aq-pview-btn" data-pview="both" title="Mostrar Slots e Biblioteca juntos">Ambos</button>
-                  <button type="button" class="aq-pview-btn" data-pview="collapsed" title="Recolher presets">Ocultar</button>
+        <div class="aq-presets-dock" id="aq-presets-dock">
+          <div class="aq-row" style="gap:6px">
+            <div class="aq-row-tight" style="gap:6px;min-width:0">
+              <strong style="font-size:12px">Presets</strong>
+              <span class="aq-bank-badge" id="aq-slot-bank-badge">Banco 1/3 · Essenciais</span>
+            </div>
+            <div class="aq-row-tight" style="gap:2px">
+              <button type="button" class="aq-tool-btn aq-link-btn" id="btn-library-toggle">Ver biblioteca</button>
+              <details class="aq-menu" id="aq-presets-menu">
+                <summary title="Opções dos presets" aria-label="Opções dos presets"><svg class="aq-ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></summary>
+                <div class="aq-menu-list">
+                  <span class="aq-menu-lbl">Mostrar</span>
+                  <div class="aq-pview-tabs" role="tablist" aria-label="Modo de visualização dos presets">
+                    <button type="button" class="aq-pview-btn is-active" data-pview="compact" title="Só a barra de slots">Slots</button>
+                    <button type="button" class="aq-pview-btn" data-pview="expanded" title="Só a biblioteca completa">Biblioteca</button>
+                    <button type="button" class="aq-pview-btn" data-pview="both" title="Slots e biblioteca juntos">Ambos</button>
+                    <button type="button" class="aq-pview-btn" data-pview="collapsed" title="Recolher os presets">Ocultar</button>
+                  </div>
+                  <span class="aq-menu-lbl">Um clique no slot</span>
+                  <button type="button" class="aq-tool-btn" id="btn-slot-click-mode" title="Trocar o que 1 clique no slot faz">Carrega no gráfico</button>
+                  <span class="aq-menu-lbl">Organizar</span>
+                  <button type="button" class="aq-tool-btn" id="btn-slot-edit-toggle">Editar bancos e slots</button>
                 </div>
-                <button type="button" class="aq-tool-btn" id="btn-slot-click-mode" title="Alternar ação de 1 clique nos slots (Carregar no gráfico vs Aplicar direto na timeline)">1x: Carregar</button>
-                <button type="button" class="aq-tool-btn aq-tool-icon" id="btn-slot-edit-toggle" title="Editar bancos e slots">
-                  <svg class="aq-ico aq-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
-                </button>
+              </details>
+            </div>
+          </div>
+
+          <!-- Compact Augustinus-style Bank & Slot Bar -->
+          <div id="aq-presets-compact-body" class="aq-presets-compact-body">
+            <div class="aq-slot-bar" id="aq-slot-bar">
+              <button type="button" class="aq-slot-arrow aq-slot-arrow-left" id="btn-bank-prev" title="Página / Banco anterior">‹</button>
+              <div class="aq-slots-grid" id="aq-slots-grid"></div>
+              <button type="button" class="aq-slot-arrow aq-slot-arrow-right" id="btn-bank-next" title="Próxima página / Banco">›</button>
+            </div>
+            <div class="aq-slot-footer">
+              <div class="aq-row-tight" style="gap:5px">
+                <span class="aq-footer-lbl">Bancos:</span>
+                <div class="aq-bank-dots" id="aq-bank-dots"></div>
+              </div>
+              <div class="aq-row-tight" style="gap:6px">
+                <span class="aq-page-pill" id="aq-slot-page-info" style="display:none"></span>
+                <span class="ttm-muted" style="font-size:9.5px">Scroll: banco · 2x: aplicar · Dir.: editar</span>
               </div>
             </div>
 
-            <!-- Compact Augustinus-style Bank & Slot Bar -->
-            <div id="aq-presets-compact-body" class="aq-presets-compact-body">
-              <div class="aq-slot-bar" id="aq-slot-bar">
-                <button type="button" class="aq-slot-arrow aq-slot-arrow-left" id="btn-bank-prev" title="Página / Banco anterior">‹</button>
-                <div class="aq-slots-grid" id="aq-slots-grid"></div>
-                <button type="button" class="aq-slot-arrow aq-slot-arrow-right" id="btn-bank-next" title="Próxima página / Banco">›</button>
-              </div>
-              <div class="aq-slot-footer">
-                <div class="aq-row-tight" style="gap:5px">
-                  <span class="aq-footer-lbl">Bancos:</span>
-                  <div class="aq-bank-dots" id="aq-bank-dots"></div>
-                </div>
-                <div class="aq-row-tight" style="gap:6px">
-                  <span class="aq-page-pill" id="aq-slot-page-info" style="display:none"></span>
-                  <span class="ttm-muted" style="font-size:9.5px">Scroll: banco · 2x: aplicar · Dir.: editar</span>
+            <!-- Collapsible Inline Slot & Bank Editor -->
+            <div id="aq-slot-editor" class="aq-slot-editor" style="display:none">
+              <div class="aq-row" style="gap:5px">
+                <span class="aq-tag" id="aq-slot-total-badge">27/100 slots</span>
+                <div class="aq-row-tight" style="gap:4px">
+                  <button type="button" class="ttm-btn aq-btn-sm" id="btn-aq-add-slot">+ Slot</button>
+                  <button type="button" class="ttm-btn aq-btn-sm" id="btn-aq-rem-slot">- Slot</button>
+                  <button type="button" class="ttm-btn aq-btn-sm" id="btn-aq-add-bank">+ Banco</button>
+                  <button type="button" class="ttm-btn aq-btn-sm" id="btn-aq-rem-bank">- Banco</button>
                 </div>
               </div>
-
-              <!-- Collapsible Inline Slot & Bank Editor -->
-              <div id="aq-slot-editor" class="aq-slot-editor" style="display:none">
-                <div class="aq-row" style="gap:5px">
-                  <span class="aq-tag" id="aq-slot-total-badge">27/100 slots</span>
-                  <div class="aq-row-tight" style="gap:4px">
-                    <button type="button" class="ttm-btn aq-btn-sm" id="btn-aq-add-slot">+ Slot</button>
-                    <button type="button" class="ttm-btn aq-btn-sm" id="btn-aq-rem-slot">- Slot</button>
-                    <button type="button" class="ttm-btn aq-btn-sm" id="btn-aq-add-bank">+ Banco</button>
-                    <button type="button" class="ttm-btn aq-btn-sm" id="btn-aq-rem-bank">- Banco</button>
-                  </div>
-                </div>
-                <div class="aq-grid-2">
-                  <label class="aq-field">Nome do banco ativo
-                    <input type="text" id="inp-slot-bank-name" class="ttm-input" maxlength="32" placeholder="Ex: Zooms" />
-                  </label>
-                  <label class="aq-field">
-                    <span class="aq-field-head"><span class="aq-field-title">Preset do Slot</span><span class="aq-field-val">#<span id="aq-edit-slot-num">1</span></span></span>
-                    <select id="sel-slot-preset" class="ttm-select"></select>
-                  </label>
-                </div>
-                <div class="aq-grid-2">
-                  <label class="aq-field">Sigla (até 6 letras)
-                    <input type="text" id="inp-slot-code" class="ttm-input" maxlength="6" placeholder="SNAP" />
-                  </label>
-                  <label class="aq-field">Nome exibido
-                    <input type="text" id="inp-slot-label" class="ttm-input" maxlength="48" placeholder="Snap Out" />
-                  </label>
-                </div>
-                <div class="aq-row-tight" style="justify-content:space-between">
-                  <div class="aq-row-tight" style="gap:4px">
-                    <button type="button" class="ttm-btn aq-btn-sm" id="btn-slot-bind-current">Salvar Curva Atual aqui</button>
-                    <button type="button" class="ttm-btn aq-btn-sm" id="btn-slot-clear">Limpar Slot</button>
-                  </div>
-                  <button type="button" class="ttm-btn ttm-btn-primary aq-btn-sm" id="btn-slot-save">Salvar Slot</button>
-                </div>
+              <div class="aq-grid-2">
+                <label class="aq-field">Nome do banco ativo
+                  <input type="text" id="inp-slot-bank-name" class="ttm-input" maxlength="32" placeholder="Ex: Zooms" />
+                </label>
+                <label class="aq-field">
+                  <span class="aq-field-head"><span class="aq-field-title">Preset do Slot</span><span class="aq-field-val">#<span id="aq-edit-slot-num">1</span></span></span>
+                  <select id="sel-slot-preset" class="ttm-select"></select>
+                </label>
               </div>
-            </div>
-
-            <!-- Expanded Full Presets Library Body -->
-            <div id="aq-presets-expanded-body" class="aq-presets-expanded-body" style="display:none">
-              <div class="aq-row">
-                <strong style="font-size:11.5px">Biblioteca Completa de Curvas</strong>
-                <div class="aq-row-tight">
-                  <button type="button" class="ttm-btn aq-btn-sm" id="btn-export-presets">Exportar JSON</button>
-                  <button type="button" class="ttm-btn aq-btn-sm" id="btn-import-presets">Importar JSON</button>
-                  <input type="file" id="inp-import-file" accept=".json" style="display:none" />
-                </div>
+              <div class="aq-grid-2">
+                <label class="aq-field">Sigla (até 6 letras)
+                  <input type="text" id="inp-slot-code" class="ttm-input" maxlength="6" placeholder="SNAP" />
+                </label>
+                <label class="aq-field">Nome exibido
+                  <input type="text" id="inp-slot-label" class="ttm-input" maxlength="48" placeholder="Snap Out" />
+                </label>
               </div>
-              <input type="text" id="inp-preset-search" class="ttm-input" placeholder="Buscar curva (ex: snap, bounce, expo)..." />
-              <div class="aq-chips" id="aq-preset-cats">
-                <button type="button" class="aq-chip is-active" data-cat="ALL">Todos</button>
-                <button type="button" class="aq-chip" data-cat="CUSTOM">Meus Presets</button>
-                <button type="button" class="aq-chip" data-cat="Essenciais">Essenciais</button>
-                <button type="button" class="aq-chip" data-cat="Físicas">Físicas</button>
-                <button type="button" class="aq-chip" data-cat="Multi-Ponto">Multi-Ponto</button>
-                <button type="button" class="aq-chip" data-cat="FAV" title="Curvas favoritadas aqui e disponíveis na busca Ctrl+Espaço e slots do Augustinus">Favoritos / Augustinus</button>
-              </div>
-
-              <!-- Cross-Plugin Slot Picker Popover (Aquinas & Augustinus) -->
-              <div id="aq-send-slot-popover" class="aq-send-popover" style="display:none">
-                <div class="aq-row" style="gap:6px">
-                  <strong style="font-size:11px" id="aq-send-popover-title">Enviar curva para Slot</strong>
-                  <button type="button" class="aq-tool-btn aq-tool-icon" id="btn-close-send-popover" title="Fechar seletor">×</button>
+              <div class="aq-row-tight" style="justify-content:space-between">
+                <div class="aq-row-tight" style="gap:4px">
+                  <button type="button" class="ttm-btn aq-btn-sm" id="btn-slot-bind-current">Salvar Curva Atual aqui</button>
+                  <button type="button" class="ttm-btn aq-btn-sm" id="btn-slot-clear">Limpar Slot</button>
                 </div>
-                <div class="aq-row" style="gap:6px">
-                  <div class="aq-pview-tabs" role="tablist" aria-label="Destino do slot">
-                    <button type="button" class="aq-pview-btn is-active" data-slot-target="aquinas">Slots do Aquinas</button>
-                    <button type="button" class="aq-pview-btn" data-slot-target="augustinus">Slots do Augustinus</button>
-                  </div>
-                  <select id="sel-send-bank" class="ttm-select aq-btn-sm" style="width:auto;min-width:130px"></select>
-                </div>
-                <div id="aq-send-slot-grid" class="aq-send-slot-grid"></div>
-                <div class="ttm-muted" id="aq-send-popover-hint" style="font-size:9.5px">Clique em qualquer slot para gravar esta curva.</div>
-              </div>
-
-              <div class="aq-presets-grid" id="aq-presets-grid"></div>
-
-              <div class="aq-save-preset-box">
-                <strong style="font-size:11.5px">Salvar Curva Atual na Biblioteca</strong>
-                <div class="aq-grid-2">
-                  <label class="aq-field">Nome
-                    <input type="text" id="inp-save-name" class="ttm-input" maxlength="64" placeholder="Ex: Zoom Sacro Suave" />
-                  </label>
-                  <label class="aq-field">Categoria
-                    <input type="text" id="inp-save-cat" class="ttm-input" maxlength="32" value="Meus Presets" />
-                  </label>
-                </div>
-                <div class="aq-row">
-                  <label style="display:flex;align-items:center;gap:6px;font-size:10.5px;color:var(--ttm-muted);cursor:pointer">
-                    <input type="checkbox" id="chk-save-fav" />
-                    <span>Favoritar (fica em Favoritos e no Augustinus Ctrl+Espaço)</span>
-                  </label>
-                  <button type="button" class="ttm-btn ttm-btn-primary aq-btn-sm" id="btn-save-preset">Salvar Preset</button>
-                </div>
+                <button type="button" class="ttm-btn ttm-btn-primary aq-btn-sm" id="btn-slot-save">Salvar Slot</button>
               </div>
             </div>
           </div>
 
-          <!-- Mini-Timeline -->
-          <div class="ttm-card aq-card aq-timeline-card" id="aq-timeline-card">
+          <!-- Expanded Full Presets Library Body -->
+          <div id="aq-presets-expanded-body" class="aq-presets-expanded-body" style="display:none">
             <div class="aq-row">
-              <div>
-                <strong style="font-size:12px">Mini-Timeline Multi-Clipe</strong>
-                <span class="ttm-muted" id="aq-sel-summary" style="font-size:10.5px;margin-left:6px">0 clipes · 0 trechos</span>
-              </div>
+              <strong style="font-size:11.5px">Biblioteca Completa de Curvas</strong>
               <div class="aq-row-tight">
-                <button type="button" class="ttm-btn aq-btn-sm" id="btn-sel-all">Todos</button>
-                <button type="button" class="ttm-btn aq-btn-sm" id="btn-sel-playhead">Playhead</button>
-                <button type="button" class="ttm-btn aq-btn-sm" id="btn-sel-none">Nenhum</button>
-                <button type="button" class="ttm-btn aq-btn-sm" id="btn-refresh">Atualizar</button>
+                <button type="button" class="ttm-btn aq-btn-sm" id="btn-export-presets">Exportar JSON</button>
+                <button type="button" class="ttm-btn aq-btn-sm" id="btn-import-presets">Importar JSON</button>
+                <input type="file" id="inp-import-file" accept=".json" style="display:none" />
               </div>
             </div>
-            <div id="aq-timeline-list" class="aq-timeline-list">
-              <div class="aq-timeline-empty">Selecione um clipe com 2+ keyframes na timeline do Premiere Pro.</div>
+            <input type="text" id="inp-preset-search" class="ttm-input" placeholder="Buscar curva (ex: snap, bounce, expo)..." />
+            <div class="aq-chips" id="aq-preset-cats">
+              <button type="button" class="aq-chip is-active" data-cat="ALL">Todos</button>
+              <button type="button" class="aq-chip" data-cat="CUSTOM">Meus Presets</button>
+              <button type="button" class="aq-chip" data-cat="Essenciais">Essenciais</button>
+              <button type="button" class="aq-chip" data-cat="Físicas">Físicas</button>
+              <button type="button" class="aq-chip" data-cat="Multi-Ponto">Multi-Ponto</button>
+              <button type="button" class="aq-chip" data-cat="FAV" title="Curvas favoritadas aqui e disponíveis na busca Ctrl+Espaço e slots do Augustinus">Favoritos / Augustinus</button>
+            </div>
+
+            <!-- Cross-Plugin Slot Picker Popover (Aquinas & Augustinus) -->
+            <div id="aq-send-slot-popover" class="aq-send-popover" style="display:none">
+              <div class="aq-row" style="gap:6px">
+                <strong style="font-size:11px" id="aq-send-popover-title">Enviar curva para Slot</strong>
+                <button type="button" class="aq-tool-btn aq-tool-icon" id="btn-close-send-popover" title="Fechar seletor">×</button>
+              </div>
+              <div class="aq-row" style="gap:6px">
+                <div class="aq-pview-tabs" role="tablist" aria-label="Destino do slot">
+                  <button type="button" class="aq-pview-btn is-active" data-slot-target="aquinas">Slots do Aquinas</button>
+                  <button type="button" class="aq-pview-btn" data-slot-target="augustinus">Slots do Augustinus</button>
+                </div>
+                <select id="sel-send-bank" class="ttm-select aq-btn-sm" style="width:auto;min-width:130px"></select>
+              </div>
+              <div id="aq-send-slot-grid" class="aq-send-slot-grid"></div>
+              <div class="ttm-muted" id="aq-send-popover-hint" style="font-size:9.5px">Clique em qualquer slot para gravar esta curva.</div>
+            </div>
+
+            <div class="aq-presets-grid" id="aq-presets-grid"></div>
+
+            <div class="aq-save-preset-box">
+              <strong style="font-size:11.5px">Salvar Curva Atual na Biblioteca</strong>
+              <div class="aq-grid-2">
+                <label class="aq-field">Nome
+                  <input type="text" id="inp-save-name" class="ttm-input" maxlength="64" placeholder="Ex: Zoom Sacro Suave" />
+                </label>
+                <label class="aq-field">Categoria
+                  <input type="text" id="inp-save-cat" class="ttm-input" maxlength="32" value="Meus Presets" />
+                </label>
+              </div>
+              <div class="aq-row">
+                <label style="display:flex;align-items:center;gap:6px;font-size:10.5px;color:var(--ttm-muted);cursor:pointer">
+                  <input type="checkbox" id="chk-save-fav" />
+                  <span>Favoritar (fica em Favoritos e no Augustinus Ctrl+Espaço)</span>
+                </label>
+                <button type="button" class="ttm-btn ttm-btn-primary aq-btn-sm" id="btn-save-preset">Salvar Preset</button>
+              </div>
             </div>
           </div>
         </div>
@@ -494,12 +416,6 @@
                   <option value="apply">Carregar e Aplicar na Timeline</option>
                 </select>
               </label>
-              <label class="aq-field">Ordem abaixo do Gráfico
-                <select id="cfg-dock-order" class="ttm-select">
-                  <option value="presets_first">Presets → Mini-Timeline</option>
-                  <option value="timeline_first">Mini-Timeline → Presets</option>
-                </select>
-              </label>
             </div>
             <div class="aq-grid-2">
               <label style="display:flex;align-items:center;gap:6px;font-size:11px;cursor:pointer;color:var(--ttm-text)">
@@ -512,7 +428,7 @@
               </label>
               <label style="display:flex;align-items:center;gap:6px;font-size:11px;cursor:pointer;color:var(--ttm-text)">
                 <input type="checkbox" id="cfg-show-mini-timeline" checked />
-                <span>Mostrar Mini-Timeline Multi-Clipe</span>
+                <span>Mostrar a linha "Aplicar em" (trechos)</span>
               </label>
               <label style="display:flex;align-items:center;gap:6px;font-size:11px;cursor:pointer;color:var(--ttm-text)">
                 <input type="checkbox" id="cfg-clamp-bounds" checked />
@@ -617,6 +533,93 @@
           </div>
         </div>
       </section>
+
+      <footer class="aq-bar" id="aq-bar">
+        <div id="aq-mode-help-box" class="aq-mode-help-box" style="display:none">
+          <strong>Por que o Aquinas cria keyframes?</strong>
+          <p>O script comum do Premiere só escolhe o <em>tipo</em> da curva, não o tamanho das alças. Por isso os modos Curva desenham com vários keyframes.</p>
+          <p><strong>Curva nativa exata:</strong> grava as alças do desenho nos keyframes que você já tem, sem criar outros, e dá para editar depois no Premiere. Precisa do Motor TTM (instalado pelo HUB). Bounce, Elastic, Back In Out e Multi-Ponto continuam usando keyframes. Não vale para áudio, nem para Posição com caminho curvo ou com curva que passa do ponto e volta (Back).</p>
+          <p><strong>Curva 1f / 2f / Adaptativo:</strong> desenha a curva fielmente com keyframes alinhados ao frame (suporta Back, Bounce, Elastic e Multi-Ponto).</p>
+          <p><strong>Nativo 2kf (Bézier / Ease Out / Ease In / Hold):</strong> mantém só 2 keyframes usando os tipos oficiais do Premiere (0 = Linear, 4 = Hold, 5 = Bézier), zero keyframes extras.</p>
+          <p><strong>Exportar .prfpset:</strong> gera um preset nativo do Premiere com 2 keyframes e tangentes Bézier exatas embutidas no XML.</p>
+        </div>
+
+        <div id="aq-prfpset-drawer" class="aq-prfpset-drawer" style="display:none">
+          <div class="aq-row" style="gap:6px">
+            <strong style="font-size:11.5px">Exportar Preset Nativo (.prfpset · 2 keyframes reais)</strong>
+            <button type="button" class="aq-tool-btn aq-tool-icon" id="btn-close-prfpset" title="Fechar exportador">×</button>
+          </div>
+          <p class="ttm-muted" style="margin:0;font-size:10px">Gera um preset nativo do Premiere Pro com 2 keyframes e alças Bézier reais embutidas (sem keyframes intermediários).</p>
+          <div class="aq-grid-2">
+            <label class="aq-field">Nome do preset
+              <input type="text" id="inp-prfpset-name" class="ttm-input" maxlength="64" placeholder="Aquinas Ease" />
+            </label>
+            <label class="aq-field">Propriedade
+              <select id="sel-prfpset-prop" class="ttm-select">
+                <option value="scale">Movimento → Escala</option>
+                <option value="rotation">Movimento → Rotação</option>
+                <option value="position">Movimento → Posição</option>
+                <option value="opacity">Opacidade</option>
+              </select>
+            </label>
+          </div>
+          <div class="aq-controls-grid">
+            <label class="aq-field">Inicial
+              <input type="text" id="inp-prfpset-start" class="ttm-input" value="100" placeholder="100" />
+            </label>
+            <label class="aq-field">Final
+              <input type="text" id="inp-prfpset-end" class="ttm-input" value="120" placeholder="120" />
+            </label>
+            <label class="aq-field">Duração (s)
+              <input type="number" id="inp-prfpset-dur" class="ttm-input" min="0.05" max="60" step="0.05" value="1.0" />
+            </label>
+            <label class="aq-field">Ancoragem
+              <select id="sel-prfpset-anchor" class="ttm-select">
+                <option value="scale">Escalar duração</option>
+                <option value="anchor_in">Ancorar no In</option>
+                <option value="anchor_out">Ancorar no Out</option>
+              </select>
+            </label>
+          </div>
+          <div id="aq-prfpset-warn" class="aq-prfpset-warn" style="display:none">
+            <span id="aq-prfpset-warn-text">Curvas físicas/multi-ponto não cabem em 2 keyframes nativos no Premiere.</span>
+            <label style="display:flex;align-items:center;gap:5px;font-size:10px;cursor:pointer;color:var(--ttm-text)">
+              <input type="checkbox" id="chk-prfpset-baked" />
+              <span>Permitir baking no .prfpset para curvas físicas/multi-ponto</span>
+            </label>
+          </div>
+          <div class="aq-row" style="gap:6px">
+            <span class="ttm-muted" style="font-size:9.5px">No Premiere: Effects → botão direito em Presets → Import Presets…</span>
+            <button type="button" class="ttm-btn ttm-btn-primary aq-btn-sm" id="btn-download-prfpset">Baixar .prfpset</button>
+          </div>
+        </div>
+
+        <div class="aq-status" id="aq-status" role="status">Aguardando seleção no Premiere Pro...</div>
+        <div class="aq-actions">
+          <button type="button" class="ttm-btn ttm-btn-primary aq-btn-grow" id="btn-apply-curve">
+            <svg class="aq-ico aq-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+            <span id="aq-apply-label">Aplicar curva</span>
+          </button>
+          <select id="sel-apply-mode" class="ttm-select aq-select-inline" title="Como o Aquinas aplica a curva nos keyframes (clique em ? para entender)">
+            <option value="smart_bake:1frame">Curva 1f (Máx. precisão)</option>
+            <option value="smart_bake:2frames">Curva 2f (Mais leve)</option>
+            <option value="smart_bake:adaptive">Adaptativo (Mín. kf)</option>
+            <option value="native_exact:1frame">Curva nativa exata</option>
+            <option value="native_bezier:1frame">Nativo 2kf: Bézier</option>
+            <option value="native_ease_out:1frame">Nativo 2kf: Ease Out</option>
+            <option value="native_ease_in:1frame">Nativo 2kf: Ease In</option>
+            <option value="native_hold:1frame">Nativo 2kf: Hold (Degrau)</option>
+          </select>
+          <details class="aq-menu aq-menu-up" id="aq-more-menu">
+            <summary title="Mais ações" aria-label="Mais ações"><svg class="aq-ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></summary>
+            <div class="aq-menu-list">
+              <button type="button" class="aq-tool-btn" id="btn-unbake" title="Restaurar para 2 keyframes lineares limpos">Limpar (voltar a linear)</button>
+              <button type="button" class="aq-tool-btn" id="btn-prfpset-toggle" title="Exportar preset nativo .prfpset com 2 keyframes e alças Bézier reais">Exportar .prfpset</button>
+              <button type="button" class="aq-tool-btn" id="btn-mode-help">Entender os modos de aplicar</button>
+            </div>
+          </details>
+        </div>
+      </footer>
     </div>
   </div>
 

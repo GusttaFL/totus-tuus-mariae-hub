@@ -216,3 +216,20 @@ test("Motor: alças prontas de um preset entram iguais, até quando sai e volta 
   assert.ok(Math.max(...shape(p, 2, 3)) > 55, "saiu e voltou");
   const bad = await client.applyNativeCurves(w.motor, host, [{ target, spans: [{ ...spans[0], handles: { out: { v: NaN, x: 1 }, in: { v: 0, x: 1 } } }] }], "Preset"); assert.equal(bad.skipped[0].code, "BAD_HANDLES");
 });
+test("Motor: desfazer keyframes aplicados sobre uma curva exata devolve também as alças", async () => {
+  const sent = [], k = (interp) => [{ timeSec: 1, ticks: T(1), value: 0, interp }, { timeSec: 2, ticks: T(2), value: 9, interp }];
+  const item = (o) => Object.assign({ clipUid: "c", compIndex: 1, compMatchName: "AE.ADBE Motion", compDisplayName: "Motion", propIndex: 1, propDisplayName: "Scale", startSec: 1, endSec: 2 }, o);
+  const run = async (list, fail) => {
+    const entries = list.slice(); sent.length = 0;
+    const x = createNativeExact({ store: { peekUndoEntry: () => entries[entries.length - 1] || null, popUndoEntry: () => entries.pop(), listUndoEntries: () => entries.slice() },
+      core: { applyNativeCurves: async (m, h, props) => { if (fail) throw new Error("motor parado"); sent.push(...props); return { applied: props.map((_, i) => i), skipped: [], undoId: "z" }; } }, motor: { ping: async () => ({}) },
+      evalHost: async (n, p) => n === "undoLastApply" ? { ok: true, data: { restoredSpans: 1 } } : n === "prepareNativeExact" ? { ok: true, data: { items: p.operations.map(() => ({ target: { trackIndex: 0 }, undoItem: item({}) })) } } : assert.fail(n) });
+    const r = await x.undoLast(); assert.equal(entries.length, list.length - 1, "só um passo sai do histórico"); return r;
+  };
+  const exact = { seqId: "s", motorUndoId: "a", items: [item({ keys: k(0), exactCurve: SNAPPY })] }, bounce = { seqId: "s", items: [item({ keys: k(5) })] };
+  assert.equal((await run([exact, bounce])).data.handlesLost, false); assert.deepEqual(sent[0].spans, [{ start: T(1), end: T(2), curve: SNAPPY }]);
+  assert.equal((await run([exact, bounce], true)).data.handlesLost, true, "avisa quando não consegue");
+  await run([exact, { seqId: "s", items: [item({ keys: k(0) })] }, bounce]); assert.equal(sent.length, 0, "a última ação do trecho não era exata");
+  await run([exact, { seqId: "s", items: [item({ keys: k(0) })] }]); assert.equal(sent.length, 0, "o usuário já tinha deixado linear");
+  await run([exact, { seqId: "outra", items: [item({ keys: k(5) })] }]); assert.equal(sent.length, 0, "outra sequência");
+});

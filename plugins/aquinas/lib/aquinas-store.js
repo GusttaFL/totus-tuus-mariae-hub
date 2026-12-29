@@ -59,6 +59,9 @@ function defaultAquinasConfig() {
     showSlotPreviews: true,
     showPreviewBar: true,
     showMiniTimeline: true,
+    timelineOpen: false,
+    valuesOpen: false,
+    uiZoom: 0, // 0 = automático
     dockOrder: "presets_first",
     screenArtGraph: "assets/art-aquinas.jpg",
     screenArtPresets: "assets/art-augustine.jpg",
@@ -233,6 +236,11 @@ function createAquinasStore(options) {
       if (typeof raw.showSpeedOverlay !== "boolean") return { ok: false, error: "showSpeedOverlay deve ser booleano." };
       next.showSpeedOverlay = raw.showSpeedOverlay;
     }
+    if (Object.prototype.hasOwnProperty.call(raw, "uiZoom")) {
+      var uz = Number(raw.uiZoom);
+      if (uz !== 0 && !(uz >= 0.6 && uz <= 1.4)) return { ok: false, error: "uiZoom deve ser 0 (automático) ou ficar entre 0.6 e 1.4." };
+      next.uiZoom = uz;
+    }
     if (Object.prototype.hasOwnProperty.call(raw, "maxKeysPerSpan")) {
       var mk = Number(raw.maxKeysPerSpan);
       if (!isFinite(mk) || isNaN(mk) || mk < 10 || mk > curveEngine.MAX_BAKED_KEYS_PER_SPAN) {
@@ -272,7 +280,7 @@ function createAquinasStore(options) {
       }
       next.gridStyle = raw.gridStyle;
     }
-    var boolFields = ["clampGraphBounds", "showSlotPreviews", "showPreviewBar", "showMiniTimeline"];
+    var boolFields = ["clampGraphBounds", "showSlotPreviews", "showPreviewBar", "showMiniTimeline", "timelineOpen", "valuesOpen"];
     for (var bf = 0; bf < boolFields.length; bf++) {
       var bk = boolFields[bf];
       if (Object.prototype.hasOwnProperty.call(raw, bk)) {
@@ -908,6 +916,10 @@ function createAquinasStore(options) {
     return entries.length ? entries[entries.length - 1] : null;
   }
 
+  function listUndoEntries() {
+    return readUndoEntries().slice();
+  }
+
   function peekUndoCount() {
     return readUndoEntries().length;
   }
@@ -1074,6 +1086,7 @@ function createAquinasStore(options) {
     pushUndoEntry: pushUndoEntry,
     popUndoEntry: popUndoEntry,
     peekUndoEntry: peekUndoEntry,
+    listUndoEntries: listUndoEntries,
     peekUndoCount: peekUndoCount,
     clearUndoEntries: clearUndoEntries,
     getHubConfig: getHubConfig,
