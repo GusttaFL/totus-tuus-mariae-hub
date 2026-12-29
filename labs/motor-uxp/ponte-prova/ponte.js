@@ -23,6 +23,10 @@
       }).then(function (c) { r.data.curvas = c; return r; });
     });
   }
+  // Camadas soltas: o mesmo módulo do plugin
+  function camadasAugustinus(m) {
+    return require(path.join(AU, "lib", "layer-macro.js")).createLayerMacro({ core: require(path.join(AU, "lib", "core-bridge")), premiereMajor: parseInt(JSON.parse(window.__adobe_cep__.getHostEnvironment()).appVersion, 10), evalHost: function (n, a) { return chama("augustinus." + n, a); } }).run(m);
+  }
   function capturaAugustinus() {
     return chama("augustinus.captureClipPreset", { anchorMode: "anchor_in" }).then(function (r) { if (r.ok) r.data.semLeitura = curvasAugustinus().readCaptured(r.data.components); return r; });
   }
@@ -48,7 +52,7 @@
       ocupado = true;
       var t0 = Date.now(), p = m.cmd === "exato" ? motorAquinas().apply(m.a.ops, m.a.nome).then(function (r) { if (r.ok && r.data.undoEntry) exato.pilha.push(r.data.undoEntry); return r; })
         : m.cmd === "preset" ? presetAugustinus(m.a) : m.cmd === "captura" ? capturaAugustinus()
-        : m.cmd === "exatoDesfaz" ? motorAquinas().undoLast() : chama(m.cmd, m.a);
+        : m.cmd === "camadas" ? camadasAugustinus(m.a) : m.cmd === "exatoDesfaz" ? motorAquinas().undoLast() : chama(m.cmd, m.a);
       p.then(function (r) { r.ms = Date.now() - t0; responde(m.id, r); }, function (e) { responde(m.id, { ok: false, error: String(e.message) }); });
     } catch (e) {}
   }

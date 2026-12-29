@@ -78,7 +78,9 @@ function createFake(options) {
     for (const s of world.sequences) for (const [from, to, add] of [[s.tracks, seq.tracks, v], [s.audio, seq.audio, a]]) {
       const n = from.findIndex((t) => t.includes(item));
       if (n < 0) continue;
-      const c = new Clip(String(BigInt(item.a) + BigInt(offset.ticks)), String(BigInt(item.b) + BigInt(offset.ticks)), item.comps);
+      // Medido no 26.5.4: o fim encosta no próximo quadro
+      const snap = (t) => (add === v && options.frame ? (BigInt(t) + BigInt(options.frame) - 1n) / BigInt(options.frame) * BigInt(options.frame) : BigInt(t));
+      const c = new Clip(String(BigInt(item.a) + BigInt(offset.ticks)), String(snap(BigInt(item.b) + BigInt(offset.ticks))), item.comps);
       to[n + add] = to[n + add].concat(c).sort((x, y) => (BigInt(x.a) < BigInt(y.a) ? -1 : 1));
       return;
     }

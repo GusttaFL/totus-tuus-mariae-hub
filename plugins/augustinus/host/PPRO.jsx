@@ -2653,11 +2653,8 @@ $._TTM_AUGUSTINUS = (function () {
             if (lt.missingTemplateFile) return fail("Arquivo da camada modelo não encontrado. Grave a macro de novo.");
             var sel = getSelectedClips(seq);
             var ref = null;
-            var top = -1;
-            for (var i = 0; i < sel.length; i++) {
-                if (isAudioTrackItem(sel[i])) continue;
-                if (!ref) ref = sel[i];
-                top = Math.max(top, findDomClipTrackIndex(sel[i], seq, false));
+            for (var i = 0; !ref && i < sel.length; i++) {
+                if (!isAudioTrackItem(sel[i])) ref = sel[i];
             }
             var align = lt.align || "playhead";
             if (align !== "playhead" && !ref) return fail("Selecione um clipe na timeline (ou altere Posição para 'Na agulha').");
@@ -2675,6 +2672,9 @@ $._TTM_AUGUSTINUS = (function () {
 
             var nv = Math.max(1, Number(lt.trackCount) || 1);
             var na = Math.max(0, Number(lt.audioTrackCount) || 0);
+            // Acima de tudo o que já existe nesse trecho: camada nova nunca entra escondida
+            var top = getTrackCount(seq.videoTracks) - 1;
+            while (top >= 0 && !trackHasOverlap(seq.videoTracks[top], start, start + dur)) top--;
             var video = findFreeBlock(seq.videoTracks, top + 1, nv, start, start + dur);
             var audio = na ? findFreeBlock(seq.audioTracks, 0, na, start, start + dur) : 0;
             var needV = Math.max(0, video + nv - getTrackCount(seq.videoTracks));
@@ -2749,8 +2749,8 @@ $._TTM_AUGUSTINUS = (function () {
             room = reserveItemDuration(tplItem, desiredDur, Number(lt.durationSec), seq);
         }
         var freeIdx = findOrCreateFreeVideoTrack(seq, minTrackIdx, s, s + room.footprint);
-        // O som do bloco entra na trilha de áudio de mesmo número: sobe até as duas estarem livres
-        while (freeIdx >= 0 && lt.audioCount > 0 && !isTrackFree(seq.audioTracks, freeIdx, s, s + room.footprint)) {
+        // Medido no Premiere 26.5.4: até um Nest mudo põe um clipe na trilha de áudio de mesmo número e corta o que houver lá
+        while (freeIdx >= 0 && lt.kind !== "mogrt" && !isTrackFree(seq.audioTracks, freeIdx, s, s + room.footprint)) {
             freeIdx = findOrCreateFreeVideoTrack(seq, freeIdx + 1, s, s + room.footprint);
         }
         if (freeIdx < 0) {
@@ -2815,6 +2815,21 @@ $._TTM_AUGUSTINUS = (function () {
 
         try { placed._ttmTrackIndex = freeIdx; } catch (eHintLt) {}
         return { ok: true, clip: placed, trackIndex: freeIdx };
+    }
+
+    /** O som de um bloco (Nest) é um clipe à parte: o Desfazer precisa tirar os dois. */
+    function findNestAudioRecord(seq, videoRec) {
+        for (var t = 0; t < getTrackCount(seq.audioTracks); t++) {
+            var clips = seq.audioTracks[t].clips;
+            for (var c = 0; c < getCollectionCount(clips); c++) {
+                if (String(clips[c].name || "") !== videoRec.clipName || Math.abs(Number(clips[c].start.ticks) - Number(videoRec.startTicks)) > TICKS_PER_SEC / 20) continue;
+                return {
+                    seqId: videoRec.seqId, seqName: videoRec.seqName, trackIndex: t, isAudio: true, nodeId: String(clips[c].nodeId || ""),
+                    clipName: videoRec.clipName, startTicks: String(clips[c].start.ticks), endTicks: String(clips[c].end.ticks)
+                };
+            }
+        }
+        return null;
     }
 
     function isValidLabel(v) {
@@ -3043,6 +3058,8 @@ $._TTM_AUGUSTINUS = (function () {
                                 startTicks: ltStartTicks,
                                 endTicks: ltEndTicks
                             });
+                            var nestSound = ltCfg.kind === "mogrt" ? null : findNestAudioRecord(seq, placedAdjRecords[placedAdjRecords.length - 1]);
+                            if (nestSound) placedAdjRecords.push(nestSound);
                             executed++;
                         } else if (!firstLtError) {
                             firstLtError = ltRes.error;

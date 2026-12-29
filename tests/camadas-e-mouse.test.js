@@ -209,7 +209,7 @@ async function rig(t, o) {
   };
   const tpl = new F.Sequence(name, "tpl", [[clip(0, 4)], [clip(1, 3)]], [[clip(0, 2)]]);
   if (!opts.noMotor) {
-    world = F.createFake({ dir, sequences: [new F.Sequence("Seq", "seq-1", [], []), tpl], noClone: opts.noClone, dropClone: opts.dropClone });
+    world = F.createFake({ dir, sequences: [new F.Sequence("Seq", "seq-1", [], []), tpl], noClone: opts.noClone, dropClone: opts.dropClone, frame: opts.frame });
     while (!fs.existsSync(path.join(dir, "alive.json"))) await new Promise((k) => setTimeout(k, 5));
   }
   t.after(() => { if (world) world.stop(); setTimeout(() => fs.rmSync(dir, { recursive: true, force: true }), 50); });
@@ -245,10 +245,20 @@ test("camadas soltas: se alguém ocupar o lugar no meio do caminho, nada é cobe
   assert.match(r.error, /Há um clipe no lugar/);
   assert.equal(w.world.history.length, 0);
 });
-test("bloco único com som não cai em cima do áudio que já existe", async (t) => {
+test("bloco único não cai em cima do áudio que já existe, e o Desfazer tira imagem e som", async (t) => {
   const w = await rig(t, { noMotor: true, busy: (sim) => { sim.put("audio", 0, sim.Item("fala"), 0, 60); } });
   assert.equal((await w.go()).ok, true);
+  const count = () => [w.sim.raw.video, w.sim.raw.audio].map((k) => k.reduce((n, x) => n + x.clips.length, 0));
   assert.deepEqual(w.sim.raw.audio[0].clips.map((c) => c.end - c.start), [60 * S.TICKS]);
+  assert.deepEqual(count(), [1, 2]);
+  assert.equal(w.run("undoLastApply").ok, true);
+  assert.deepEqual(count(), [0, 1]);
+});
+test("camadas soltas: o arredondamento do Premiere para o quadro não vira erro, e entram acima do que já existe", async (t) => {
+  const w = await rig(t, { frame: 8475667200, busy: (sim) => { sim.addTrack("video"); sim.addTrack("video"); sim.put("video", 2, sim.Item("titulo"), 19, 3); } }), r = await w.go();
+  assert.deepEqual([r.ok, r.data.warnings, r.data.placedLayerTemplates], [true, [], 3]);
+  assert.deepEqual(w.seq().tracks.map((x) => x.length), [0, 0, 1, 1, 1]);
+  assert.equal(w.run("undoLastApply").data.removedLayers, 3);
 });
 
 test("issue 2: painel encaixado entende Mouse4, Mouse5, botão do meio e scroll com Ctrl, Alt ou Shift", () => {

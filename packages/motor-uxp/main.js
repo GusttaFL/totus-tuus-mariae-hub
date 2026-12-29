@@ -5,7 +5,7 @@ const ppro = require("premierepro");
 const fs = require("fs");
 const uxp = require("uxp");
 
-const VERSION = "1.0.1";
+const VERSION = "1.1.0";
 const PROTOCOL = 2;
 const DATA = "plugin-data:/";
 const LIBRARY_FILE = "library.prproj";
@@ -140,6 +140,8 @@ async function findLibrarySequence(project, name) {
 
 const TEMPLATE_NAME = /^_AugLayer_tpl-[0-9]{10,16}$/;
 const MAX_CLONES = 100;
+const SNAP_TICKS = 12700800000n; // 1/20 s: o Premiere encosta o clipe copiado no quadro (ou na amostra) mais próximo
+const near = (a, b) => (a > b ? a - b : b - a) <= SNAP_TICKS;
 /** Clipes de uma sequência, com tipo, trilha e tempos. */
 async function sequenceItems(seq, isAudio) {
   const out = [], total = isAudio ? await seq.getAudioTrackCount() : await seq.getVideoTrackCount();
@@ -301,7 +303,7 @@ const COMMANDS = {
     const busy = await read();
     for (const w of want) {
       if (w.trackIndex >= counts[w.isAudio]) fail("NO_TRACK", "Faltam trilhas para as camadas.");
-      if (busy.some((b) => b.isAudio === w.isAudio && b.track === w.trackIndex && b.start < w.end && b.end > w.start)) fail("OCCUPIED", "Há um clipe no lugar onde as camadas entrariam.");
+      if (busy.some((b) => b.isAudio === w.isAudio && b.track === w.trackIndex && b.start + SNAP_TICKS < w.end && b.end > w.start + SNAP_TICKS)) fail("OCCUPIED", "Há um clipe no lugar onde as camadas entrariam.");
     }
     const editor = ppro.SequenceEditor.getEditor(seq), offset = tick(startTicks);
     const done = transact(project, cleanLabel(label), (add) => {
@@ -310,10 +312,10 @@ const COMMANDS = {
     if (done.partial) return { wrote: true, missing: want.length, error: message(done.error) };
     if (!done.ok) fail("REFUSED", "O Premiere recusou as camadas. Nada mudou." + (done.error ? " (" + message(done.error) + ")" : ""));
     const now = await read();
-    const found = want.map((w) => now.find((b) => b.isAudio === w.isAudio && b.track === w.trackIndex && b.start === w.start && b.end === w.end));
+    const found = want.map((w) => now.find((b) => b.isAudio === w.isAudio && b.track === w.trackIndex && near(b.start, w.start) && near(b.end, w.end)));
     return {
       wrote: true, missing: found.filter((f) => !f).length, extra: now.length - busy.length - want.length,
-      placed: want.map((w) => ({ isAudio: w.isAudio, trackIndex: w.trackIndex, startTicks: String(w.start), endTicks: String(w.end) })),
+      placed: found.filter(Boolean).map((f) => ({ isAudio: f.isAudio, trackIndex: f.track, startTicks: String(f.start), endTicks: String(f.end) })),
     };
   },
 
