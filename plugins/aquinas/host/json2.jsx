@@ -9,7 +9,13 @@ if (typeof JSON !== "object") {
             .replace(/"/g, "\\\"")
             .replace(/\r/g, "\\r")
             .replace(/\n/g, "\\n")
-            .replace(/\t/g, "\\t");
+            .replace(/\t/g, "\\t")
+            // Nome de clipe com caractere invisível deixava a resposta ilegível para o painel
+            .replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, function (c) {
+                var h = c.charCodeAt(0).toString(16);
+                while (h.length < 4) h = "0" + h;
+                return "\\u" + h;
+            });
     }
 
     function stringifyValue(val) {

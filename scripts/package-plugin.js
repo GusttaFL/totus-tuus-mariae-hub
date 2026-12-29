@@ -24,7 +24,8 @@ if (syncRes.status !== 0) {
 var pluginDir = path.join(ROOT, "plugins", pluginName);
 var manifestPath = path.join(pluginDir, "hub.manifest.json");
 var manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-var distDir = path.join(ROOT, "dist");
+// Os testes empacotam em pasta temporária (TTM_DIST_DIR) para não trocar o ZIP oficial de dist/
+var distDir = process.env.TTM_DIST_DIR ? path.resolve(process.env.TTM_DIST_DIR) : path.join(ROOT, "dist");
 fs.mkdirSync(distDir, { recursive: true });
 
 var zipFileName = manifest.id + "-" + manifest.version + ".zip";

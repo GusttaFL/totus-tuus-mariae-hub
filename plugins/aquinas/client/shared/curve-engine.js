@@ -22,7 +22,11 @@
   };
   var ALLOWED_APPLY_MODES = {
     "smart_bake": true,
-    "native_bezier": true
+    "native_bezier": true,
+    "native_hold": true,
+    "native_ease_in": true,
+    "native_ease_out": true,
+    "native_exact": true
   };
   var ALLOWED_DIRECTIONS = {
     "in": true,
@@ -207,7 +211,7 @@
         value: {
           type: "elastic",
           direction: direction,
-          amplitude: roundTo(clamp(amplitude, 0.5, 3.0), 4),
+          amplitude: roundTo(clamp(amplitude, 0, 3.0), 4),
           period: roundTo(clamp(period, 0.05, 1.5), 4)
         }
       };
@@ -353,30 +357,28 @@
   function evalElasticOut(t, amplitude, period) {
     if (t <= 0) return 0;
     if (t >= 1) return 1;
-    var a = clamp(isFiniteNum(amplitude) ? amplitude : 1.0, 0.5, 3.0);
+    var a = clamp(isFiniteNum(amplitude) ? amplitude : 1.0, 0, 3.0);
     var p = clamp(isFiniteNum(period) ? period : 0.3, 0.05, 1.5);
-    var s;
     if (a < 1) {
-      a = 1;
-      s = p / 4;
-    } else {
-      s = (p / (2 * Math.PI)) * Math.asin(1 / a);
+      var base = 1 - Math.pow(2, -10 * t);
+      var osc1 = Math.pow(2, -10 * t) * Math.sin(((t - p / 4) * (2 * Math.PI)) / p) + 1;
+      return base + a * (osc1 - base);
     }
+    var s = (p / (2 * Math.PI)) * Math.asin(1 / a);
     return a * Math.pow(2, -10 * t) * Math.sin(((t - s) * (2 * Math.PI)) / p) + 1;
   }
 
   function evalElasticIn(t, amplitude, period) {
     if (t <= 0) return 0;
     if (t >= 1) return 1;
-    var a = clamp(isFiniteNum(amplitude) ? amplitude : 1.0, 0.5, 3.0);
+    var a = clamp(isFiniteNum(amplitude) ? amplitude : 1.0, 0, 3.0);
     var p = clamp(isFiniteNum(period) ? period : 0.3, 0.05, 1.5);
-    var s;
     if (a < 1) {
-      a = 1;
-      s = p / 4;
-    } else {
-      s = (p / (2 * Math.PI)) * Math.asin(1 / a);
+      var base = Math.pow(2, 10 * (t - 1));
+      var osc1 = -(Math.pow(2, 10 * (t - 1)) * Math.sin(((t - 1 - p / 4) * (2 * Math.PI)) / p));
+      return base + a * (osc1 - base);
     }
+    var s = (p / (2 * Math.PI)) * Math.asin(1 / a);
     return -(a * Math.pow(2, 10 * (t - 1)) * Math.sin(((t - 1 - s) * (2 * Math.PI)) / p));
   }
 
@@ -385,16 +387,20 @@
     if (dir === "inOut") {
       if (t <= 0) return 0;
       if (t >= 1) return 1;
-      var a = clamp(isFiniteNum(amplitude) ? amplitude : 1.0, 0.5, 3.0);
+      var a = clamp(isFiniteNum(amplitude) ? amplitude : 1.0, 0, 3.0);
       var p = clamp(isFiniteNum(period) ? period : 0.3, 0.05, 1.5) * 1.5;
-      var s;
-      if (a < 1) {
-        a = 1;
-        s = p / 4;
-      } else {
-        s = (p / (2 * Math.PI)) * Math.asin(1 / a);
-      }
       var u = t * 2 - 1;
+      if (a < 1) {
+        if (u < 0) {
+          var baseL = 0.5 * Math.pow(2, 10 * u);
+          var oscL = -0.5 * (Math.pow(2, 10 * u) * Math.sin(((u - p / 4) * (2 * Math.PI)) / p));
+          return baseL + a * (oscL - baseL);
+        }
+        var baseR = 1 - 0.5 * Math.pow(2, -10 * u);
+        var oscR = 0.5 * (Math.pow(2, -10 * u) * Math.sin(((u - p / 4) * (2 * Math.PI)) / p)) + 1;
+        return baseR + a * (oscR - baseR);
+      }
+      var s = (p / (2 * Math.PI)) * Math.asin(1 / a);
       if (u < 0) {
         return -0.5 * (a * Math.pow(2, 10 * u) * Math.sin(((u - s) * (2 * Math.PI)) / p));
       }
@@ -914,6 +920,24 @@
     }
   ];
 
+  /** Bézier equivalente (2 keyframes) ou null quando a curva não cabe em uma Bézier só. */
+  function toNativeBezier(curve) {
+    if (!curve || typeof curve !== "object") return null;
+    if (curve.type === "linear") return { type: "linear" };
+    if (curve.type === "bezier") {
+      var good = [curve.x1, curve.y1, curve.x2, curve.y2].every(isFiniteNum);
+      return good ? { type: "bezier", x1: curve.x1, y1: curve.y1, x2: curve.x2, y2: curve.y2 } : null;
+    }
+    // Back In e Back Out são polinômios de grau 3: viram Bézier sem perder nada
+    if (curve.type === "back" && curve.direction !== "inOut") {
+      var s = isFiniteNum(curve.overshoot) ? curve.overshoot : 1.70158;
+      return curve.direction === "in"
+        ? { type: "bezier", x1: 1 / 3, y1: 0, x2: 2 / 3, y2: -s / 3 }
+        : { type: "bezier", x1: 1 / 3, y1: 1 + s / 3, x2: 2 / 3, y2: 1 };
+    }
+    return null;
+  }
+
   function describeCurve(curve) {
     if (!curve || typeof curve !== "object") return "Linear";
     if (curve.type === "linear") return "Linear";
@@ -1051,6 +1075,7 @@
     speedHandlesToBezier: speedHandlesToBezier,
     bezierToSpeedHandles: bezierToSpeedHandles,
     interpolateValue: interpolateValue,
+    toNativeBezier: toNativeBezier,
     bakeSpanKeyframes: bakeSpanKeyframes,
     buildCurveSvgPath: buildCurveSvgPath,
     describeCurve: describeCurve,

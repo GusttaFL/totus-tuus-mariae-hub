@@ -4,10 +4,14 @@ var fs = require("fs");
 var path = require("path");
 var zlib = require("zlib");
 var crypto = require("crypto");
+var os = require("os");
+var cp = require("child_process");
 
 var DEFAULT_MAX_ZIP_BYTES = 80 * 1024 * 1024; // 80 MB compressed
 var DEFAULT_MAX_ENTRY_BYTES = 25 * 1024 * 1024; // 25 MB uncompressed per entry
 var DEFAULT_MAX_TOTAL_BYTES = 160 * 1024 * 1024; // 160 MB uncompressed total
+var MOTOR_ID = "com.totustuusmariae.motor";
+var MOTOR_NAME = "Motor TTM";
 var SAFE_PLUGIN_ID_RE = /^com\.totustuusmariae\.[a-z0-9._-]{1,48}$/;
 
 function sha256Hex(buffer) {
@@ -266,7 +270,99 @@ function installFromZipBuffer(pluginId, zipBuffer, options) {
   return { ok: true, pluginId: pluginId, installPath: targetDir, files: entries.length, sha256: actualHash };
 }
 
+// ---- Motor TTM (UXP): instalado pelo instalador oficial da Adobe, não por cópia de pasta ----
+function getInstalledMotorVersion(appData) {
+  var base = appData || process.env.APPDATA;
+  if (!base) return null;
+  try {
+    var raw = fs.readFileSync(path.join(base, "Adobe", "UXP", "PluginsInfo", "v1", "premierepro.json"), "utf8");
+    var list = JSON.parse(raw).plugins || [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && list[i].pluginId === MOTOR_ID) return String(list[i].versionString || "0.0.0");
+    }
+  } catch (_e) {}
+  return null;
+}
+
+function computeMotorStatus(entry, appData) {
+  if (!entry || entry.id !== MOTOR_ID) return null;
+  var installed = getInstalledMotorVersion(appData);
+  return {
+    id: MOTOR_ID,
+    name: entry.name || MOTOR_NAME,
+    version: entry.version,
+    installedVersion: installed,
+    status: !installed ? "available" : (compareSemver(entry.version, installed) > 0 ? "update_available" : "installed"),
+    description: entry.description || ""
+  };
+}
+
+/** Caminho completo: pelo nome só, o Windows aceitaria um programa homônimo da pasta atual. */
+function system32(name) {
+  return path.join(process.env.SystemRoot || "C:\\Windows", "System32", name);
+}
+
+/** Única parte que fala com o Windows. Os testes trocam por uma falsa. */
+function createAdobeInstaller() {
+  var exe = path.join(process.env.CommonProgramFiles || "C:\\Program Files\\Common Files", "Adobe", "Adobe Desktop Common", "RemoteComponents", "UPI", "UnifiedPluginInstallerAgent", "UnifiedPluginInstallerAgent.exe");
+  function run(args) { return cp.spawnSync(exe, args, { windowsHide: true, encoding: "utf8", timeout: 120000 }); }
+  return {
+    available: function () { return process.platform === "win32" && fs.existsSync(exe); },
+    premiereRunning: function () {
+      var r = cp.spawnSync(system32("tasklist.exe"), ["/FI", "IMAGENAME eq Adobe Premiere*", "/NH", "/FO", "CSV"], { windowsHide: true, encoding: "utf8", timeout: 10000 });
+      if (r.status !== 0) return true; // na dúvida, não instala
+      return /"Adobe Premiere[^"]*\.exe"/i.test(String(r.stdout || ""));
+    },
+    install: function (ccxPath) { return run(["/install", ccxPath]); },
+    remove: function (name) { return run(["/remove", name]); }
+  };
+}
+
+function installMotorFromBuffer(buffer, options) {
+  var opts = options || {};
+  var installer = opts.installer || createAdobeInstaller();
+  if (!opts.expectedSha256 || typeof opts.expectedSha256 !== "string") {
+    throw new Error("SHA-256 esperado é obrigatório para instalar o Motor TTM.");
+  }
+  var hash = sha256Hex(buffer).toLowerCase();
+  if (hash !== opts.expectedSha256.trim().toLowerCase()) {
+    throw new Error("Falha de integridade SHA-256 do Motor TTM. Nada foi instalado.");
+  }
+  if (!installer.available()) throw new Error("O instalador de plugins da Adobe não foi encontrado. Abra o aplicativo Creative Cloud uma vez e tente de novo.");
+  if (installer.premiereRunning()) {
+    var busy = new Error("Feche o Premiere Pro para instalar o Motor TTM. Nada foi mudado.");
+    busy.statusCode = 409;
+    throw busy;
+  }
+  var dir = fs.mkdtempSync(path.join(os.tmpdir(), "ttm-motor-inst-"));
+  try {
+    var entries = parseAndValidateZipEntries(buffer, dir, { maxTotalBytes: 5 * 1024 * 1024 });
+    var manifest = null;
+    entries.forEach(function (e) { if (!e.isDir && path.relative(dir, e.path) === "manifest.json") manifest = JSON.parse(e.data.toString("utf8")); });
+    if (!manifest || manifest.id !== MOTOR_ID) throw new Error("O pacote não é o Motor TTM. Nada foi instalado.");
+    // Mesmo com SHA-256 certo, o motor nunca pode pedir mais acesso do que a própria pasta
+    if (JSON.stringify(manifest.requiredPermissions) !== '{"localFileSystem":"plugin"}') throw new Error("O pacote do Motor TTM pede permissões que não deveria. Nada foi instalado.");
+    var ccx = path.join(dir, MOTOR_ID + ".ccx");
+    fs.writeFileSync(ccx, buffer);
+    // Reinstalar a mesma versão só funciona depois de remover
+    if (getInstalledMotorVersion(opts.appData)) installer.remove(MOTOR_NAME);
+    installer.install(ccx);
+    var now = getInstalledMotorVersion(opts.appData);
+    if (now !== manifest.version) throw new Error("O instalador da Adobe não confirmou o Motor TTM. Tente de novo.");
+    return { ok: true, pluginId: MOTOR_ID, version: now, installPath: "", files: entries.length, sha256: hash };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 module.exports = {
+  system32: system32,
+  MOTOR_ID: MOTOR_ID,
+  MOTOR_NAME: MOTOR_NAME,
+  getInstalledMotorVersion: getInstalledMotorVersion,
+  computeMotorStatus: computeMotorStatus,
+  createAdobeInstaller: createAdobeInstaller,
+  installMotorFromBuffer: installMotorFromBuffer,
   sha256Hex: sha256Hex,
   compareSemver: compareSemver,
   sanitizeZipEntryPath: sanitizeZipEntryPath,

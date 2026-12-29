@@ -125,7 +125,9 @@
               .replace(/\\/g, "\\\\")
               .replace(/'/g, "\\'")
               .replace(/\r/g, "\\r")
-              .replace(/\n/g, "\\n");
+              .replace(/\n/g, "\\n")
+            // Quebras de linha Unicode (em nome de clipe ou preset) encerrariam o texto no meio do comando
+            .replace(/[\u2028\u2029]/g, function (c) { return "\\\\u" + c.charCodeAt(0).toString(16); });
             call = "$._TTM_AQUINAS." + safeFn + "('" + escaped + "')";
           } else {
             call = "$._TTM_AQUINAS." + safeFn + "()";
@@ -144,6 +146,18 @@
       });
     }
 
+    var premiereMajor = 0;
+    try {
+      var hostEnv = window.__adobe_cep__.getHostEnvironment();
+      premiereMajor = parseInt(String((typeof hostEnv === "string" ? JSON.parse(hostEnv) : hostEnv).appVersion), 10) || 0;
+    } catch (_he) {}
+    var nativeExact = cepRequire(path.join(pluginRoot, "lib", "native-exact.js")).createNativeExact({
+      core: core,
+      store: STORE,
+      evalHost: evalHostFunction,
+      premiereMajor: premiereMajor
+    });
+
     function buildLogicalSpansForProperty(clip, prop, fps) {
       var saved = STORE.findBakedSpansForProperty(clip.clipUid, prop.compMatchName, prop.propDisplayName);
       var keys = prop.keys || [];
@@ -159,18 +173,32 @@
         var matched = null;
         for (var s = 0; s < saved.length; s++) {
           var sv = saved[s];
-          if (Math.abs(kA.timeSec - sv.startSec) <= tol) {
-            // Find key matching sv.endSec
+          var startTickExact = Boolean(sv.startTicks && kA.ticks && String(kA.ticks) === String(sv.startTicks));
+          if (startTickExact || Math.abs(kA.timeSec - sv.startSec) <= tol) {
+            // Exact tick match first, otherwise pick the CLOSEST key to sv.endSec (never the first key inside 0.06s!)
+            var bestEndIdx = -1;
+            var bestEndDiff = tol;
             for (var j = i + 1; j < keys.length; j++) {
-              if (Math.abs(keys[j].timeSec - sv.endSec) <= tol) {
-                matched = { saved: sv, endIdx: j };
+              if (sv.endTicks && keys[j].ticks && String(keys[j].ticks) === String(sv.endTicks)) {
+                bestEndIdx = j;
+                bestEndDiff = 0;
                 break;
               }
+              var endDiff = Math.abs(keys[j].timeSec - sv.endSec);
+              if (endDiff <= bestEndDiff) {
+                bestEndDiff = endDiff;
+                bestEndIdx = j;
+              }
             }
-            if (matched) break;
+            if (bestEndIdx !== -1) {
+              matched = { saved: sv, endIdx: bestEndIdx };
+              break;
+            }
           }
         }
         if (matched) {
+          var kEndMatched = keys[matched.endIdx];
+          // Always read LIVE keyframe timestamps and values from Premiere Pro (never stale cached startValue/endValue)
           spans.push({
             clipUid: clip.clipUid,
             compIndex: prop.compIndex,
@@ -178,12 +206,13 @@
             compDisplayName: prop.compDisplayName,
             propIndex: prop.propIndex,
             propDisplayName: prop.propDisplayName,
-            startSec: matched.saved.startSec,
-            endSec: matched.saved.endSec,
-            startTicks: matched.saved.startTicks,
-            endTicks: matched.saved.endTicks,
-            startValue: matched.saved.startValue,
-            endValue: matched.saved.endValue
+            startSec: kA.timeSec,
+            endSec: kEndMatched.timeSec,
+            startTicks: kA.ticks,
+            endTicks: kEndMatched.ticks,
+            startValue: kA.value,
+            endValue: kEndMatched.value,
+            prevBakedRecord: matched.saved
           });
           usedEndIdx = matched.endIdx;
           i = matched.endIdx - 1;
@@ -234,6 +263,8 @@
     function applyCurveFromHubBus(curve, meta, modeOverride) {
       var cfg = STORE.getConfig();
       var mode = modeOverride || cfg.applyMode || "smart_bake";
+      var exactCurve = mode === "native_exact" ? curveEngine.toNativeBezier(curve) : null;
+      if (mode === "native_exact" && !exactCurve) mode = "smart_bake"; // Bounce, Elastic e Multi-Ponto
       return evalHostFunction("inspectSelectedClips").then(function (insp) {
         if (!insp || !insp.ok || !insp.data) {
           LOGGER.warn("HUB Bus: falha ao inspecionar seleção", insp && insp.error);
@@ -271,10 +302,20 @@
                   endTicks: sp.endTicks,
                   startValue: sp.startValue,
                   endValue: sp.endValue,
+                  prevBakedRecord: sp.prevBakedRecord || null,
                   mode: "unbake"
                 });
                 records.push({ unbake: true, span: sp });
-              } else if (mode === "native_bezier") {
+              } else if (
+                mode === "native_exact" ||
+                mode === "native_bezier" ||
+                mode === "native_hold" ||
+                mode === "native_ease_in" ||
+                mode === "native_ease_out"
+              ) {
+                var natVariant = mode === "native_hold"
+                  ? "hold"
+                  : (mode === "native_ease_in" ? "ease_in" : (mode === "native_ease_out" ? "ease_out" : "bezier"));
                 operations.push({
                   clipUid: sp.clipUid,
                   compIndex: sp.compIndex,
@@ -288,7 +329,10 @@
                   endTicks: sp.endTicks,
                   startValue: sp.startValue,
                   endValue: sp.endValue,
-                  mode: "native_bezier"
+                  prevBakedRecord: sp.prevBakedRecord || null,
+                  mode: "native_interp",
+                  nativeVariant: natVariant,
+                  curve: exactCurve || undefined
                 });
                 records.push({ unbake: true, span: sp });
               } else {
@@ -312,6 +356,7 @@
                   endTicks: sp.endTicks,
                   startValue: sp.startValue,
                   endValue: sp.endValue,
+                  prevBakedRecord: sp.prevBakedRecord || null,
                   mode: "smart_bake",
                   keys: baked.keys
                 });
@@ -329,9 +374,21 @@
           LOGGER.info("HUB Bus: nenhum trecho animado selecionado.");
           return;
         }
-        return evalHostFunction("applyBakedSpans", { operations: operations }).then(function (applyRes) {
+        var undoLabel = mode === "unbake"
+          ? "Limpar (Linear)"
+          : ((meta && meta.name) ? String(meta.name) : curveEngine.describeCurve(curve));
+        var sending = exactCurve
+          ? nativeExact.apply(operations, undoLabel)
+          : evalHostFunction("applyBakedSpans", { operations: operations, undoLabel: undoLabel });
+        return sending.then(function (applyRes) {
           if (applyRes && applyRes.ok) {
+            var applied = applyRes.data || {};
+            if (applied.appliedSpans === 0) {
+              LOGGER.warn("HUB Bus: nenhum trecho recebeu a curva", Array.isArray(applied.errors) ? applied.errors[0] : "");
+            }
             for (var r = 0; r < records.length; r++) {
+              // Só registra o que o Premiere confirmou ter aplicado
+              if (Array.isArray(applied.appliedOps) && applied.appliedOps.indexOf(r) === -1) continue;
               var rec = records[r];
               if (rec.unbake) {
                 STORE.removeBakedSpan(
@@ -358,6 +415,16 @@
                   density: cfg.density
                 });
               }
+            }
+            if (applyRes.data && applyRes.data.undoCaptured && applyRes.data.undoEntry) {
+              if (typeof STORE.pushUndoEntry === "function") {
+                STORE.pushUndoEntry(applyRes.data.undoEntry);
+              }
+              dispatchCepEvent("com.totustuusmariae.hub.undo.armed", {
+                pluginId: PLUGIN_ID,
+                label: "Aquinas: " + undoLabel,
+                count: applyRes.data.undoStackCount || 1
+              });
             }
             dispatchCepEvent(PLUGIN_ID + ".stateChanged", { source: "hub-bus" });
           } else {
@@ -440,6 +507,41 @@
         });
         window.__adobe_cep__.addEventListener(PLUGIN_ID + ".requestHubRegister", function () {
           registerOnHubBus();
+        });
+        window.__adobe_cep__.addEventListener("com.totustuusmariae.hub.undo.execute", function (evt) {
+          var data = null;
+          try {
+            data = evt && typeof evt.data === "string" ? JSON.parse(evt.data) : (evt && evt.data) || null;
+          } catch (_ue) {}
+          if (!data || data.pluginId !== PLUGIN_ID) return;
+          nativeExact.undoLast().then(function (res) {
+            if (res && res.ok && res.data) {
+              var metas = Array.isArray(res.data.itemsMeta) ? res.data.itemsMeta : [];
+              for (var mi = 0; mi < metas.length; mi++) {
+                var m = metas[mi];
+                if (!m) continue;
+                STORE.removeBakedSpan(m.clipUid, m.compMatchName, m.propDisplayName, m.startSec, m.endSec);
+                if (m.prevBakedRecord && typeof STORE.recordBakedSpan === "function") {
+                  STORE.recordBakedSpan(m.prevBakedRecord);
+                }
+              }
+              dispatchCepEvent(PLUGIN_ID + ".stateChanged", {
+                source: "undo",
+                undoneLabel: res.data.undoneLabel,
+                remainingUndoCount: res.data.remainingUndoCount
+              });
+              LOGGER.info("Undo global (Ctrl+Z) executado: " + String(res.data.undoneLabel || "Curva") + " (" + String(res.data.restoredSpans || 0) + " trecho(s), " + String(res.data.removedKeys || 0) + " kf removidos)");
+            } else {
+              if (res && res.retryable) {
+                dispatchCepEvent("com.totustuusmariae.hub.undo.armed", {
+                  pluginId: PLUGIN_ID,
+                  label: data.label || "Aquinas",
+                  count: 1
+                });
+              }
+              LOGGER.warn("Undo global falhou/sem ação pendente", res && res.error);
+            }
+          });
         });
         window.__adobe_cep__.addEventListener(PLUGIN_ID + ".panel.pong", function (evt) {
           try {

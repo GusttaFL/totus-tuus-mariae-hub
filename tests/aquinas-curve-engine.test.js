@@ -77,6 +77,44 @@ test("Back, Bounce, Elastic curves exhibit expected physical signatures across i
   assert.ok(elOutMax > 1.05, "Expected Elastic Out oscillation > 1.05, got " + elOutMax);
 });
 
+test("Elastic amplitude < 1.0 smoothly blends with non-oscillating exp ease and stays continuous at 1.0", function () {
+  var amps = [0, 0.5, 0.9, 1.0, 1.5, 2.5];
+  var dirs = ["out", "in", "inOut"];
+  for (var d = 0; d < dirs.length; d++) {
+    var dir = dirs[d];
+    var samplesByAmp = {};
+    for (var ai = 0; ai < amps.length; ai++) {
+      var a = amps[ai];
+      var v = curveEngine.validateCurve({ type: "elastic", direction: dir, amplitude: a, period: 0.3 });
+      assert.equal(v.ok, true);
+      assert.equal(v.value.amplitude, a);
+      var s = curveEngine.sampleCurve(v.value, 60);
+      assert.equal(s[0].y, 0);
+      assert.equal(s[s.length - 1].y, 1);
+      for (var k = 0; k < s.length; k++) {
+        assert.ok(isFinite(s[k].y), "Non-finite elastic sample dir=" + dir + " a=" + a);
+      }
+      samplesByAmp[a] = s;
+    }
+    // Distinct curves between a=0, a=0.5, a=0.9, a=1.0
+    var diff0_05 = 0;
+    var diff05_09 = 0;
+    var diff09_10 = 0;
+    for (var i = 0; i < samplesByAmp[0].length; i++) {
+      diff0_05 += Math.abs(samplesByAmp[0][i].y - samplesByAmp[0.5][i].y);
+      diff05_09 += Math.abs(samplesByAmp[0.5][i].y - samplesByAmp[0.9][i].y);
+      diff09_10 += Math.abs(samplesByAmp[0.9][i].y - samplesByAmp[1.0][i].y);
+    }
+    assert.ok(diff0_05 > 0.2, "Expected distinct elastic curves for a=0 vs 0.5 (" + dir + ")");
+    assert.ok(diff05_09 > 0.1, "Expected distinct elastic curves for a=0.5 vs 0.9 (" + dir + ")");
+    assert.ok(diff09_10 > 0.02, "Expected smooth distinct transition for a=0.9 vs 1.0 (" + dir + ")");
+  }
+  // Continuity near a=1.0 (0.999 vs 1.001)
+  var cBelow = curveEngine.evaluateCurve({ type: "elastic", direction: "out", amplitude: 0.999, period: 0.3 }, 0.18);
+  var cAbove = curveEngine.evaluateCurve({ type: "elastic", direction: "out", amplitude: 1.001, period: 0.3 }, 0.18);
+  assert.ok(Math.abs(cBelow - cAbove) < 0.01, "Expected continuity at a=1.0: " + cBelow + " vs " + cAbove);
+});
+
 test("Speed Graph sampling and bidirectional Bézier handle conversion stay consistent", function () {
   var bez = { type: "bezier", x1: 0.42, y1: 0, x2: 0.58, y2: 1 };
   var sp = curveEngine.sampleSpeedCurve(bez, 64);

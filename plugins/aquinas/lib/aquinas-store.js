@@ -5,7 +5,7 @@ var path = require("path");
 
 var PLUGIN_ID = "com.totustuusmariae.aquinas";
 var PLUGIN_NAME = "Aquinas";
-var PLUGIN_VERSION = "1.0.0";
+var PLUGIN_VERSION = require("../hub.manifest.json").version;
 var MAX_CUSTOM_PRESETS = 300;
 var MAX_BAKED_SPANS = 500;
 var MAX_HUB_COMMANDS = 200;
@@ -181,35 +181,25 @@ function createAquinasStore(options) {
     return path.join(dataDir, safe);
   }
 
-  function readJsonSafe(name, fallbackFactory) {
-    var fp = resolveDataFile(name);
-    if (!fs.existsSync(fp)) return fallbackFactory();
-    try {
-      var raw = fs.readFileSync(fp, "utf8");
-      var parsed = JSON.parse(raw);
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        throw new Error("JSON raiz deve ser objeto.");
-      }
-      return parsed;
-    } catch (_e) {
-      try {
-        fs.copyFileSync(fp, fp + ".corrupt-" + Date.now() + ".bak");
-      } catch (_b) {}
-      var recovered = fallbackFactory();
-      writeJsonAtomic(name, recovered);
-      return recovered;
+  // presets, slots, curvas aplicadas e config têm backup rotativo; o histórico de Ctrl+Z é transitório
+  var jsonIo = core.createSafeJsonIo({
+    getBackupDir: function (filePath) {
+      return path.basename(filePath) === "undo-history.json" ? "" : path.join(dataDir, ".backups");
+    },
+    acceptsRoot: function (parsed) {
+      return Boolean(parsed) && typeof parsed === "object" && !Array.isArray(parsed);
     }
+  });
+
+  function readJsonSafe(name, fallbackFactory) {
+    return jsonIo.read(resolveDataFile(name), fallbackFactory);
   }
 
   function writeJsonAtomic(name, data) {
-    var fp = resolveDataFile(name);
     if (!fs.existsSync(dataDir)) {
       fs.mkdirSync(dataDir, { recursive: true });
     }
-    var tmp = fp + ".tmp-" + process.pid + "-" + Date.now() + "-" + Math.floor(Math.random() * 10000);
-    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), "utf8");
-    fs.renameSync(tmp, fp);
-    return { written: true, path: fp };
+    return jsonIo.write(resolveDataFile(name), data);
   }
 
   function validateAquinasConfig(raw, baseCfg) {
@@ -225,12 +215,12 @@ function createAquinasStore(options) {
     }
     if (Object.prototype.hasOwnProperty.call(raw, "applyMode")) {
       if (!curveEngine.ALLOWED_APPLY_MODES[raw.applyMode]) {
-        return { ok: false, error: "Modo de aplicação inválido (use smart_bake ou native_bezier)." };
+        return { ok: false, error: "Modo de aplicação inválido (use smart_bake, native_exact ou native_bezier)." };
       }
       next.applyMode = raw.applyMode;
     }
     if (Object.prototype.hasOwnProperty.call(raw, "graphView")) {
-      if (raw.graphView !== "value" && raw.graphView !== "speed") {
+      if (raw.graphView !== "value" && raw.graphView !== "speed" && raw.graphView !== "dual") {
         return { ok: false, error: "Visualização de gráfico inválida." };
       }
       next.graphView = raw.graphView;
@@ -496,6 +486,60 @@ function createAquinasStore(options) {
     return {
       ok: true,
       preset: Object.assign({}, checked.value, { favorite: st.favorites.indexOf(checked.value.id) !== -1 })
+    };
+  }
+
+  function renameCustomPreset(id, nextName, nextCategory) {
+    var safeId = sanitizeId(id);
+    if (!safeId) return { ok: false, error: "ID inválido." };
+    var builtins = curveEngine.BUILTIN_PRESETS || [];
+    for (var b = 0; b < builtins.length; b++) {
+      if (builtins[b].id === safeId) {
+        return { ok: false, error: "Não é permitido renomear um preset nativo." };
+      }
+    }
+    var trimmedName = typeof nextName === "string" ? nextName.trim().slice(0, 64) : "";
+    if (!trimmedName) {
+      return { ok: false, error: "Nome do preset é obrigatório." };
+    }
+    var st = readPresetState();
+    var target = null;
+    for (var i = 0; i < st.custom.length; i++) {
+      if (st.custom[i].id === safeId) {
+        st.custom[i].name = trimmedName;
+        if (typeof nextCategory === "string" && nextCategory.trim()) {
+          st.custom[i].category = nextCategory.trim().slice(0, 32);
+        }
+        target = st.custom[i];
+        break;
+      }
+    }
+    if (!target) {
+      return { ok: false, error: "Preset customizado não encontrado." };
+    }
+    writeJsonAtomic("curve-presets.json", st);
+
+    // Sync any slot referencing this presetId so slot labels match immediately
+    try {
+      var sb = getSlotBanks();
+      var dirty = false;
+      for (var bi = 0; bi < sb.banks.length; bi++) {
+        var slots = sb.banks[bi].slots || [];
+        for (var si = 0; si < slots.length; si++) {
+          if (slots[si] && !slots[si].empty && slots[si].presetId === safeId && slots[si].label !== trimmedName) {
+            slots[si].label = trimmedName;
+            dirty = true;
+          }
+        }
+      }
+      if (dirty) {
+        saveSlotBanks(sb);
+      }
+    } catch (_syncErr) {}
+
+    return {
+      ok: true,
+      preset: Object.assign({}, target, { favorite: st.favorites.indexOf(safeId) !== -1 })
     };
   }
 
@@ -819,6 +863,60 @@ function createAquinasStore(options) {
     return { ok: true };
   }
 
+  // ---- Persistent Global Undo History (fallback across CEP ExtendScript engines) ----
+  var MAX_UNDO_HISTORY = 20;
+
+  function readUndoEntries() {
+    var raw = readJsonSafe("undo-history.json", function () { return { entries: [] }; });
+    if (!Array.isArray(raw.entries)) return [];
+    return raw.entries;
+  }
+
+  function pushUndoEntry(entry) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry) || hasProtoKey(entry)) {
+      return { ok: false, error: "Entrada de undo inválida." };
+    }
+    if (!Array.isArray(entry.items) || entry.items.length === 0) {
+      return { ok: false, error: "Entrada de undo sem itens." };
+    }
+    var entries = readUndoEntries().slice();
+    entries.push({
+      label: typeof entry.label === "string" ? entry.label.slice(0, 80) : "Curva Aquinas",
+      seqId: typeof entry.seqId === "string" ? entry.seqId.slice(0, 200) : "",
+      seqName: typeof entry.seqName === "string" ? entry.seqName.slice(0, 200) : "",
+      motorUndoId: typeof entry.motorUndoId === "string" ? entry.motorUndoId.slice(0, 80) : "",
+      items: entry.items,
+      savedAt: new Date().toISOString()
+    });
+    if (entries.length > MAX_UNDO_HISTORY) {
+      entries = entries.slice(entries.length - MAX_UNDO_HISTORY);
+    }
+    writeJsonAtomic("undo-history.json", { entries: entries });
+    return { ok: true, count: entries.length };
+  }
+
+  function popUndoEntry() {
+    var entries = readUndoEntries().slice();
+    if (entries.length === 0) return null;
+    var last = entries.pop();
+    writeJsonAtomic("undo-history.json", { entries: entries });
+    return last;
+  }
+
+  function peekUndoEntry() {
+    var entries = readUndoEntries();
+    return entries.length ? entries[entries.length - 1] : null;
+  }
+
+  function peekUndoCount() {
+    return readUndoEntries().length;
+  }
+
+  function clearUndoEntries() {
+    writeJsonAtomic("undo-history.json", { entries: [] });
+    return { ok: true };
+  }
+
   // ---- Shared HUB Theme Helpers ----
   function getHubConfig() {
     return storage.getHubConfig();
@@ -959,6 +1057,7 @@ function createAquinasStore(options) {
     listPresets: listPresets,
     getPresetById: getPresetById,
     saveCustomPreset: saveCustomPreset,
+    renameCustomPreset: renameCustomPreset,
     deleteCustomPreset: deleteCustomPreset,
     toggleFavorite: toggleFavorite,
     ensureFavorite: ensureFavorite,
@@ -972,6 +1071,11 @@ function createAquinasStore(options) {
     findBakedSpansForProperty: findBakedSpansForProperty,
     getBakedSpanCount: getBakedSpanCount,
     clearAllBakedSpans: clearAllBakedSpans,
+    pushUndoEntry: pushUndoEntry,
+    popUndoEntry: popUndoEntry,
+    peekUndoEntry: peekUndoEntry,
+    peekUndoCount: peekUndoCount,
+    clearUndoEntries: clearUndoEntries,
     getHubConfig: getHubConfig,
     saveHubConfig: saveHubConfig,
     buildHubBusPayload: buildHubBusPayload

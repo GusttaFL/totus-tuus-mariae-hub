@@ -47,6 +47,7 @@
   var curveEngine = window.AquinasCurveEngine || null;
   var themeEngine = window.TTMThemeEngine || null;
   var searchHelper = window.TTMSearch || null;
+  var prfpsetExporter = window.AquinasPrfpsetExporter || null;
 
   if (!curveEngine && cepRequire && path && pluginRoot) {
     try { curveEngine = cepRequire(path.join(pluginRoot, "client", "shared", "curve-engine.js")); } catch (_ce) {}
@@ -57,12 +58,22 @@
   if (!searchHelper && cepRequire && path && pluginRoot) {
     try { searchHelper = cepRequire(path.join(pluginRoot, "client", "shared", "search.js")); } catch (_se) {}
   }
+  if (!prfpsetExporter && cepRequire && path && pluginRoot) {
+    try { prfpsetExporter = cepRequire(path.join(pluginRoot, "lib", "prfpset-exporter.js")); } catch (_pe) {}
+  }
 
   function setStatus(msg, kind) {
     var el = document.getElementById("aq-status");
     if (!el) return;
     el.textContent = String(msg || "");
     el.className = "aq-status" + (kind ? " is-" + kind : "");
+  }
+
+  // Arquivo de dados preso por outro programa: nada foi apagado, mas a pessoa precisa saber que não salvou
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("error", function (ev) {
+      if (ev && ev.error && ev.error.code === "TTM_STORAGE_BUSY") setStatus(ev.error.message, "err");
+    });
   }
 
   if (!curveEngine) {
@@ -74,6 +85,7 @@
 
   var CORE = null;
   var STORE = null;
+  var NATIVE_EXACT = null; // modo Curva nativa exata (Motor TTM)
   var builtInThemesDir = "";
   var builtInThemesCache = {};
   var hostLoadedChecked = false;
@@ -120,6 +132,7 @@
       screenArtSettings: "assets/art-mary.jpg"
     },
     selectedHandles: { p1: false, p2: false },
+    lastCurveApplyMode: "smart_bake",
     marquee: null,
     dragStartSnapshot: null,
     undoStack: [],
@@ -213,6 +226,13 @@
   }
 
   // ---- Node Store Bootstrap ----
+  function getPremiereMajor() {
+    try {
+      var env = window.__adobe_cep__.getHostEnvironment();
+      return parseInt(String((typeof env === "string" ? JSON.parse(env) : env).appVersion), 10) || 0;
+    } catch (_e) { return 0; }
+  }
+
   function initStore() {
     if (!cepRequire || !path || !fs) return;
     try {
@@ -226,6 +246,23 @@
         curveEngine: curveEngine
       });
       state.config = STORE.getConfig();
+      NATIVE_EXACT = cepRequire(path.join(pluginRoot, "lib", "native-exact.js")).createNativeExact({
+        core: CORE,
+        store: STORE,
+        evalHost: evalHost,
+        premiereMajor: getPremiereMajor()
+      });
+      // Auto-heal stuck native_hold persisted from a previous session so curves apply normally on boot
+      if (state.config.applyMode === "native_hold") {
+        state.config.applyMode = "smart_bake";
+        try {
+          var healed = STORE.saveConfig({ applyMode: "smart_bake" });
+          if (healed && healed.ok && healed.value) state.config = healed.value;
+        } catch (_healErr) {}
+      }
+      state.lastCurveApplyMode = (state.config.applyMode && state.config.applyMode !== "native_hold")
+        ? state.config.applyMode
+        : "smart_bake";
       var sb = STORE.getSlotBanks();
       state.slotBanks = (sb && Array.isArray(sb.banks) && sb.banks.length > 0) ? sb.banks : [];
       state.activeBank = clamp(state.config.activeBankIndex || 0, 0, Math.max(0, state.slotBanks.length - 1));
@@ -332,9 +369,36 @@
     syncGraphToolbarUI();
   }
 
+  function restoreBakedRecordsFromUndo(itemsMeta) {
+    if (!STORE || !Array.isArray(itemsMeta)) return;
+    for (var i = 0; i < itemsMeta.length; i++) {
+      var m = itemsMeta[i];
+      if (!m) continue;
+      STORE.removeBakedSpan(m.clipUid, m.compMatchName, m.propDisplayName, m.startSec, m.endSec);
+      if (m.prevBakedRecord && typeof STORE.recordBakedSpan === "function") {
+        STORE.recordBakedSpan(m.prevBakedRecord);
+      }
+    }
+  }
+
   function performUndo() {
     flushPendingEditBurst();
-    if (state.undoStack.length === 0) return false;
+    if (state.undoStack.length === 0) {
+      (NATIVE_EXACT ? NATIVE_EXACT.undoLast() : evalHost("undoLastApply")).then(function (res) {
+        if (res && res.ok && res.data) {
+          restoreBakedRecordsFromUndo(res.data.itemsMeta);
+          dispatchCepEvent("com.totustuusmariae.hub.undo.disarm", { pluginId: PLUGIN_ID });
+          state.lastDigest = "";
+          refreshSelection(false);
+          setResultStatus(res.data.alreadyUndone
+            ? "Essa curva já tinha sido desfeita no Premiere."
+            : ("Desfeito no Premiere (Ctrl+Z): " + (res.data.undoneLabel || "Curva")), "ok");
+        } else {
+          setStatus((res && res.error) || "Nada para desfazer no Premiere.", "warn");
+        }
+      });
+      return false;
+    }
     var cur = captureCurveSnapshot();
     var prev = state.undoStack.pop();
     state.redoStack.push(cur);
@@ -498,7 +562,10 @@
     var opPct = clamp(Math.round(parseNumericToken(rawOp, 0.22) * 100), 0, 45);
     var slider = document.getElementById("cfg-art-opacity");
     var lblOp = document.getElementById("lbl-art-opacity");
-    if (slider) slider.value = String(opPct);
+    if (slider) {
+      slider.value = String(opPct);
+      syncRangeFill(slider);
+    }
     if (lblOp) lblOp.textContent = opPct + "%";
 
     var hexInp = document.getElementById("cfg-accent-hex");
@@ -522,6 +589,9 @@
     if (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(acc)) {
       ov.accent = acc;
       ov["accent-2"] = state.accent2Override || "#6b38a3";
+    } else if (!acc) {
+      // Campo vazio = voltar para a cor do tema
+      ov.accent = "";
     }
     var chkAnim = document.getElementById("cfg-animations");
     if (chkAnim) ov.animations = chkAnim.checked ? "on" : "off";
@@ -617,7 +687,9 @@
             .replace(/\\/g, "\\\\")
             .replace(/'/g, "\\'")
             .replace(/\r/g, "\\r")
-            .replace(/\n/g, "\\n");
+            .replace(/\n/g, "\\n")
+            // Quebras de linha Unicode (em nome de clipe ou preset) encerrariam o texto no meio do comando
+            .replace(/[\u2028\u2029]/g, function (c) { return "\\\\u" + c.charCodeAt(0).toString(16); });
           call = "$._TTM_AQUINAS." + safeFn + "('" + escaped + "')";
         } else {
           call = "$._TTM_AQUINAS." + safeFn + "()";
@@ -633,9 +705,25 @@
   }
 
   // ---- Graph Canvas Geometry & Rendering ----
-  var PAD_X = 28;
+  var PAD_X = 34;
   var PAD_TOP = 30;
   var PAD_BOT = 30;
+
+  function syncRangeFill(el) {
+    if (!el || !el.style) return;
+    var minV = parseFloat(el.min);
+    var maxV = parseFloat(el.max);
+    var valV = parseFloat(el.value);
+    if (isNaN(minV)) minV = 0;
+    if (isNaN(maxV) || maxV <= minV) maxV = minV + 1;
+    if (isNaN(valV)) valV = minV;
+    var pct = clamp(((valV - minV) / (maxV - minV)) * 100, 0, 100);
+    if (typeof el.style.setProperty === "function") {
+      el.style.setProperty("--aq-pct", pct.toFixed(1) + "%");
+    } else {
+      el.style["--aq-pct"] = pct.toFixed(1) + "%";
+    }
+  }
 
   function getCanvasRect(canvas) {
     var rect = canvas.getBoundingClientRect ? canvas.getBoundingClientRect() : { width: 440, height: 230 };
@@ -651,10 +739,113 @@
     return state.spans.length > 0 ? state.spans[0] : null;
   }
 
+  function isComplexCurveType(type) {
+    return type === "back" || type === "bounce" || type === "elastic" || type === "multipoint";
+  }
+
+  function isHoldModeActive() {
+    var sel = document.getElementById("sel-apply-mode");
+    var raw = sel && sel.value ? String(sel.value) : "";
+    if (raw) {
+      return raw.split(":")[0] === "native_hold";
+    }
+    return state.config.applyMode === "native_hold";
+  }
+
+  function syncApplyModeVisuals() {
+    var sel = document.getElementById("sel-apply-mode");
+    var raw = sel && sel.value ? String(sel.value) : (state.config.applyMode || "smart_bake");
+    var mode = raw.split(":")[0] || "smart_bake";
+    var isHold = mode === "native_hold";
+    var isNativeOther = (
+      mode === "native_exact" ||
+      mode === "native_bezier" ||
+      mode === "native_ease_in" ||
+      mode === "native_ease_out"
+    );
+
+    if (sel && sel.classList) {
+      sel.classList.toggle("is-mode-hold", isHold);
+      sel.classList.toggle("is-mode-native", isNativeOther);
+    }
+
+    Array.prototype.forEach.call(document.querySelectorAll(".aq-quick-btn[data-quick-ease]"), function (qb) {
+      var qKey = qb.getAttribute("data-quick-ease");
+      if (qKey === "hold") {
+        qb.classList.toggle("is-active", isHold);
+      } else if (isHold) {
+        qb.classList.remove("is-active");
+      }
+    });
+
+    var badge = document.getElementById("aq-mode-badge");
+    if (badge) {
+      if (isHold) {
+        badge.style.display = "";
+        badge.textContent = "Hold (2kf)";
+        badge.className = "aq-mode-badge is-hold";
+      } else if (isNativeOther) {
+        badge.style.display = "";
+        badge.textContent = mode === "native_exact" ? "Nativa exata" : "Nativo 2kf";
+        badge.className = "aq-mode-badge is-native";
+      } else {
+        badge.style.display = "none";
+        badge.textContent = "";
+        badge.className = "aq-mode-badge";
+      }
+    }
+  }
+
+  function exitNativeHoldIfNeeded(forceSmartBakeForComplex) {
+    var md = getSelectedModeAndDensity();
+    var curMode = md.applyMode;
+    var isNative = (
+      curMode === "native_hold" ||
+      curMode === "native_bezier" ||
+      curMode === "native_ease_in" ||
+      curMode === "native_ease_out"
+    );
+    var nextMode = curMode;
+    if (curMode === "native_hold") {
+      nextMode = (state.lastCurveApplyMode && state.lastCurveApplyMode !== "native_hold")
+        ? state.lastCurveApplyMode
+        : "smart_bake";
+    }
+    // A curva exata fica escolhida: só a aplicação de Bounce, Elastic e Multi-Ponto usa keyframes
+    if (forceSmartBakeForComplex && nextMode !== "native_exact" && (isNative || nextMode !== "smart_bake")) {
+      nextMode = "smart_bake";
+    }
+    if (nextMode === curMode) return false;
+
+    var density = state.config.density || md.density || "1frame";
+    var isNextNative = (
+      nextMode === "native_exact" ||
+      nextMode === "native_bezier" ||
+      nextMode === "native_ease_in" ||
+      nextMode === "native_ease_out" ||
+      nextMode === "native_hold"
+    );
+    var sel = document.getElementById("sel-apply-mode");
+    if (sel) {
+      sel.value = isNextNative ? (nextMode + ":1frame") : (nextMode + ":" + density);
+    }
+    state.config.applyMode = nextMode;
+    if (nextMode !== "native_hold") {
+      state.lastCurveApplyMode = nextMode;
+    }
+    saveAquinasPatch({ applyMode: nextMode, density: density }, false);
+    syncApplyModeVisuals();
+    return true;
+  }
+
   function updateActiveSpanPill() {
     var pill = document.getElementById("aq-active-span-pill");
     var desc = document.getElementById("aq-curve-desc");
-    if (desc) desc.textContent = curveEngine.describeCurve(state.curve);
+    if (desc) {
+      desc.textContent = isHoldModeActive()
+        ? "Hold (Degrau · 2kf)"
+        : curveEngine.describeCurve(state.curve);
+    }
     if (!pill) return;
     var sp = getActiveSpan();
     if (!sp) {
@@ -736,8 +927,255 @@
     ctx.strokeRect(p00.x, p11.y, p11.x - p00.x, p00.y - p11.y);
   }
 
+  function getDualPaneGeoms(geom) {
+    var mid = Math.round(geom.h * 0.54);
+    var topY = 20;
+    var topBot = mid - 12;
+    var botY = mid + 14;
+    var botBot = geom.h - 28;
+    return {
+      mid: mid,
+      top: { w: geom.w, h: topBot - topY, y0: topY, innerW: geom.innerW, innerH: Math.max(40, topBot - topY) },
+      bot: { w: geom.w, h: botBot - botY, y0: botY, innerW: geom.innerW, innerH: Math.max(36, botBot - botY) }
+    };
+  }
+
+  function toPanePx(t, y, pane, bounds) {
+    var x = PAD_X + t * pane.innerW;
+    var py = pane.y0 + (1 - (y - bounds.minY) / (bounds.maxY - bounds.minY)) * pane.innerH;
+    return { x: x, y: py };
+  }
+
+  function fromPanePx(x, y, pane, bounds) {
+    var t = (x - PAD_X) / pane.innerW;
+    var v = bounds.minY + (1 - (y - pane.y0) / pane.innerH) * (bounds.maxY - bounds.minY);
+    return { t: t, y: v };
+  }
+
+  function drawDualGraph(ctx, geom, colors, thickness) {
+    var panes = getDualPaneGeoms(geom);
+    var vBounds = getValueYBounds();
+    var p00 = toPanePx(0, 0, panes.top, vBounds);
+    var p11 = toPanePx(1, 1, panes.top, vBounds);
+
+    // Top Pane — Value Curve
+    ctx.fillStyle = "rgba(255, 255, 255, 0.02)";
+    ctx.fillRect(p00.x, p11.y, p11.x - p00.x, p00.y - p11.y);
+    ctx.strokeStyle = colors.borderSoft;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    var gLines = (state.config.gridStyle === "golden") ? [0.382, 0.5, 0.618] : [0.25, 0.5, 0.75];
+    for (var gi = 0; gi < gLines.length; gi++) {
+      var gx = PAD_X + gLines[gi] * panes.top.innerW;
+      ctx.moveTo(gx, p11.y);
+      ctx.lineTo(gx, p00.y);
+      var gy = toPanePx(0, gLines[gi], panes.top, vBounds).y;
+      ctx.moveTo(p00.x, gy);
+      ctx.lineTo(p11.x, gy);
+    }
+    ctx.stroke();
+    ctx.strokeStyle = colors.border;
+    ctx.strokeRect(p00.x, p11.y, p11.x - p00.x, p00.y - p11.y);
+
+    // Diagonal linear reference
+    ctx.save();
+    if (ctx.setLineDash) ctx.setLineDash([4, 4]);
+    ctx.strokeStyle = "rgba(154, 164, 181, 0.24)";
+    ctx.beginPath();
+    ctx.moveTo(p00.x, p00.y);
+    ctx.lineTo(p11.x, p11.y);
+    ctx.stroke();
+    ctx.restore();
+
+    // Ghost curve of real keyframes
+    var activeSpan = getActiveSpan();
+    if (activeSpan && activeSpan.rawGhost && activeSpan.rawGhost.length >= 2) {
+      ctx.save();
+      if (ctx.setLineDash) ctx.setLineDash([2, 3]);
+      ctx.strokeStyle = "rgba(248, 250, 252, 0.34)";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      for (var rg = 0; rg < activeSpan.rawGhost.length; rg++) {
+        var gp = toPanePx(activeSpan.rawGhost[rg].t, activeSpan.rawGhost[rg].y, panes.top, vBounds);
+        if (rg === 0) ctx.moveTo(gp.x, gp.y);
+        else ctx.lineTo(gp.x, gp.y);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Value curve stroke (or unmistakable Hold step preview when Hold mode is active)
+    var holdActive = isHoldModeActive();
+    if (holdActive) {
+      var holdCol = colors.warning || "#fbbf24";
+      var p10Top = toPanePx(1, 0, panes.top, vBounds);
+      ctx.save();
+      ctx.strokeStyle = holdCol;
+      ctx.lineWidth = Math.max(2.2, thickness);
+      ctx.beginPath();
+      ctx.moveTo(p00.x, p00.y);
+      ctx.lineTo(p10Top.x, p10Top.y);
+      ctx.stroke();
+      if (ctx.setLineDash) ctx.setLineDash([4, 3]);
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(p10Top.x, p10Top.y);
+      ctx.lineTo(p11.x, p11.y);
+      ctx.stroke();
+      ctx.restore();
+      drawSquareNode(ctx, p00.x, p00.y, 4.5, holdCol, colors.text);
+      drawSquareNode(ctx, p11.x, p11.y, 4.5, holdCol, colors.text);
+      ctx.fillStyle = holdCol;
+      ctx.font = "9px Poppins, Segoe UI, sans-serif";
+      ctx.fillText("HOLD · DEGRAU (2kf)", p00.x + 8, p11.y + 13);
+    } else {
+      var vSamples = curveEngine.sampleCurve(state.curve, 96);
+      ctx.save();
+      ctx.strokeStyle = colors.accent;
+      ctx.lineWidth = thickness;
+      ctx.beginPath();
+      for (var vi = 0; vi < vSamples.length; vi++) {
+        var vp = toPanePx(vSamples[vi].t, vSamples[vi].y, panes.top, vBounds);
+        if (vi === 0) ctx.moveTo(vp.x, vp.y);
+        else ctx.lineTo(vp.x, vp.y);
+      }
+      ctx.stroke();
+      ctx.restore();
+
+      if (state.curve.type === "bezier") {
+        var h1 = toPanePx(state.curve.x1, state.curve.y1, panes.top, vBounds);
+        var h2 = toPanePx(state.curve.x2, state.curve.y2, panes.top, vBounds);
+        ctx.strokeStyle = colors.muted;
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(p00.x, p00.y);
+        ctx.lineTo(h1.x, h1.y);
+        ctx.moveTo(p11.x, p11.y);
+        ctx.lineTo(h2.x, h2.y);
+        ctx.stroke();
+        drawHandle(ctx, h1.x, h1.y, 5.5, colors.accent, colors.text, Boolean(state.selectedHandles.p1));
+        drawHandle(ctx, h2.x, h2.y, 5.5, colors.accent2, colors.text, Boolean(state.selectedHandles.p2));
+      }
+    }
+
+    // Divider line + labels
+    ctx.strokeStyle = colors.border;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(PAD_X, panes.mid);
+    ctx.lineTo(geom.w - PAD_X, panes.mid);
+    ctx.stroke();
+
+    ctx.font = "9px Poppins, Segoe UI, sans-serif";
+    ctx.fillStyle = colors.accent;
+    ctx.fillText("Valor", PAD_X, 13);
+    ctx.fillStyle = colors.muted;
+    ctx.textAlign = "right";
+    ctx.fillText("1.0", PAD_X - 4, p11.y + 3);
+    ctx.fillText("0.0", PAD_X - 4, p00.y + 3);
+    ctx.textAlign = "left";
+
+    // Bottom Pane — Speed Curve (warm amber)
+    var speedColor = "#f59e0b";
+    var sp = curveEngine.sampleSpeedCurve(state.curve, 96);
+    var maxSpd = Math.max(2.0, sp.maxSpeed * 1.15);
+    var sBounds = { minY: 0, maxY: maxSpd };
+    var s00 = toPanePx(0, 0, panes.bot, sBounds);
+    var s10 = toPanePx(1, 0, panes.bot, sBounds);
+
+    ctx.strokeStyle = colors.borderSoft;
+    ctx.beginPath();
+    for (var sg = 0; sg <= 4; sg++) {
+      var sx = PAD_X + (sg / 4) * panes.bot.innerW;
+      ctx.moveTo(sx, panes.bot.y0);
+      ctx.lineTo(sx, panes.bot.y0 + panes.bot.innerH);
+    }
+    ctx.stroke();
+    ctx.strokeStyle = colors.border;
+    ctx.strokeRect(PAD_X, panes.bot.y0, panes.bot.innerW, panes.bot.innerH);
+
+    if (holdActive) {
+      var holdSpeedCol = colors.warning || "#fbbf24";
+      ctx.save();
+      ctx.strokeStyle = holdSpeedCol;
+      ctx.lineWidth = Math.max(2.0, thickness - 0.2);
+      ctx.beginPath();
+      ctx.moveTo(s00.x, s00.y);
+      ctx.lineTo(s10.x, s10.y);
+      ctx.stroke();
+      ctx.restore();
+      ctx.fillStyle = holdSpeedCol;
+      ctx.font = "9px Poppins, Segoe UI, sans-serif";
+      ctx.fillText("HOLD · 0x", s00.x + 8, panes.bot.y0 + 18);
+    } else {
+      ctx.beginPath();
+      ctx.moveTo(s00.x, s00.y);
+      for (var si = 0; si < sp.samples.length; si++) {
+        var spt = toPanePx(sp.samples[si].t, sp.samples[si].speed, panes.bot, sBounds);
+        ctx.lineTo(spt.x, spt.y);
+      }
+      ctx.lineTo(s10.x, s10.y);
+      ctx.closePath();
+      ctx.fillStyle = "rgba(245, 158, 11, 0.16)";
+      ctx.fill();
+
+      ctx.save();
+      ctx.strokeStyle = speedColor;
+      ctx.lineWidth = Math.max(1.8, thickness - 0.3);
+      ctx.beginPath();
+      for (var sj = 0; sj < sp.samples.length; sj++) {
+        var spt2 = toPanePx(sp.samples[sj].t, sp.samples[sj].speed, panes.bot, sBounds);
+        if (sj === 0) ctx.moveTo(spt2.x, spt2.y);
+        else ctx.lineTo(spt2.x, spt2.y);
+      }
+      ctx.stroke();
+      ctx.restore();
+
+      if (state.curve.type === "bezier") {
+        var sh = curveEngine.bezierToSpeedHandles(state.curve.x1, state.curve.y1, state.curve.x2, state.curve.y2);
+        var outPt = toPanePx(sh.outInfluence, clamp(Math.abs(sh.outSlope), 0, maxSpd), panes.bot, sBounds);
+        var inPt = toPanePx(1 - sh.inInfluence, clamp(Math.abs(sh.inSlope), 0, maxSpd), panes.bot, sBounds);
+        ctx.strokeStyle = colors.muted;
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(s00.x, s00.y);
+        ctx.lineTo(outPt.x, outPt.y);
+        ctx.moveTo(s10.x, s10.y);
+        ctx.lineTo(inPt.x, inPt.y);
+        ctx.stroke();
+        drawHandle(ctx, outPt.x, outPt.y, 5, speedColor, colors.text, Boolean(state.selectedHandles.p1));
+        drawHandle(ctx, inPt.x, inPt.y, 5, colors.accent, colors.text, Boolean(state.selectedHandles.p2));
+      }
+    }
+
+    drawMarqueeBox(ctx, colors);
+
+    // Synchronized live preview dots on BOTH panes
+    if (state.previewActiveT !== null) {
+      var pvY = curveEngine.evaluateCurve(state.curve, state.previewActiveT);
+      var pvTop = toPanePx(state.previewActiveT, pvY, panes.top, vBounds);
+      drawHandle(ctx, pvTop.x, pvTop.y, 4, colors.warning || "#fbbf24", colors.text, false);
+      var pIdx = clamp(Math.round(state.previewActiveT * (sp.samples.length - 1)), 0, sp.samples.length - 1);
+      var pvBot = toPanePx(sp.samples[pIdx].t, sp.samples[pIdx].speed, panes.bot, sBounds);
+      drawHandle(ctx, pvBot.x, pvBot.y, 4, colors.warning || "#fbbf24", colors.text, false);
+    }
+
+    ctx.fillStyle = speedColor;
+    ctx.fillText("Velocidade (pico " + sp.maxSpeed.toFixed(1) + "x)", PAD_X, panes.mid + 10);
+    ctx.fillStyle = colors.muted;
+    ctx.textAlign = "right";
+    ctx.fillText(maxSpd.toFixed(1) + "x", PAD_X - 4, panes.bot.y0 + 7);
+    ctx.fillText("0x", PAD_X - 4, s00.y + 3);
+    ctx.textAlign = "left";
+    ctx.fillText("100%", s10.x - 18, geom.h - 16);
+  }
+
   function drawGraph() {
     updateActiveSpanPill();
+    var wrap = document.getElementById("aq-graph-wrap");
+    if (wrap && wrap.classList) {
+      wrap.classList.toggle("is-dual", state.mode === "dual");
+    }
     var canvas = document.getElementById("aq-canvas");
     if (!canvas) return;
     var geom = getCanvasRect(canvas);
@@ -755,14 +1193,28 @@
     var hintEl = document.getElementById("aq-graph-hint");
     var thickness = Number(state.config.curveThickness) || 2.6;
 
+    if (state.mode === "dual") {
+      drawDualGraph(ctx, geom, colors, thickness);
+      if (hintEl) {
+        hintEl.textContent = isHoldModeActive()
+          ? "Modo Hold (2kf) ativo · escolha outra curva ou arraste p/ sair"
+          : (bothHandlesSelected()
+            ? "2 alças vinculadas · arraste em qualquer gráfico"
+            : "Duplo sincronizado: arraste alças em Valor ou Velocidade");
+      }
+      return;
+    }
+
     if (state.mode === "speed") {
       drawSpeedGraph(ctx, geom, colors, thickness);
       if (hintEl) {
-        hintEl.textContent = bothHandlesSelected()
-          ? "2 alças vinculadas · arraste p/ acelerar/desacelerar"
-          : (state.config.clampGraphBounds
-            ? "Snap Limites ON · caixa p/ selecionar 2 alças"
-            : "Arraste alças ou caixa p/ selecionar 2 (Shift = 5%)");
+        hintEl.textContent = isHoldModeActive()
+          ? "Modo Hold (2kf) ativo · escolha outra curva ou arraste p/ sair"
+          : (bothHandlesSelected()
+            ? "2 alças vinculadas · arraste p/ acelerar/desacelerar"
+            : (state.config.clampGraphBounds
+              ? "Snap Limites ON · caixa p/ selecionar 2 alças"
+              : "Arraste alças ou caixa p/ selecionar 2 (Shift = 5%)"));
       }
       return;
     }
@@ -827,8 +1279,9 @@
       ctx.restore();
     }
 
-    // Optional speed overlay
-    if (state.config.showSpeedOverlay) {
+    // Optional speed overlay (skip while previewing flat Hold step)
+    var valHoldActive = isHoldModeActive();
+    if (!valHoldActive && state.config.showSpeedOverlay) {
       var spData = curveEngine.sampleSpeedCurve(state.curve, 64);
       var peak = spData.maxSpeed || 1;
       ctx.save();
@@ -846,77 +1299,102 @@
       ctx.restore();
     }
 
-    // Main curve stroke
-    var samples = curveEngine.sampleCurve(state.curve, 96);
-    ctx.save();
-    if (state.config.curveStyle === "glow") {
-      ctx.shadowColor = colors.accent;
-      ctx.shadowBlur = 10;
-    }
-    ctx.strokeStyle = buildCurveStroke(ctx, p00, p11, colors);
-    ctx.lineWidth = thickness;
-    ctx.beginPath();
-    for (var i = 0; i < samples.length; i++) {
-      var ptPx = toPx(samples[i].t, samples[i].y, geom, bounds);
-      if (i === 0) ctx.moveTo(ptPx.x, ptPx.y);
-      else ctx.lineTo(ptPx.x, ptPx.y);
-    }
-    ctx.stroke();
-    ctx.restore();
-
-    // Handles
-    if (state.curve.type === "bezier") {
-      var h1 = toPx(state.curve.x1, state.curve.y1, geom, bounds);
-      var h2 = toPx(state.curve.x2, state.curve.y2, geom, bounds);
-      ctx.strokeStyle = colors.muted;
-      ctx.lineWidth = 1.2;
+    if (valHoldActive) {
+      var vHoldCol = colors.warning || "#fbbf24";
+      var p10Hold = toPx(1, 0, geom, bounds);
+      ctx.save();
+      ctx.strokeStyle = vHoldCol;
+      ctx.lineWidth = Math.max(2.4, thickness);
       ctx.beginPath();
       ctx.moveTo(p00.x, p00.y);
-      ctx.lineTo(h1.x, h1.y);
-      ctx.moveTo(p11.x, p11.y);
-      ctx.lineTo(h2.x, h2.y);
+      ctx.lineTo(p10Hold.x, p10Hold.y);
       ctx.stroke();
-      drawHandle(ctx, h1.x, h1.y, 6, colors.accent, colors.text, Boolean(state.selectedHandles.p1));
-      drawHandle(ctx, h2.x, h2.y, 6, colors.accent2, colors.text, Boolean(state.selectedHandles.p2));
-      if (hintEl) {
-        hintEl.textContent = bothHandlesSelected()
-          ? "2 alças vinculadas · arraste p/ acelerar/desacelerar"
-          : (state.config.clampGraphBounds
-            ? "Snap Limites ON · caixa p/ selecionar 2 alças"
-            : "Arraste P1 / P2 ou caixa p/ selecionar 2 (Shift = 5%)");
-      }
-    } else if (state.curve.type === "multipoint" && state.curve.points) {
-      var pts = state.curve.points;
-      for (var mp = 0; mp < pts.length; mp++) {
-        var anchor = pts[mp];
-        var ap = toPx(anchor.x, anchor.y, geom, bounds);
-        if (mp > 0) {
-          var hpIn = toPx(anchor.inX, anchor.inY, geom, bounds);
-          ctx.strokeStyle = "rgba(154, 164, 181, 0.55)";
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.moveTo(ap.x, ap.y);
-          ctx.lineTo(hpIn.x, hpIn.y);
-          ctx.stroke();
-          drawHandle(ctx, hpIn.x, hpIn.y, 4, colors.accent2, colors.muted, false);
-        }
-        if (mp < pts.length - 1) {
-          var hpOut = toPx(anchor.outX, anchor.outY, geom, bounds);
-          ctx.strokeStyle = "rgba(154, 164, 181, 0.55)";
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.moveTo(ap.x, ap.y);
-          ctx.lineTo(hpOut.x, hpOut.y);
-          ctx.stroke();
-          drawHandle(ctx, hpOut.x, hpOut.y, 4, colors.accent, colors.muted, false);
-        }
-        drawSquareNode(ctx, ap.x, ap.y, mp === 0 || mp === pts.length - 1 ? 5 : 6, colors.text, colors.accent);
-      }
-      if (hintEl) hintEl.textContent = "Clique duplo p/ adicionar · Botão direito p/ remover";
+      if (ctx.setLineDash) ctx.setLineDash([4, 3]);
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(p10Hold.x, p10Hold.y);
+      ctx.lineTo(p11.x, p11.y);
+      ctx.stroke();
+      ctx.restore();
+      drawSquareNode(ctx, p00.x, p00.y, 5, vHoldCol, colors.text);
+      drawSquareNode(ctx, p11.x, p11.y, 5, vHoldCol, colors.text);
+      ctx.fillStyle = vHoldCol;
+      ctx.font = "9.5px Poppins, Segoe UI, sans-serif";
+      ctx.fillText("HOLD · DEGRAU (2kf)", p00.x + 10, p11.y + 16);
+      if (hintEl) hintEl.textContent = "Modo Hold (2kf) ativo · escolha outra curva p/ sair";
     } else {
-      drawSquareNode(ctx, p00.x, p00.y, 4, colors.text, colors.accent);
-      drawSquareNode(ctx, p11.x, p11.y, 4, colors.text, colors.accent);
-      if (hintEl) hintEl.textContent = curveEngine.describeCurve(state.curve);
+      // Main curve stroke
+      var samples = curveEngine.sampleCurve(state.curve, 96);
+      ctx.save();
+      if (state.config.curveStyle === "glow") {
+        ctx.shadowColor = colors.accent;
+        ctx.shadowBlur = 10;
+      }
+      ctx.strokeStyle = buildCurveStroke(ctx, p00, p11, colors);
+      ctx.lineWidth = thickness;
+      ctx.beginPath();
+      for (var i = 0; i < samples.length; i++) {
+        var ptPx = toPx(samples[i].t, samples[i].y, geom, bounds);
+        if (i === 0) ctx.moveTo(ptPx.x, ptPx.y);
+        else ctx.lineTo(ptPx.x, ptPx.y);
+      }
+      ctx.stroke();
+      ctx.restore();
+
+      // Handles
+      if (state.curve.type === "bezier") {
+        var h1 = toPx(state.curve.x1, state.curve.y1, geom, bounds);
+        var h2 = toPx(state.curve.x2, state.curve.y2, geom, bounds);
+        ctx.strokeStyle = colors.muted;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(p00.x, p00.y);
+        ctx.lineTo(h1.x, h1.y);
+        ctx.moveTo(p11.x, p11.y);
+        ctx.lineTo(h2.x, h2.y);
+        ctx.stroke();
+        drawHandle(ctx, h1.x, h1.y, 6, colors.accent, colors.text, Boolean(state.selectedHandles.p1));
+        drawHandle(ctx, h2.x, h2.y, 6, colors.accent2, colors.text, Boolean(state.selectedHandles.p2));
+        if (hintEl) {
+          hintEl.textContent = bothHandlesSelected()
+            ? "2 alças vinculadas · arraste p/ acelerar/desacelerar"
+            : (state.config.clampGraphBounds
+              ? "Snap Limites ON · caixa p/ selecionar 2 alças"
+              : "Arraste P1 / P2 ou caixa p/ selecionar 2 (Shift = 5%)");
+        }
+      } else if (state.curve.type === "multipoint" && state.curve.points) {
+        var pts = state.curve.points;
+        for (var mp = 0; mp < pts.length; mp++) {
+          var anchor = pts[mp];
+          var ap = toPx(anchor.x, anchor.y, geom, bounds);
+          if (mp > 0) {
+            var hpIn = toPx(anchor.inX, anchor.inY, geom, bounds);
+            ctx.strokeStyle = "rgba(154, 164, 181, 0.55)";
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(ap.x, ap.y);
+            ctx.lineTo(hpIn.x, hpIn.y);
+            ctx.stroke();
+            drawHandle(ctx, hpIn.x, hpIn.y, 4, colors.accent2, colors.muted, false);
+          }
+          if (mp < pts.length - 1) {
+            var hpOut = toPx(anchor.outX, anchor.outY, geom, bounds);
+            ctx.strokeStyle = "rgba(154, 164, 181, 0.55)";
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(ap.x, ap.y);
+            ctx.lineTo(hpOut.x, hpOut.y);
+            ctx.stroke();
+            drawHandle(ctx, hpOut.x, hpOut.y, 4, colors.accent, colors.muted, false);
+          }
+          drawSquareNode(ctx, ap.x, ap.y, mp === 0 || mp === pts.length - 1 ? 5 : 6, colors.text, colors.accent);
+        }
+        if (hintEl) hintEl.textContent = "Clique duplo p/ adicionar · Botão direito p/ remover";
+      } else {
+        drawSquareNode(ctx, p00.x, p00.y, 4, colors.text, colors.accent);
+        drawSquareNode(ctx, p11.x, p11.y, 4, colors.text, colors.accent);
+        if (hintEl) hintEl.textContent = curveEngine.describeCurve(state.curve);
+      }
     }
 
     // Marquee selection box
@@ -931,8 +1409,10 @@
 
     ctx.fillStyle = colors.muted;
     ctx.font = "9.5px Poppins, Segoe UI, sans-serif";
-    ctx.fillText("1.0", 5, p11.y + 3);
-    ctx.fillText("0.0", 5, p00.y + 3);
+    ctx.textAlign = "right";
+    ctx.fillText("1.0", PAD_X - 4, p11.y + 3);
+    ctx.fillText("0.0", PAD_X - 4, p00.y + 3);
+    ctx.textAlign = "left";
     ctx.fillText("100%", p11.x - 18, geom.h - 10);
   }
 
@@ -986,6 +1466,26 @@
       ctx.lineTo(p10.x, p10.y);
       ctx.stroke();
       ctx.restore();
+    }
+
+    if (isHoldModeActive()) {
+      var shHoldCol = colors.warning || "#fbbf24";
+      ctx.save();
+      ctx.strokeStyle = shHoldCol;
+      ctx.lineWidth = Math.max(2.2, thickness);
+      ctx.beginPath();
+      ctx.moveTo(p00.x, p00.y);
+      ctx.lineTo(p10.x, p10.y);
+      ctx.stroke();
+      ctx.restore();
+      ctx.fillStyle = shHoldCol;
+      ctx.font = "9.5px Poppins, Segoe UI, sans-serif";
+      ctx.fillText("HOLD · 0x", p00.x + 10, PAD_TOP + 20);
+      ctx.fillStyle = colors.muted;
+      ctx.textAlign = "right";
+      ctx.fillText("0x", PAD_X - 4, p00.y + 3);
+      ctx.textAlign = "left";
+      return;
     }
 
     ctx.beginPath();
@@ -1045,8 +1545,10 @@
 
     ctx.fillStyle = colors.muted;
     ctx.font = "9.5px Poppins, Segoe UI, sans-serif";
-    ctx.fillText(maxSpd.toFixed(1) + "x", 3, PAD_TOP + 6);
-    ctx.fillText("0x", 10, p00.y + 3);
+    ctx.textAlign = "right";
+    ctx.fillText(maxSpd.toFixed(1) + "x", PAD_X - 4, PAD_TOP + 6);
+    ctx.fillText("0x", PAD_X - 4, p00.y + 3);
+    ctx.textAlign = "left";
   }
 
   function drawHandle(ctx, x, y, r, fill, stroke, isSelected) {
@@ -1097,7 +1599,73 @@
       state.dragStartSnapshot = captureCurveSnapshot();
       state.marquee = null;
 
-      if (state.mode === "speed") {
+      if (state.mode === "dual") {
+        if (state.curve.type !== "bezier") {
+          state.curve = { type: "bezier", x1: 0.42, y1: 0, x2: 0.58, y2: 1 };
+        }
+        var dPanes = getDualPaneGeoms(geom);
+        if (pos.y <= dPanes.mid) {
+          var dbBounds = getValueYBounds();
+          var dh1 = toPanePx(state.curve.x1, state.curve.y1, dPanes.top, dbBounds);
+          var dh2 = toPanePx(state.curve.x2, state.curve.y2, dPanes.top, dbBounds);
+          var dHit1 = hitDist(pos.x, pos.y, dh1.x, dh1.y) <= 14;
+          var dHit2 = hitDist(pos.x, pos.y, dh2.x, dh2.y) <= 14;
+          var dbv0 = fromPanePx(pos.x, pos.y, dPanes.top, dbBounds);
+          if (dHit1 || dHit2) {
+            if (evt.shiftKey) {
+              if (dHit1) state.selectedHandles.p1 = !state.selectedHandles.p1;
+              else state.selectedHandles.p2 = !state.selectedHandles.p2;
+              syncGraphToolbarUI(); drawGraph(); return;
+            }
+            if (bothHandlesSelected()) {
+              state.drag = {
+                kind: "bez-both",
+                lead: dHit1 ? "p1" : "p2",
+                startCurve: { x1: state.curve.x1, y1: state.curve.y1, x2: state.curve.x2, y2: state.curve.y2 },
+                startVal: dbv0,
+                bounds: dbBounds,
+                pane: dPanes.top
+              };
+            } else {
+              state.selectedHandles = { p1: dHit1, p2: dHit2 };
+              state.drag = { kind: dHit1 ? "bez-1" : "bez-2", bounds: dbBounds, pane: dPanes.top };
+              syncGraphToolbarUI(); drawGraph();
+            }
+          } else {
+            state.marquee = { x0: pos.x, y0: pos.y, x1: pos.x, y1: pos.y, bounds: dbBounds, paneKind: "top", pane: dPanes.top };
+            if (!evt.shiftKey) { state.selectedHandles = { p1: false, p2: false }; syncGraphToolbarUI(); }
+            drawGraph();
+          }
+        } else {
+          var dSp = curveEngine.sampleSpeedCurve(state.curve, 64);
+          var dMaxSpd = Math.max(2.0, dSp.maxSpeed * 1.15);
+          var dsBounds = { minY: 0, maxY: dMaxSpd };
+          var dSh = curveEngine.bezierToSpeedHandles(state.curve.x1, state.curve.y1, state.curve.x2, state.curve.y2);
+          var dOutPt = toPanePx(dSh.outInfluence, clamp(Math.abs(dSh.outSlope), 0, dMaxSpd), dPanes.bot, dsBounds);
+          var dInPt = toPanePx(1 - dSh.inInfluence, clamp(Math.abs(dSh.inSlope), 0, dMaxSpd), dPanes.bot, dsBounds);
+          var dHitOut = hitDist(pos.x, pos.y, dOutPt.x, dOutPt.y) <= 14;
+          var dHitIn = hitDist(pos.x, pos.y, dInPt.x, dInPt.y) <= 14;
+          var dsv0 = fromPanePx(pos.x, pos.y, dPanes.bot, dsBounds);
+          if (dHitOut || dHitIn) {
+            if (evt.shiftKey) {
+              if (dHitOut) state.selectedHandles.p1 = !state.selectedHandles.p1;
+              else state.selectedHandles.p2 = !state.selectedHandles.p2;
+              syncGraphToolbarUI(); drawGraph(); return;
+            }
+            if (bothHandlesSelected()) {
+              state.drag = { kind: "speed-both", lead: dHitOut ? "out" : "in", startSh: Object.assign({}, dSh), startT: dsv0.t, startY: dsv0.y, maxSpd: dMaxSpd, pane: dPanes.bot };
+            } else {
+              state.selectedHandles = { p1: dHitOut, p2: dHitIn };
+              state.drag = { kind: dHitOut ? "speed-out" : "speed-in", maxSpd: dMaxSpd, pane: dPanes.bot };
+              syncGraphToolbarUI(); drawGraph();
+            }
+          } else {
+            state.marquee = { x0: pos.x, y0: pos.y, x1: pos.x, y1: pos.y, maxSpd: dMaxSpd, paneKind: "bot", pane: dPanes.bot };
+            if (!evt.shiftKey) { state.selectedHandles = { p1: false, p2: false }; syncGraphToolbarUI(); }
+            drawGraph();
+          }
+        }
+      } else if (state.mode === "speed") {
         if (state.curve.type !== "bezier") {
           state.curve = { type: "bezier", x1: 0.42, y1: 0, x2: 0.58, y2: 1 };
         }
@@ -1223,16 +1791,24 @@
         function insideBox(pt) {
           return pt.x >= minX && pt.x <= maxX && pt.y >= minY && pt.y <= maxY;
         }
-        if (state.mode === "speed" && state.curve.type === "bezier") {
+        if ((state.mode === "speed" || state.marquee.paneKind === "bot") && state.curve.type === "bezier") {
           var sBoundsM = { minY: 0, maxY: state.marquee.maxSpd || 2.0 };
           var shM = curveEngine.bezierToSpeedHandles(state.curve.x1, state.curve.y1, state.curve.x2, state.curve.y2);
-          var outM = toPx(shM.outInfluence, clamp(Math.abs(shM.outSlope), 0, sBoundsM.maxY), geom, sBoundsM);
-          var inM = toPx(1 - shM.inInfluence, clamp(Math.abs(shM.inSlope), 0, sBoundsM.maxY), geom, sBoundsM);
+          var outM = state.marquee.pane
+            ? toPanePx(shM.outInfluence, clamp(Math.abs(shM.outSlope), 0, sBoundsM.maxY), state.marquee.pane, sBoundsM)
+            : toPx(shM.outInfluence, clamp(Math.abs(shM.outSlope), 0, sBoundsM.maxY), geom, sBoundsM);
+          var inM = state.marquee.pane
+            ? toPanePx(1 - shM.inInfluence, clamp(Math.abs(shM.inSlope), 0, sBoundsM.maxY), state.marquee.pane, sBoundsM)
+            : toPx(1 - shM.inInfluence, clamp(Math.abs(shM.inSlope), 0, sBoundsM.maxY), geom, sBoundsM);
           state.selectedHandles = { p1: insideBox(outM), p2: insideBox(inM) };
         } else if (state.curve.type === "bezier") {
           var bBoundsM = state.marquee.bounds || getValueYBounds();
-          var h1M = toPx(state.curve.x1, state.curve.y1, geom, bBoundsM);
-          var h2M = toPx(state.curve.x2, state.curve.y2, geom, bBoundsM);
+          var h1M = state.marquee.pane
+            ? toPanePx(state.curve.x1, state.curve.y1, state.marquee.pane, bBoundsM)
+            : toPx(state.curve.x1, state.curve.y1, geom, bBoundsM);
+          var h2M = state.marquee.pane
+            ? toPanePx(state.curve.x2, state.curve.y2, state.marquee.pane, bBoundsM)
+            : toPx(state.curve.x2, state.curve.y2, geom, bBoundsM);
           state.selectedHandles = { p1: insideBox(h1M), p2: insideBox(h2M) };
         }
         syncGraphToolbarUI();
@@ -1245,7 +1821,9 @@
       function maybeSnap(v) { return snap > 0 ? Math.round(v / snap) * snap : v; }
 
       if (state.drag.kind === "bez-1" || state.drag.kind === "bez-2") {
-        var val = fromPx(pos.x, pos.y, geom, state.drag.bounds);
+        var val = state.drag.pane
+          ? fromPanePx(pos.x, pos.y, state.drag.pane, state.drag.bounds)
+          : fromPx(pos.x, pos.y, geom, state.drag.bounds);
         var nx = round4(clamp(maybeSnap(val.t), 0, 1));
         var ny = round4(applyYClamp(maybeSnap(val.y)));
         if (state.drag.kind === "bez-1") {
@@ -1256,7 +1834,9 @@
           state.curve.y2 = ny;
         }
       } else if (state.drag.kind === "bez-both") {
-        var curVal = fromPx(pos.x, pos.y, geom, state.drag.bounds);
+        var curVal = state.drag.pane
+          ? fromPanePx(pos.x, pos.y, state.drag.pane, state.drag.bounds)
+          : fromPx(pos.x, pos.y, geom, state.drag.bounds);
         var dx = curVal.t - state.drag.startVal.t;
         var dy = curVal.y - state.drag.startVal.y;
         var sc = state.drag.startCurve;
@@ -1273,7 +1853,9 @@
         }
       } else if (state.drag.kind === "speed-out" || state.drag.kind === "speed-in") {
         var sBounds = { minY: 0, maxY: state.drag.maxSpd };
-        var sv = fromPx(pos.x, pos.y, geom, sBounds);
+        var sv = state.drag.pane
+          ? fromPanePx(pos.x, pos.y, state.drag.pane, sBounds)
+          : fromPx(pos.x, pos.y, geom, sBounds);
         var curSh = curveEngine.bezierToSpeedHandles(state.curve.x1, state.curve.y1, state.curve.x2, state.curve.y2);
         if (state.drag.kind === "speed-out") {
           curSh.outInfluence = clamp(maybeSnap(sv.t), 0.05, 0.99);
@@ -1285,7 +1867,9 @@
         state.curve = curveEngine.speedHandlesToBezier(curSh.outInfluence, curSh.outSlope, curSh.inInfluence, curSh.inSlope);
       } else if (state.drag.kind === "speed-both") {
         var sbBoth = { minY: 0, maxY: state.drag.maxSpd };
-        var svB = fromPx(pos.x, pos.y, geom, sbBoth);
+        var svB = state.drag.pane
+          ? fromPanePx(pos.x, pos.y, state.drag.pane, sbBoth)
+          : fromPx(pos.x, pos.y, geom, sbBoth);
         var dT = svB.t - state.drag.startT;
         var dY = svB.y - state.drag.startY;
         var dInf = state.drag.lead === "out" ? dT : -dT;
@@ -1323,6 +1907,7 @@
           }
         }
       }
+      exitNativeHoldIfNeeded(state.curve.type === "multipoint");
       state.activePresetMeta = null;
       syncParamInputsFromCurve();
       drawGraph();
@@ -1373,6 +1958,7 @@
       });
       var valid = curveEngine.validateCurve(state.curve);
       if (valid.ok) state.curve = valid.value;
+      exitNativeHoldIfNeeded(true);
       renderParamControls();
       drawGraph();
       triggerPreviewBurst();
@@ -1394,6 +1980,7 @@
         if (hitDist(pos.x, pos.y, ap.x, ap.y) <= 14) {
           pushHistorySnapshot(captureCurveSnapshot());
           pts.splice(i, 1);
+          exitNativeHoldIfNeeded(true);
           renderParamControls();
           drawGraph();
           setStatus("Ponto removido.", "ok");
@@ -1412,7 +1999,7 @@
     Array.prototype.forEach.call(document.querySelectorAll(".aq-mode-btn"), function (b) {
       b.classList.toggle("is-active", b.getAttribute("data-mode") === mode);
     });
-    if (mode === "bezier" || mode === "speed") {
+    if (mode === "dual" || mode === "bezier" || mode === "speed") {
       if (state.curve.type !== "bezier") {
         state.curve = { type: "bezier", x1: 0.42, y1: 0, x2: 0.58, y2: 1 };
       }
@@ -1433,9 +2020,11 @@
         state.curve = { type: "elastic", direction: "out", amplitude: 1.0, period: 0.3 };
       }
     }
+    exitNativeHoldIfNeeded(isComplexCurveType(mode));
     renderParamControls();
     drawGraph();
     syncGraphToolbarUI();
+    updatePrfpsetCurveWarning();
     triggerPreviewBurst();
   }
 
@@ -1445,10 +2034,16 @@
     if (!skipHistory && JSON.stringify(checked.value) !== JSON.stringify(state.curve)) {
       pushHistorySnapshot(captureCurveSnapshot());
     }
+    var isPassiveSync = Boolean(silentBurst && skipHistory);
+    if (!isPassiveSync) {
+      exitNativeHoldIfNeeded(isComplexCurveType(checked.value.type));
+    }
     state.curve = JSON.parse(JSON.stringify(checked.value));
     state.activePresetMeta = presetMeta || null;
     if (state.curve.type === "linear") {
-      state.mode = "bezier";
+      state.mode = (state.mode === "dual" || state.mode === "speed") ? state.mode : "bezier";
+    } else if (state.curve.type === "bezier") {
+      state.mode = (state.mode === "dual" || state.mode === "speed") ? state.mode : "bezier";
     } else {
       state.mode = state.curve.type;
     }
@@ -1458,6 +2053,7 @@
     renderParamControls();
     drawGraph();
     syncGraphToolbarUI();
+    updatePrfpsetCurveWarning();
     if (!silentBurst) triggerPreviewBurst();
   }
 
@@ -1502,6 +2098,7 @@
             nextInPct / 100,
             nextInSlp
           );
+          exitNativeHoldIfNeeded(false);
           state.activePresetMeta = null;
           drawGraph();
           triggerPreviewBurst();
@@ -1557,6 +2154,7 @@
           });
           if (v.ok) {
             state.curve = v.value;
+            exitNativeHoldIfNeeded(false);
             state.activePresetMeta = null;
             drawGraph();
             triggerPreviewBurst();
@@ -1593,6 +2191,7 @@
             inX: round4(midX - bestGap * 0.16), inY: midY,
             outX: round4(midX + bestGap * 0.16), outY: midY
           });
+          exitNativeHoldIfNeeded(true);
           renderParamControls();
           drawGraph();
           triggerPreviewBurst();
@@ -1603,6 +2202,7 @@
         resetBtn.addEventListener("click", function () {
           pushHistorySnapshot(captureCurveSnapshot());
           state.curve = { type: "multipoint", points: curveEngine.defaultMultipoint() };
+          exitNativeHoldIfNeeded(true);
           renderParamControls();
           drawGraph();
           triggerPreviewBurst();
@@ -1621,17 +2221,21 @@
     if (state.curve.type === "back") {
       box.innerHTML =
         "<div class=\"aq-grid-2\">" + dirSelectHtml +
-        "<label class=\"aq-field\">Overshoot (<span id=\"lbl-back-s\">" + state.curve.overshoot.toFixed(2) + "</span>)" +
-        "<div class=\"aq-slider-row\"><input id=\"p-back-s\" type=\"range\" min=\"0.2\" max=\"5\" step=\"0.05\" value=\"" + state.curve.overshoot + "\"/></div></label></div>";
+        "<label class=\"aq-field\">" +
+        "<span class=\"aq-field-head\"><span class=\"aq-field-title\">Overshoot</span><span class=\"aq-field-val\" id=\"lbl-back-s\">" + state.curve.overshoot.toFixed(2) + "</span></span>" +
+        "<div class=\"aq-slider-row\"><input id=\"p-back-s\" class=\"aq-range\" type=\"range\" min=\"0.2\" max=\"5\" step=\"0.05\" value=\"" + state.curve.overshoot + "\"/></div></label></div>";
+      var elBackS = document.getElementById("p-back-s");
+      syncRangeFill(elBackS);
       document.getElementById("p-dir").addEventListener("change", function (e) {
         pushHistorySnapshot(captureCurveSnapshot());
-        state.curve.direction = e.target.value; state.activePresetMeta = null; drawGraph(); triggerPreviewBurst();
+        state.curve.direction = e.target.value; exitNativeHoldIfNeeded(true); state.activePresetMeta = null; drawGraph(); triggerPreviewBurst();
       });
-      document.getElementById("p-back-s").addEventListener("input", function (e) {
+      elBackS.addEventListener("input", function (e) {
         recordBurstEditHistory();
         state.curve.overshoot = parseFloat(e.target.value);
         document.getElementById("lbl-back-s").textContent = state.curve.overshoot.toFixed(2);
-        state.activePresetMeta = null; drawGraph(); triggerPreviewBurst();
+        syncRangeFill(elBackS);
+        exitNativeHoldIfNeeded(true); state.activePresetMeta = null; drawGraph(); triggerPreviewBurst();
       });
       return;
     }
@@ -1639,25 +2243,33 @@
     if (state.curve.type === "bounce") {
       box.innerHTML =
         "<div class=\"aq-controls-grid-3\">" + dirSelectHtml +
-        "<label class=\"aq-field\">Quiques (<span id=\"lbl-bnc-n\">" + state.curve.bounces + "</span>)" +
-        "<input id=\"p-bnc-n\" type=\"range\" min=\"1\" max=\"7\" step=\"1\" value=\"" + state.curve.bounces + "\"/></label>" +
-        "<label class=\"aq-field\">Decaimento (<span id=\"lbl-bnc-d\">" + state.curve.decay.toFixed(2) + "</span>)" +
-        "<input id=\"p-bnc-d\" type=\"range\" min=\"0.15\" max=\"0.85\" step=\"0.05\" value=\"" + state.curve.decay + "\"/></label></div>";
+        "<label class=\"aq-field\">" +
+        "<span class=\"aq-field-head\"><span class=\"aq-field-title\">Quiques</span><span class=\"aq-field-val\" id=\"lbl-bnc-n\">" + state.curve.bounces + "</span></span>" +
+        "<div class=\"aq-slider-row\"><input id=\"p-bnc-n\" class=\"aq-range\" type=\"range\" min=\"1\" max=\"7\" step=\"1\" value=\"" + state.curve.bounces + "\"/></div></label>" +
+        "<label class=\"aq-field\">" +
+        "<span class=\"aq-field-head\"><span class=\"aq-field-title\">Decaimento</span><span class=\"aq-field-val\" id=\"lbl-bnc-d\">" + state.curve.decay.toFixed(2) + "</span></span>" +
+        "<div class=\"aq-slider-row\"><input id=\"p-bnc-d\" class=\"aq-range\" type=\"range\" min=\"0.15\" max=\"0.85\" step=\"0.05\" value=\"" + state.curve.decay + "\"/></div></label></div>";
+      var elBncN = document.getElementById("p-bnc-n");
+      var elBncD = document.getElementById("p-bnc-d");
+      syncRangeFill(elBncN);
+      syncRangeFill(elBncD);
       document.getElementById("p-dir").addEventListener("change", function (e) {
         pushHistorySnapshot(captureCurveSnapshot());
-        state.curve.direction = e.target.value; state.activePresetMeta = null; drawGraph(); triggerPreviewBurst();
+        state.curve.direction = e.target.value; exitNativeHoldIfNeeded(true); state.activePresetMeta = null; drawGraph(); triggerPreviewBurst();
       });
-      document.getElementById("p-bnc-n").addEventListener("input", function (e) {
+      elBncN.addEventListener("input", function (e) {
         recordBurstEditHistory();
         state.curve.bounces = parseInt(e.target.value, 10);
         document.getElementById("lbl-bnc-n").textContent = String(state.curve.bounces);
-        state.activePresetMeta = null; drawGraph(); triggerPreviewBurst();
+        syncRangeFill(elBncN);
+        exitNativeHoldIfNeeded(true); state.activePresetMeta = null; drawGraph(); triggerPreviewBurst();
       });
-      document.getElementById("p-bnc-d").addEventListener("input", function (e) {
+      elBncD.addEventListener("input", function (e) {
         recordBurstEditHistory();
         state.curve.decay = parseFloat(e.target.value);
         document.getElementById("lbl-bnc-d").textContent = state.curve.decay.toFixed(2);
-        state.activePresetMeta = null; drawGraph(); triggerPreviewBurst();
+        syncRangeFill(elBncD);
+        exitNativeHoldIfNeeded(true); state.activePresetMeta = null; drawGraph(); triggerPreviewBurst();
       });
       return;
     }
@@ -1665,25 +2277,33 @@
     if (state.curve.type === "elastic") {
       box.innerHTML =
         "<div class=\"aq-controls-grid-3\">" + dirSelectHtml +
-        "<label class=\"aq-field\">Amplitude (<span id=\"lbl-el-a\">" + state.curve.amplitude.toFixed(2) + "</span>)" +
-        "<input id=\"p-el-a\" type=\"range\" min=\"0.8\" max=\"2.5\" step=\"0.05\" value=\"" + state.curve.amplitude + "\"/></label>" +
-        "<label class=\"aq-field\">Período (<span id=\"lbl-el-p\">" + state.curve.period.toFixed(2) + "</span>)" +
-        "<input id=\"p-el-p\" type=\"range\" min=\"0.1\" max=\"1.0\" step=\"0.05\" value=\"" + state.curve.period + "\"/></label></div>";
+        "<label class=\"aq-field\">" +
+        "<span class=\"aq-field-head\"><span class=\"aq-field-title\">Amplitude</span><span class=\"aq-field-val\" id=\"lbl-el-a\">" + state.curve.amplitude.toFixed(2) + "</span></span>" +
+        "<div class=\"aq-slider-row\"><input id=\"p-el-a\" class=\"aq-range\" type=\"range\" min=\"0\" max=\"2.5\" step=\"0.05\" value=\"" + state.curve.amplitude + "\"/></div></label>" +
+        "<label class=\"aq-field\">" +
+        "<span class=\"aq-field-head\"><span class=\"aq-field-title\">Período</span><span class=\"aq-field-val\" id=\"lbl-el-p\">" + state.curve.period.toFixed(2) + "</span></span>" +
+        "<div class=\"aq-slider-row\"><input id=\"p-el-p\" class=\"aq-range\" type=\"range\" min=\"0.1\" max=\"1.0\" step=\"0.05\" value=\"" + state.curve.period + "\"/></div></label></div>";
+      var elA = document.getElementById("p-el-a");
+      var elP = document.getElementById("p-el-p");
+      syncRangeFill(elA);
+      syncRangeFill(elP);
       document.getElementById("p-dir").addEventListener("change", function (e) {
         pushHistorySnapshot(captureCurveSnapshot());
-        state.curve.direction = e.target.value; state.activePresetMeta = null; drawGraph(); triggerPreviewBurst();
+        state.curve.direction = e.target.value; exitNativeHoldIfNeeded(true); state.activePresetMeta = null; drawGraph(); triggerPreviewBurst();
       });
-      document.getElementById("p-el-a").addEventListener("input", function (e) {
+      elA.addEventListener("input", function (e) {
         recordBurstEditHistory();
         state.curve.amplitude = parseFloat(e.target.value);
         document.getElementById("lbl-el-a").textContent = state.curve.amplitude.toFixed(2);
-        state.activePresetMeta = null; drawGraph(); triggerPreviewBurst();
+        syncRangeFill(elA);
+        exitNativeHoldIfNeeded(true); state.activePresetMeta = null; drawGraph(); triggerPreviewBurst();
       });
-      document.getElementById("p-el-p").addEventListener("input", function (e) {
+      elP.addEventListener("input", function (e) {
         recordBurstEditHistory();
         state.curve.period = parseFloat(e.target.value);
         document.getElementById("lbl-el-p").textContent = state.curve.period.toFixed(2);
-        state.activePresetMeta = null; drawGraph(); triggerPreviewBurst();
+        syncRangeFill(elP);
+        exitNativeHoldIfNeeded(true); state.activePresetMeta = null; drawGraph(); triggerPreviewBurst();
       });
     }
   }
@@ -1811,21 +2431,35 @@
           var matched = null;
           for (var s = 0; s < saved.length; s++) {
             var sv = saved[s];
-            if (Math.abs(kA.timeSec - sv.startSec) <= tol) {
+            var startTickExact = Boolean(sv.startTicks && kA.ticks && String(kA.ticks) === String(sv.startTicks));
+            if (startTickExact || Math.abs(kA.timeSec - sv.startSec) <= tol) {
+              var bestEndIdx = -1;
+              var bestEndDiff = tol;
               for (var j = i + 1; j < keys.length; j++) {
-                if (Math.abs(keys[j].timeSec - sv.endSec) <= tol) {
-                  matched = { saved: sv, endIdx: j };
+                if (sv.endTicks && keys[j].ticks && String(keys[j].ticks) === String(sv.endTicks)) {
+                  bestEndIdx = j;
+                  bestEndDiff = 0;
                   break;
                 }
+                var endDiff = Math.abs(keys[j].timeSec - sv.endSec);
+                if (endDiff <= bestEndDiff) {
+                  bestEndDiff = endDiff;
+                  bestEndIdx = j;
+                }
               }
-              if (matched) break;
+              if (bestEndIdx !== -1) {
+                matched = { saved: sv, endIdx: bestEndIdx };
+                break;
+              }
             }
           }
           var spanObj;
           if (matched) {
+            var kEndMatched = keys[matched.endIdx];
             var sliceKeys = keys.slice(i, matched.endIdx + 1);
+            // ALWAYS read live anchor timestamps and values from Premiere Pro (never stale cached startValue/endValue)
             spanObj = {
-              id: clip.clipUid + "|" + prop.compIndex + "|" + prop.propIndex + "|" + matched.saved.startTicks + "|" + matched.saved.endTicks,
+              id: clip.clipUid + "|" + prop.compIndex + "|" + prop.propIndex + "|" + kA.ticks + "|" + kEndMatched.ticks,
               clipUid: clip.clipUid,
               clipName: clip.name,
               clipInSec: clip.inPointSec,
@@ -1837,21 +2471,22 @@
               propIndex: prop.propIndex,
               propDisplayName: prop.propDisplayName,
               propLabel: prop.propLabel,
-              startSec: matched.saved.startSec,
-              endSec: matched.saved.endSec,
-              startTicks: matched.saved.startTicks,
-              endTicks: matched.saved.endTicks,
-              startRelSec: Math.max(0, matched.saved.startSec - clip.inPointSec),
-              endRelSec: Math.min(clip.durationSec, matched.saved.endSec - clip.inPointSec),
-              startValue: matched.saved.startValue,
-              endValue: matched.saved.endValue,
+              startSec: kA.timeSec,
+              endSec: kEndMatched.timeSec,
+              startTicks: kA.ticks,
+              endTicks: kEndMatched.ticks,
+              startRelSec: Math.max(0, kA.relSec),
+              endRelSec: Math.min(clip.durationSec, kEndMatched.relSec),
+              startValue: kA.value,
+              endValue: kEndMatched.value,
               isBaked: true,
               externalBaked: false,
               bakedCurve: matched.saved.curve,
+              prevBakedRecord: matched.saved,
               badge: matched.saved.presetName || curveEngine.describeCurve(matched.saved.curve),
               rawGhost: curveEngine.normalizeRawKeyframesToCurvePoints(sliceKeys),
-              absStartSec: clip.startSec + Math.max(0, matched.saved.startSec - clip.inPointSec),
-              absEndSec: clip.startSec + Math.max(0, matched.saved.endSec - clip.inPointSec)
+              absStartSec: clip.startSec + Math.max(0, kA.relSec),
+              absEndSec: clip.startSec + Math.max(0, kEndMatched.relSec)
             };
             usedEndIdx = matched.endIdx;
             i = matched.endIdx - 1;
@@ -2069,6 +2704,16 @@
     updateActiveSpanPill();
   }
 
+  function clipsSignature() {
+    return state.clips.map(function (c) { return c.clipUid; }).join("|");
+  }
+
+  /** Resultado de aplicar ou desfazer: fica na tela mesmo com a seleção sendo relida logo depois. */
+  function setResultStatus(msg, kind) {
+    setStatus(msg, kind);
+    state.resultHold = { clips: clipsSignature(), until: Date.now() + 12000 };
+  }
+
   function refreshSelection(fromLiveSync) {
     return evalHost("inspectSelectedClips").then(function (res) {
       if (!res || !res.ok || !res.data) {
@@ -2090,19 +2735,23 @@
       if (seqInfo) {
         seqInfo.textContent = (state.seq.sequenceName || "Sem sequência") + " · " + state.seq.fps + " fps";
       }
+      var prevActive = getActiveSpan();
+      var prevActiveId = prevActive ? prevActive.id : "";
       state.clips = res.data.clips || [];
       rebuildLogicalSpans(state.clips);
       renderMiniTimeline();
       updateSpanCacheLabel();
 
-      // Live-sync graph when switching onto an already-eased span
+      // Only auto-load baked curve when switching to a DIFFERENT span (never wipe unsaved curve edits on value changes)
       var activeSp = getActiveSpan();
-      if (fromLiveSync && activeSp && activeSp.isBaked && activeSp.bakedCurve) {
+      if (fromLiveSync && activeSp && activeSp.id !== prevActiveId && activeSp.isBaked && activeSp.bakedCurve) {
         loadCurveIntoEditor(activeSp.bakedCurve, { name: activeSp.badge }, true, true);
       } else {
         drawGraph();
       }
 
+      if (state.resultHold && Date.now() < state.resultHold.until && state.resultHold.clips === clipsSignature()) return;
+      state.resultHold = null;
       if (state.seq.skippedTimeRemapping) {
         setStatus("Seleção atualizada. Aviso: Time Remapping foi ignorado na v1.0.", "warn");
       } else if (state.spans.length > 0) {
@@ -2155,10 +2804,33 @@
     var sel = document.getElementById("sel-apply-mode");
     var raw = sel ? sel.value : "smart_bake:1frame";
     var parts = raw.split(":");
+    var mode = parts[0] || "smart_bake";
+    if (
+      mode !== "native_exact" &&
+      mode !== "native_bezier" &&
+      mode !== "native_ease_out" &&
+      mode !== "native_ease_in" &&
+      mode !== "native_hold"
+    ) {
+      mode = "smart_bake";
+    }
     return {
-      applyMode: parts[0] === "native_bezier" ? "native_bezier" : "smart_bake",
+      applyMode: mode,
       density: parts[1] || "1frame"
     };
+  }
+
+  function findPrevBakedRecord(sp) {
+    if (sp && sp.prevBakedRecord) return sp.prevBakedRecord;
+    if (!STORE || !sp) return null;
+    var list = STORE.findBakedSpansForProperty(sp.clipUid, sp.compMatchName, sp.propDisplayName) || [];
+    for (var i = 0; i < list.length; i++) {
+      var sv = list[i];
+      if (Math.abs(Number(sv.startSec) - Number(sp.startSec)) <= 0.06 && Math.abs(Number(sv.endSec) - Number(sp.endSec)) <= 0.06) {
+        return sv;
+      }
+    }
+    return null;
   }
 
   function applyCurveToSelectedSpans(curveToApply, metaOverride, forceMode) {
@@ -2168,117 +2840,218 @@
     }
     if (selected.length === 0) {
       setStatus("Selecione pelo menos um trecho na Mini-Timeline.", "warn");
-      return;
+      return Promise.resolve();
     }
     var md = getSelectedModeAndDensity();
     var mode = forceMode || md.applyMode;
+    var firstWarning = null;
+    var exactCurve = null;
+    if (mode === "native_exact") {
+      if (state.applying) return Promise.resolve(); // clique duplo
+      exactCurve = curveEngine.toNativeBezier(curveToApply);
+      if (!exactCurve) {
+        mode = "smart_bake";
+        firstWarning = "'" + (curveToApply && curveToApply.type) + "' não cabe em 2 keyframes: aplicada com keyframes a cada frame.";
+      }
+    }
+    if (
+      (mode === "native_bezier" || mode === "native_ease_out" || mode === "native_ease_in") &&
+      curveToApply && isComplexCurveType(curveToApply.type)
+    ) {
+      mode = "smart_bake";
+      firstWarning = "Curvas '" + curveToApply.type + "' exigem baking: aplicado em Curva (" + md.density + ").";
+    }
     if (mode === "unbake" && typeof curveEngine.mergeContiguousSpansForUnbake === "function") {
       selected = curveEngine.mergeContiguousSpansForUnbake(selected);
     }
-    var fps = state.seq.fps || 30;
-    var timebaseTicks = Number(state.seq.timebase) || Math.round(curveEngine.TICKS_PER_SEC / fps);
-    var operations = [];
-    var records = [];
-    var firstWarning = null;
 
-    for (var s = 0; s < selected.length; s++) {
-      var sp = selected[s];
-      if (mode === "unbake" || mode === "native_bezier") {
-        operations.push({
-          clipUid: sp.clipUid,
-          compIndex: sp.compIndex,
-          compMatchName: sp.compMatchName,
-          compDisplayName: sp.compDisplayName,
-          propIndex: sp.propIndex,
-          propDisplayName: sp.propDisplayName,
-          startSec: sp.startSec,
-          endSec: sp.endSec,
-          startTicks: sp.startTicks,
-          endTicks: sp.endTicks,
-          startValue: sp.startValue,
-          endValue: sp.endValue,
-          mode: mode
-        });
-        records.push({ unbake: true, span: sp });
-      } else {
-        var baked = curveEngine.bakeSpanKeyframes(sp, curveToApply, {
-          fps: fps,
-          timebaseTicks: timebaseTicks,
-          density: md.density,
-          maxKeys: state.config.maxKeysPerSpan || 600
-        });
-        if (!baked.ok) {
-          setStatus("Trecho ignorado: " + baked.error, "warn");
-          continue;
-        }
-        if (baked.warning && !firstWarning) firstWarning = baked.warning;
-        operations.push({
-          clipUid: sp.clipUid,
-          compIndex: sp.compIndex,
-          compMatchName: sp.compMatchName,
-          compDisplayName: sp.compDisplayName,
-          propIndex: sp.propIndex,
-          propDisplayName: sp.propDisplayName,
-          startSec: sp.startSec,
-          endSec: sp.endSec,
-          startTicks: sp.startTicks,
-          endTicks: sp.endTicks,
-          startValue: sp.startValue,
-          endValue: sp.endValue,
-          mode: "smart_bake",
-          keys: baked.keys
-        });
-        records.push({ unbake: false, span: sp, baked: baked });
-      }
-    }
+    var anchorTargets = selected.map(function (sp) {
+      return {
+        id: sp.id,
+        clipUid: sp.clipUid,
+        compIndex: sp.compIndex,
+        compMatchName: sp.compMatchName,
+        compDisplayName: sp.compDisplayName,
+        propIndex: sp.propIndex,
+        propDisplayName: sp.propDisplayName,
+        startSec: sp.startSec,
+        endSec: sp.endSec,
+        startTicks: sp.startTicks,
+        endTicks: sp.endTicks
+      };
+    });
 
-    if (operations.length === 0) return;
     state.applying = true;
-    evalHost("applyBakedSpans", { operations: operations }).then(function (res) {
-      state.applying = false;
-      if (!res || !res.ok) {
-        setStatus((res && res.error) || "Erro ao aplicar curva no Premiere.", "err");
+    return evalHost("readLiveAnchorValues", { targets: anchorTargets }).then(function (liveRes) {
+      var liveAnchors = (liveRes && liveRes.ok && liveRes.data && liveRes.data.anchors) ? liveRes.data.anchors : {};
+      var fps = state.seq.fps || 30;
+      var timebaseTicks = Number(state.seq.timebase) || Math.round(curveEngine.TICKS_PER_SEC / fps);
+      var operations = [];
+      var records = [];
+      var isNativeMode = (
+        mode === "native_exact" ||
+        mode === "native_bezier" ||
+        mode === "native_ease_out" ||
+        mode === "native_ease_in" ||
+        mode === "native_hold"
+      );
+      var nativeVariant = mode === "native_hold"
+        ? "hold"
+        : (mode === "native_ease_in" ? "ease_in" : (mode === "native_ease_out" ? "ease_out" : "bezier"));
+
+      for (var s = 0; s < selected.length; s++) {
+        var sp = selected[s];
+        var fresh = liveAnchors[sp.id];
+        if (fresh) {
+          sp.startSec = fresh.startSec;
+          sp.endSec = fresh.endSec;
+          sp.startTicks = fresh.startTicks;
+          sp.endTicks = fresh.endTicks;
+          sp.startValue = fresh.startValue;
+          sp.endValue = fresh.endValue;
+        }
+        var prevRec = findPrevBakedRecord(sp);
+        if (mode === "unbake" || isNativeMode) {
+          operations.push({
+            clipUid: sp.clipUid,
+            compIndex: sp.compIndex,
+            compMatchName: sp.compMatchName,
+            compDisplayName: sp.compDisplayName,
+            propIndex: sp.propIndex,
+            propDisplayName: sp.propDisplayName,
+            startSec: sp.startSec,
+            endSec: sp.endSec,
+            startTicks: sp.startTicks,
+            endTicks: sp.endTicks,
+            startValue: sp.startValue,
+            endValue: sp.endValue,
+            prevBakedRecord: prevRec,
+            mode: mode === "unbake" ? "unbake" : "native_interp",
+            nativeVariant: mode === "unbake" ? "linear" : nativeVariant,
+            curve: exactCurve || undefined
+          });
+          records.push({ unbake: true, span: sp });
+        } else {
+          var baked = curveEngine.bakeSpanKeyframes(sp, curveToApply, {
+            fps: fps,
+            timebaseTicks: timebaseTicks,
+            density: md.density,
+            maxKeys: state.config.maxKeysPerSpan || 600
+          });
+          if (!baked.ok) {
+            setStatus("Trecho ignorado: " + baked.error, "warn");
+            continue;
+          }
+          if (baked.warning && !firstWarning) firstWarning = baked.warning;
+          operations.push({
+            clipUid: sp.clipUid,
+            compIndex: sp.compIndex,
+            compMatchName: sp.compMatchName,
+            compDisplayName: sp.compDisplayName,
+            propIndex: sp.propIndex,
+            propDisplayName: sp.propDisplayName,
+            startSec: sp.startSec,
+            endSec: sp.endSec,
+            startTicks: sp.startTicks,
+            endTicks: sp.endTicks,
+            startValue: sp.startValue,
+            endValue: sp.endValue,
+            prevBakedRecord: prevRec,
+            mode: "smart_bake",
+            keys: baked.keys
+          });
+          records.push({ unbake: false, span: sp, baked: baked });
+        }
+      }
+
+      if (operations.length === 0) {
+        state.applying = false;
         return;
       }
+
       var meta = metaOverride || state.activePresetMeta;
-      if (STORE) {
-        for (var r = 0; r < records.length; r++) {
-          var rec = records[r];
-          if (rec.unbake) {
-            STORE.removeBakedSpan(
-              rec.span.clipUid,
-              rec.span.compMatchName,
-              rec.span.propDisplayName,
-              rec.span.startSec,
-              rec.span.endSec
-            );
-          } else {
-            STORE.recordBakedSpan({
-              clipUid: rec.span.clipUid,
-              compMatchName: rec.span.compMatchName,
-              propDisplayName: rec.span.propDisplayName,
-              startSec: rec.span.startSec,
-              endSec: rec.span.endSec,
-              startTicks: rec.span.startTicks,
-              endTicks: rec.span.endTicks,
-              startValue: rec.span.startValue,
-              endValue: rec.span.endValue,
-              curve: rec.baked.curve,
-              presetId: meta && meta.id ? meta.id : "",
-              presetName: meta && meta.name ? meta.name : curveEngine.describeCurve(rec.baked.curve),
-              density: md.density
-            });
+      var undoLabel = mode === "unbake"
+        ? "Limpar (Linear)"
+        : (isNativeMode && !exactCurve
+          ? ("Nativo 2kf (" + nativeVariant + ")")
+          : ((meta && meta.name) ? String(meta.name) : curveEngine.describeCurve(curveToApply)));
+
+      var sending = exactCurve
+        ? (NATIVE_EXACT ? NATIVE_EXACT.apply(operations, undoLabel) : Promise.resolve({ ok: false, error: "O Motor TTM não carregou no painel." }))
+        : evalHost("applyBakedSpans", { operations: operations, undoLabel: undoLabel });
+      return sending.then(function (res) {
+        state.applying = false;
+        if (!res || !res.ok) {
+          setStatus((res && res.error) || "Erro ao aplicar curva no Premiere.", "err");
+          return;
+        }
+        var applied = res.data || {};
+        if (STORE) {
+          for (var r = 0; r < records.length; r++) {
+            // Só registra o que o Premiere confirmou ter aplicado
+            if (Array.isArray(applied.appliedOps) && applied.appliedOps.indexOf(r) === -1) continue;
+            var rec = records[r];
+            if (rec.unbake) {
+              STORE.removeBakedSpan(
+                rec.span.clipUid,
+                rec.span.compMatchName,
+                rec.span.propDisplayName,
+                rec.span.startSec,
+                rec.span.endSec
+              );
+            } else {
+              STORE.recordBakedSpan({
+                clipUid: rec.span.clipUid,
+                compMatchName: rec.span.compMatchName,
+                propDisplayName: rec.span.propDisplayName,
+                startSec: rec.span.startSec,
+                endSec: rec.span.endSec,
+                startTicks: rec.span.startTicks,
+                endTicks: rec.span.endTicks,
+                startValue: rec.span.startValue,
+                endValue: rec.span.endValue,
+                curve: rec.baked.curve,
+                presetId: meta && meta.id ? meta.id : "",
+                presetName: meta && meta.name ? meta.name : curveEngine.describeCurve(rec.baked.curve),
+                density: md.density
+              });
+            }
           }
         }
-      }
-      var label = mode === "unbake"
-        ? "Limpo (Linear) em " + res.data.appliedSpans + " trecho(s)."
-        : (mode === "native_bezier"
-          ? "Bézier nativo aplicado em " + res.data.appliedSpans + " trecho(s)."
-          : "Aplicado em " + res.data.appliedSpans + " trecho(s) (" + res.data.writtenKeys + " keyframes).");
-      setStatus(firstWarning ? (label + " " + firstWarning) : label, firstWarning ? "warn" : "ok");
-      state.lastDigest = "";
-      refreshSelection(false);
+        if (res.data && res.data.undoCaptured && res.data.undoEntry) {
+          if (STORE && typeof STORE.pushUndoEntry === "function") {
+            STORE.pushUndoEntry(res.data.undoEntry);
+          }
+          dispatchCepEvent("com.totustuusmariae.hub.undo.armed", {
+            pluginId: PLUGIN_ID,
+            label: "Aquinas: " + undoLabel,
+            count: res.data.undoStackCount || 1
+          });
+        }
+        if (applied.appliedSpans === 0) {
+          setResultStatus((Array.isArray(applied.errors) && applied.errors[0]) || "Nenhum trecho recebeu a curva.", "err");
+          state.lastDigest = "";
+          return refreshSelection(false);
+        }
+        var label = mode === "unbake"
+          ? "Limpo (Linear) em " + res.data.appliedSpans + " trecho(s)."
+          : (exactCurve
+            ? "Curva nativa exata em " + res.data.appliedSpans + " trecho(s), sem keyframes extras." +
+              (applied.limited ? " O Premiere cortou a parte que passa do limite desta propriedade." : "")
+            : isNativeMode
+            ? "Nativo 2kf (" + nativeVariant + ") aplicado em " + res.data.appliedSpans + " trecho(s)."
+            : "Aplicado em " + res.data.appliedSpans + " trecho(s) (" + res.data.writtenKeys + " keyframes).");
+        if (applied.skipped > 0) {
+          label += " " + applied.skipped + " ignorado(s)" + (applied.errors && applied.errors[0] ? ": " + applied.errors[0] : ".");
+        }
+        setResultStatus(firstWarning ? (label + " " + firstWarning) : label, (firstWarning || applied.skipped > 0) ? "warn" : "ok");
+        state.lastDigest = "";
+        return refreshSelection(false);
+      });
+    }).catch(function (err) {
+      // Qualquer falha precisa liberar o botão Aplicar
+      state.applying = false;
+      setStatus("Erro ao aplicar curva: " + (err && err.message ? err.message : String(err)), "err");
     });
   }
 
@@ -2686,6 +3459,38 @@
   }
 
   // ---- Presets Library Grid ----
+  function generateQuickPresetName(curve) {
+    var base = "Minha Curva";
+    if (curve && curve.type === "bezier") {
+      var outP = Math.round(clamp(Number(curve.x1) || 0, 0, 1) * 100);
+      var inP = Math.round(clamp(1 - (Number(curve.x2) || 0), 0, 1) * 100);
+      base = "Bézier " + outP + "% / " + inP + "%";
+    } else if (curve && curve.type === "elastic") {
+      var ed = curve.direction === "in" ? "In" : (curve.direction === "inOut" ? "InOut" : "Out");
+      base = "Elastic " + ed + " (" + Number(curve.amplitude || 0).toFixed(2) + ")";
+    } else if (curve && curve.type === "bounce") {
+      var bd = curve.direction === "in" ? "In" : (curve.direction === "inOut" ? "InOut" : "Out");
+      base = "Bounce " + bd + " (" + (curve.bounces || 3) + "x)";
+    } else if (curve && curve.type === "back") {
+      var kd = curve.direction === "in" ? "In" : (curve.direction === "inOut" ? "InOut" : "Out");
+      base = "Back " + kd + " (" + Number(curve.overshoot || 1.7).toFixed(2) + ")";
+    } else if (curve && curve.type === "multipoint") {
+      base = "Multi-Ponto (" + ((curve.points && curve.points.length) || 3) + " pts)";
+    } else if (curve && curve.type === "linear") {
+      base = "Linear";
+    }
+    if (!STORE) return base;
+    var existing = STORE.listPresets().filter(function (p) { return !p.builtin; });
+    var namesMap = {};
+    for (var i = 0; i < existing.length; i++) {
+      namesMap[String(existing[i].name || "").toLowerCase()] = true;
+    }
+    if (!namesMap[base.toLowerCase()]) return base;
+    var n = 2;
+    while (namesMap[(base + " " + n).toLowerCase()] && n < 500) n++;
+    return (base + " " + n).slice(0, 64);
+  }
+
   function renderPresetsGrid() {
     var grid = document.getElementById("aq-presets-grid");
     if (!grid || !STORE) return;
@@ -2727,12 +3532,20 @@
           "<path d=\"" + svgPath + "\" fill=\"none\" stroke=\"" + escapeHtml(state.themeColors.accent) + "\" stroke-width=\"2\" stroke-linecap=\"round\"/>" +
           "</svg>" +
           "<div class=\"aq-preset-name\" title=\"" + escapeHtml(p.name) + "\">" + escapeHtml(p.name) + "</div>" +
+          (!p.builtin
+            ? "<div class=\"aq-preset-rename-row\" style=\"display:none\">" +
+              "<input type=\"text\" class=\"ttm-input aq-preset-rename-inp\" maxlength=\"64\" value=\"" + escapeHtml(p.name) + "\" />" +
+              "<button type=\"button\" class=\"aq-icon-btn js-rename-ok\" title=\"Salvar nome\"><svg class=\"aq-ico aq-ico-sm\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><polyline points=\"20 6 9 17 4 12\"/></svg></button>" +
+              "<button type=\"button\" class=\"aq-icon-btn js-rename-cancel\" title=\"Cancelar\">×</button>" +
+              "</div>"
+            : "") +
           "<div class=\"aq-preset-foot\">" +
           "<span class=\"aq-preset-cat\">" + escapeHtml(p.category) + "</span>" +
           "<div class=\"aq-row-tight\" style=\"gap:3px\">" +
           "<button type=\"button\" class=\"aq-icon-btn js-send-slot\" title=\"Enviar para o slot ativo\"><svg class=\"aq-ico aq-ico-sm\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\"><rect x=\"3\" y=\"5\" width=\"18\" height=\"14\" rx=\"2\"/><path d=\"M12 9v6M9 12h6\"/></svg></button>" +
           "<button type=\"button\" class=\"aq-icon-btn js-fav" + (p.favorite ? " is-fav" : "") + "\" title=\"Favoritar no Augustinus\">" + starSvg + "</button>" +
           "<button type=\"button\" class=\"aq-icon-btn js-apply\" title=\"Aplicar direto nos trechos selecionados\"><svg class=\"aq-ico aq-ico-sm\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><polyline points=\"20 6 9 17 4 12\"/></svg></button>" +
+          (!p.builtin ? "<button type=\"button\" class=\"aq-icon-btn js-rename\" title=\"Renomear preset\"><svg class=\"aq-ico aq-ico-sm\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"><path d=\"M12 20h9\"/><path d=\"M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z\"/></svg></button>" : "") +
           (!p.builtin ? "<button type=\"button\" class=\"aq-icon-btn js-del\" title=\"Excluir preset\"><svg class=\"aq-ico aq-ico-sm\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"><polyline points=\"3 6 5 6 21 6\"/><path d=\"M19 6l-1 14H6L5 6\"/></svg></button>" : "") +
           "</div></div>";
 
@@ -2761,6 +3574,79 @@
           loadCurveIntoEditor(p.curve, p);
           applyCurveToSelectedSpans(p.curve, p);
         });
+        var renameBtn = card.querySelector(".js-rename");
+        var renameRow = card.querySelector(".aq-preset-rename-row");
+        var nameDiv = card.querySelector(".aq-preset-name");
+        if (renameBtn && renameRow && nameDiv) {
+          var renameInp = renameRow.querySelector(".aq-preset-rename-inp");
+          var renameOkBtn = renameRow.querySelector(".js-rename-ok");
+          var renameCancelBtn = renameRow.querySelector(".js-rename-cancel");
+          function closeRename() {
+            renameRow.style.display = "none";
+            nameDiv.style.display = "";
+          }
+          function commitRename() {
+            if (!STORE || typeof STORE.renameCustomPreset !== "function") return;
+            var nextName = renameInp ? String(renameInp.value || "").trim() : "";
+            var rr = STORE.renameCustomPreset(p.id, nextName);
+            if (!rr.ok) {
+              setStatus(rr.error, "err");
+              return;
+            }
+            if (typeof STORE.getSlotBanks === "function") {
+              var sb = STORE.getSlotBanks();
+              if (sb && Array.isArray(sb.banks)) state.slotBanks = sb.banks;
+            }
+            dispatchCepEvent(PLUGIN_ID + ".presetsUpdated", { renamed: p.id, name: rr.preset.name });
+            renderPresetsGrid();
+            renderSlotBanks();
+            renderHubBusCommands();
+            setStatus("Preset renomeado para: " + rr.preset.name, "ok");
+          }
+          renameBtn.addEventListener("click", function (evt) {
+            if (evt && evt.stopPropagation) evt.stopPropagation();
+            var opening = renameRow.style.display === "none";
+            if (opening) {
+              nameDiv.style.display = "none";
+              renameRow.style.display = "";
+              if (renameInp) {
+                renameInp.value = p.name;
+                if (typeof renameInp.focus === "function") renameInp.focus();
+                if (typeof renameInp.select === "function") renameInp.select();
+              }
+            } else {
+              closeRename();
+            }
+          });
+          if (renameInp) {
+            renameInp.addEventListener("click", function (evt) {
+              if (evt && evt.stopPropagation) evt.stopPropagation();
+            });
+            renameInp.addEventListener("keydown", function (evt) {
+              if (!evt) return;
+              if (evt.stopPropagation) evt.stopPropagation();
+              if (evt.key === "Enter") {
+                if (evt.preventDefault) evt.preventDefault();
+                commitRename();
+              } else if (evt.key === "Escape") {
+                if (evt.preventDefault) evt.preventDefault();
+                closeRename();
+              }
+            });
+          }
+          if (renameOkBtn) {
+            renameOkBtn.addEventListener("click", function (evt) {
+              if (evt && evt.stopPropagation) evt.stopPropagation();
+              commitRename();
+            });
+          }
+          if (renameCancelBtn) {
+            renameCancelBtn.addEventListener("click", function (evt) {
+              if (evt && evt.stopPropagation) evt.stopPropagation();
+              closeRename();
+            });
+          }
+        }
         var delBtn = card.querySelector(".js-del");
         if (delBtn) {
           delBtn.addEventListener("click", function (evt) {
@@ -2778,6 +3664,27 @@
     grid.appendChild(frag);
   }
 
+  function updateSettingsAccordionBadges() {
+    var bVis = document.getElementById("aq-acc-badge-visual");
+    if (bVis) {
+      var ornMap = { aquinas: "Aquinas", gothic: "Gótica", minimal: "Minimal", off: "Sem orn." };
+      var csMap = { gradient: "Gradiente", solid: "Sólida", glow: "Brilho" };
+      bVis.textContent = (ornMap[state.config.ornamentStyle] || "Aquinas") + " · " + (csMap[state.config.curveStyle] || "Gradiente");
+    }
+    var bEng = document.getElementById("aq-acc-badge-engine");
+    if (bEng) {
+      var syncMap = { fast: "Ao vivo", eco: "Eco 1s", manual: "Manual" };
+      var spanCount = STORE ? STORE.getBakedSpanCount() : 0;
+      bEng.textContent = (syncMap[state.config.liveSyncMode] || "Ao vivo") + " · " + spanCount + " spans";
+    }
+    var bHub = document.getElementById("aq-acc-badge-hub");
+    if (bHub && STORE) {
+      var p = STORE.buildHubBusPayload();
+      var cnt = (p && Array.isArray(p.commands)) ? p.commands.length : 0;
+      bHub.textContent = cnt + " cmds";
+    }
+  }
+
   function renderHubBusCommands() {
     var box = document.getElementById("aq-hub-cmd-list");
     if (!box || !STORE) return;
@@ -2788,6 +3695,7 @@
       html += "<div class=\"aq-list-item\"><span>" + escapeHtml(cmds[i].name) + "</span><span class=\"ttm-badge\" style=\"font-size:9px\">HUB</span></div>";
     }
     box.innerHTML = html;
+    updateSettingsAccordionBadges();
   }
 
   function updateSpanCacheLabel() {
@@ -2795,6 +3703,7 @@
     if (el && STORE) {
       el.textContent = "Spans salvos para re-edição: " + STORE.getBakedSpanCount();
     }
+    updateSettingsAccordionBadges();
   }
 
   function syncSettingsUIFromConfig() {
@@ -2830,10 +3739,70 @@
     if (cbChk) cbChk.checked = Boolean(cfg.clampGraphBounds);
     var selMode = document.getElementById("sel-apply-mode");
     if (selMode) {
-      selMode.value = cfg.applyMode === "native_bezier"
-        ? "native_bezier:1frame"
-        : ((cfg.applyMode || "smart_bake") + ":" + (cfg.density || "1frame"));
+      var am = cfg.applyMode || "smart_bake";
+      selMode.value = (
+        am === "native_exact" ||
+        am === "native_bezier" ||
+        am === "native_ease_out" ||
+        am === "native_ease_in" ||
+        am === "native_hold"
+      )
+        ? (am + ":1frame")
+        : (am + ":" + (cfg.density || "1frame"));
     }
+    syncApplyModeVisuals();
+    updateSettingsAccordionBadges();
+  }
+
+  // ---- Native .prfpset (2kf Bezier) Export Drawer ----
+  function updatePrfpsetCurveWarning() {
+    var warnEl = document.getElementById("aq-prfpset-warn");
+    if (!warnEl) return;
+    var isNative = (!state.curve || state.curve.type === "bezier" || state.curve.type === "linear");
+    warnEl.style.display = isNative ? "none" : "";
+    var warnTxt = document.getElementById("aq-prfpset-warn-text");
+    if (warnTxt && !isNative) {
+      warnTxt.textContent = "Curvas '" + state.curve.type + "' não cabem em 2 keyframes nativos no Premiere Pro.";
+    }
+  }
+
+  function syncPrfpsetDrawerFromActiveSpan() {
+    var nameInp = document.getElementById("inp-prfpset-name");
+    var propSel = document.getElementById("sel-prfpset-prop");
+    var sInp = document.getElementById("inp-prfpset-start");
+    var eInp = document.getElementById("inp-prfpset-end");
+    var dInp = document.getElementById("inp-prfpset-dur");
+    if (nameInp && !nameInp.value.trim()) {
+      nameInp.value = (state.activePresetMeta && state.activePresetMeta.name)
+        ? ("Aquinas " + state.activePresetMeta.name).slice(0, 64)
+        : "Aquinas Ease";
+    }
+    var sp = getActiveSpan();
+    if (sp) {
+      var pd = String(sp.propDisplayName || "").toLowerCase();
+      var mappedProp = "scale";
+      if (pd.indexOf("rot") !== -1) mappedProp = "rotation";
+      else if (pd.indexOf("pos") !== -1) mappedProp = "position";
+      else if (pd.indexOf("opac") !== -1) mappedProp = "opacity";
+      if (propSel) propSel.value = mappedProp;
+      if (sInp) sInp.value = Array.isArray(sp.startValue) ? sp.startValue.join(",") : String(sp.startValue);
+      if (eInp) eInp.value = Array.isArray(sp.endValue) ? sp.endValue.join(",") : String(sp.endValue);
+      if (dInp) {
+        var dur = Math.max(0.05, Number(sp.endSec) - Number(sp.startSec));
+        dInp.value = dur.toFixed(2);
+      }
+    }
+    updatePrfpsetCurveWarning();
+  }
+
+  function parsePrfpsetFieldValue(raw, isPoint) {
+    var s = String(raw || "").trim();
+    if (isPoint) {
+      var parts = s.split(/[,\s:;]+/).filter(Boolean);
+      if (parts.length !== 2) return NaN;
+      return [parseFloat(parts[0]), parseFloat(parts[1])];
+    }
+    return parseFloat(s);
   }
 
   function saveAquinasPatch(patch, redrawVisuals) {
@@ -2887,6 +3856,8 @@
       var target = evt.target;
       var targetId = (target && target.id) ? String(target.id) : "";
       if (TEXT_INPUT_IDS[targetId]) return;
+      if (target && target.classList && target.classList.contains("aq-preset-rename-inp")) return;
+      if (target && String(target.tagName || "").toUpperCase() === "INPUT" && String(target.type || "").toLowerCase() === "text") return;
       var k = String(evt.key || "").toLowerCase();
       if (k === "z" && evt.shiftKey) {
         if (evt.preventDefault) evt.preventDefault();
@@ -2921,6 +3892,168 @@
     Array.prototype.forEach.call(document.querySelectorAll(".aq-mode-btn"), function (b) {
       b.addEventListener("click", function () { setMode(b.getAttribute("data-mode")); });
     });
+
+    // Quick-Ease 1-click bar (stays in dual/speed mode when clicking Bezier presets)
+    var QUICK_EASE_CURVES = {
+      "easy-ease": { name: "Easy Ease", curve: { type: "bezier", x1: 0.42, y1: 0, x2: 0.58, y2: 1 } },
+      "ease-in": { name: "Ease In", curve: { type: "bezier", x1: 0.42, y1: 0, x2: 1, y2: 1 } },
+      "ease-out": { name: "Ease Out", curve: { type: "bezier", x1: 0, y1: 0, x2: 0.58, y2: 1 } },
+      "snappy": { name: "Snappy", curve: { type: "bezier", x1: 0.80, y1: 0, x2: 0.20, y2: 1 } },
+      "linear": { name: "Linear", curve: { type: "bezier", x1: 0, y1: 0, x2: 1, y2: 1 } }
+    };
+    Array.prototype.forEach.call(document.querySelectorAll(".aq-quick-btn[data-quick-ease]"), function (qb) {
+      qb.addEventListener("click", function () {
+        var key = qb.getAttribute("data-quick-ease");
+        if (key === "hold") {
+          var curMd = getSelectedModeAndDensity();
+          if (curMd.applyMode !== "native_hold") {
+            state.lastCurveApplyMode = curMd.applyMode || "smart_bake";
+          }
+          var selM = document.getElementById("sel-apply-mode");
+          if (selM) selM.value = "native_hold:1frame";
+          state.config.applyMode = "native_hold";
+          saveAquinasPatch({ applyMode: "native_hold", density: "1frame" }, false);
+          syncApplyModeVisuals();
+          drawGraph();
+          setStatus("Modo Hold (Degrau · 2kf) ativo. Clique em Aplicar Curva (ou escolha outra curva para sair).", "warn");
+          return;
+        }
+        var spec = QUICK_EASE_CURVES[key];
+        if (!spec) return;
+        var exitedHold = exitNativeHoldIfNeeded(false);
+        Array.prototype.forEach.call(document.querySelectorAll(".aq-quick-btn[data-quick-ease]"), function (other) {
+          other.classList.toggle("is-active", other.getAttribute("data-quick-ease") === key);
+        });
+        loadCurveIntoEditor(spec.curve, { id: key, name: spec.name });
+        setStatus(
+          exitedHold
+            ? ("Saiu do Hold · Curva rápida carregada: " + spec.name)
+            : ("Curva rápida carregada: " + spec.name),
+          "ok"
+        );
+      });
+    });
+
+    // Clean UI Accordions & collapsible inner drawers
+    Array.prototype.forEach.call(document.querySelectorAll(".aq-acc-head"), function (head) {
+      head.addEventListener("click", function () {
+        var card = head.parentNode;
+        if (!card || !card.classList) return;
+        var isOpen = card.classList.toggle("is-open");
+        if (head.setAttribute) head.setAttribute("aria-expanded", isOpen ? "true" : "false");
+      });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll(".aq-toggle-link[data-drawer-target]"), function (tgl) {
+      tgl.addEventListener("click", function () {
+        var targetId = tgl.getAttribute("data-drawer-target");
+        var drawer = targetId ? document.getElementById(targetId) : null;
+        if (!drawer || !drawer.classList) return;
+        var isOpen = drawer.classList.toggle("is-open");
+        tgl.classList.toggle("is-open", isOpen);
+        if (tgl.setAttribute) tgl.setAttribute("aria-expanded", isOpen ? "true" : "false");
+      });
+    });
+
+    // Quick Save current curve directly to "Meus Presets"
+    var quickSaveBtn = document.getElementById("btn-quick-save-preset");
+    if (quickSaveBtn) {
+      quickSaveBtn.addEventListener("click", function () {
+        if (!STORE) return;
+        var autoName = generateQuickPresetName(state.curve);
+        var res = STORE.saveCustomPreset({
+          name: autoName,
+          category: "Meus Presets",
+          curve: state.curve,
+          favorite: false
+        });
+        if (!res.ok) {
+          setStatus(res.error, "err");
+          return;
+        }
+        state.activePresetMeta = res.preset;
+        dispatchCepEvent(PLUGIN_ID + ".presetsUpdated", { id: res.preset.id });
+        renderPresetsGrid();
+        renderHubBusCommands();
+        populateSlotPresetSelect();
+        setStatus("Curva salva em Meus Presets: \"" + res.preset.name + "\" (edite o nome na biblioteca).", "ok");
+      });
+    }
+
+    // Native .prfpset Export Drawer
+    var prfToggle = document.getElementById("btn-prfpset-toggle");
+    var prfDrawer = document.getElementById("aq-prfpset-drawer");
+    var prfClose = document.getElementById("btn-close-prfpset");
+    if (prfToggle && prfDrawer) {
+      prfToggle.addEventListener("click", function () {
+        var open = prfDrawer.style.display === "none";
+        prfDrawer.style.display = open ? "" : "none";
+        prfToggle.classList.toggle("is-active", open);
+        if (open) syncPrfpsetDrawerFromActiveSpan();
+      });
+    }
+    if (prfClose && prfDrawer) {
+      prfClose.addEventListener("click", function () {
+        prfDrawer.style.display = "none";
+        if (prfToggle) prfToggle.classList.remove("is-active");
+      });
+    }
+    var prfPropSel = document.getElementById("sel-prfpset-prop");
+    if (prfPropSel && prfpsetExporter) {
+      prfPropSel.addEventListener("change", function () {
+        var spec = prfpsetExporter.PROPERTY_SPECS[prfPropSel.value];
+        if (!spec) return;
+        var sEl = document.getElementById("inp-prfpset-start");
+        var eEl = document.getElementById("inp-prfpset-end");
+        if (sEl) sEl.value = Array.isArray(spec.defaultStart) ? spec.defaultStart.join(",") : String(spec.defaultStart);
+        if (eEl) eEl.value = Array.isArray(spec.defaultEnd) ? spec.defaultEnd.join(",") : String(spec.defaultEnd);
+      });
+    }
+    var prfDownload = document.getElementById("btn-download-prfpset");
+    if (prfDownload) {
+      prfDownload.addEventListener("click", function () {
+        if (!prfpsetExporter) {
+          setStatus("Exportador .prfpset não carregou no painel.", "err");
+          return;
+        }
+        var propKey = (document.getElementById("sel-prfpset-prop") && document.getElementById("sel-prfpset-prop").value) || "scale";
+        var isPoint = propKey === "position";
+        var modeSel = document.getElementById("sel-apply-mode");
+        var interpMode = (modeSel && String(modeSel.value).indexOf("native_hold") === 0) ? "hold" : "bezier";
+        var bakedChk = document.getElementById("chk-prfpset-baked");
+        var result = prfpsetExporter.buildNativePrfpsetXml({
+          name: (document.getElementById("inp-prfpset-name") && document.getElementById("inp-prfpset-name").value) || "Aquinas Ease",
+          property: propKey,
+          anchorMode: (document.getElementById("sel-prfpset-anchor") && document.getElementById("sel-prfpset-anchor").value) || "scale",
+          durationSec: parseFloat((document.getElementById("inp-prfpset-dur") && document.getElementById("inp-prfpset-dur").value) || "1"),
+          startValue: parsePrfpsetFieldValue(document.getElementById("inp-prfpset-start") && document.getElementById("inp-prfpset-start").value, isPoint),
+          endValue: parsePrfpsetFieldValue(document.getElementById("inp-prfpset-end") && document.getElementById("inp-prfpset-end").value, isPoint),
+          curve: state.curve,
+          interpMode: interpMode,
+          allowBakedFallback: Boolean(bakedChk && bakedChk.checked),
+          fps: state.seq.fps || 30,
+          curveEngine: curveEngine
+        });
+        if (!result.ok) {
+          setStatus(result.error, "err");
+          return;
+        }
+        var blob = new Blob([result.xml], { type: "application/xml" });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement("a");
+        a.href = url;
+        a.download = result.fileName;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        setStatus(
+          result.warning
+            ? (result.fileName + " exportado. " + result.warning)
+            : (".prfpset nativo (2 keyframes reais) exportado: " + result.fileName),
+          result.warning ? "warn" : "ok"
+        );
+      });
+    }
 
     // Graph toolbar controls
     var linkBtn = document.getElementById("btn-link-handles");
@@ -2967,9 +4100,9 @@
     var redoBtn = document.getElementById("btn-redo");
     if (redoBtn) redoBtn.addEventListener("click", function () { performRedo(); });
 
-    // Fixed Preview Play/Pause (stops immediately, zero mouseenter re-trigger)
+    // Fixed Preview Play/Pause (stops immediately when continuous; promotes burst to continuous Play)
     document.getElementById("btn-preview-toggle").addEventListener("click", function () {
-      if (state.previewContinuous || state.previewRafId !== 0) {
+      if (state.previewContinuous) {
         stopPreview(true);
       } else {
         state.previewContinuous = true;
@@ -2977,7 +4110,7 @@
         var now = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
         state.previewStartTs = now;
         updatePreviewToggleIcon();
-        if (typeof requestAnimationFrame === "function") {
+        if (!state.previewRafId && typeof requestAnimationFrame === "function") {
           state.previewRafId = requestAnimationFrame(previewTick);
         }
       }
@@ -3007,7 +4140,19 @@
     });
     document.getElementById("sel-apply-mode").addEventListener("change", function () {
       var md = getSelectedModeAndDensity();
+      if (md.applyMode !== "native_hold") {
+        state.lastCurveApplyMode = md.applyMode;
+      }
+      state.config.applyMode = md.applyMode;
+      state.config.density = md.density;
       saveAquinasPatch({ applyMode: md.applyMode, density: md.density }, false);
+      syncApplyModeVisuals();
+      drawGraph();
+      if (md.applyMode === "native_exact" && NATIVE_EXACT) {
+        NATIVE_EXACT.ping().then(function () {
+          setStatus("Curva nativa exata: Motor TTM pronto.", "ok");
+        }, function (e) { setStatus(e.message, "warn"); });
+      }
     });
 
     // Send-to-Slot Popover controls (Aquinas + Augustinus)
@@ -3198,6 +4343,7 @@
     }
 
     document.getElementById("btn-refresh").addEventListener("click", function () {
+      state.resultHold = null;
       state.lastDigest = "";
       refreshSelection(false);
     });
@@ -3303,6 +4449,7 @@
     document.getElementById("cfg-art-opacity").addEventListener("input", function (e) {
       var pct = clamp(parseInt(e.target.value, 10) || 0, 0, 45);
       document.getElementById("lbl-art-opacity").textContent = pct + "%";
+      syncRangeFill(e.target);
       saveThemeChange(document.getElementById("cfg-theme-select").value, { "bg-overlay-opacity": (pct / 100).toFixed(2) }, false);
     });
     document.getElementById("cfg-animations").addEventListener("change", function (e) {
@@ -3343,6 +4490,7 @@
     // Aquinas ornaments & curve visuals
     document.getElementById("cfg-ornament-style").addEventListener("change", function (e) {
       saveAquinasPatch({ ornamentStyle: e.target.value }, true);
+      updateSettingsAccordionBadges();
     });
     document.getElementById("cfg-grid-style").addEventListener("change", function (e) {
       saveAquinasPatch({ gridStyle: e.target.value }, true);
@@ -3352,6 +4500,7 @@
     });
     document.getElementById("cfg-curve-style").addEventListener("change", function (e) {
       saveAquinasPatch({ curveStyle: e.target.value }, true);
+      updateSettingsAccordionBadges();
     });
     document.getElementById("cfg-speed-overlay").addEventListener("change", function (e) {
       saveAquinasPatch({ showSpeedOverlay: Boolean(e.target.checked) }, true);
@@ -3432,6 +4581,7 @@
     document.getElementById("cfg-live-sync").addEventListener("change", function (e) {
       saveAquinasPatch({ liveSyncMode: e.target.value }, false);
       startLiveSync();
+      updateSettingsAccordionBadges();
       setStatus("Sincronização: " + e.target.value, "ok");
     });
     document.getElementById("cfg-max-keys").addEventListener("change", function (e) {
@@ -3460,9 +4610,17 @@
           applyHubTheme();
         }
       });
-      window.__adobe_cep__.addEventListener(PLUGIN_ID + ".stateChanged", function () {
+      window.__adobe_cep__.addEventListener(PLUGIN_ID + ".stateChanged", function (evt) {
         state.lastDigest = "";
-        refreshSelection(false);
+        var data = null;
+        try {
+          data = evt && typeof evt.data === "string" ? JSON.parse(evt.data) : (evt && evt.data) || null;
+        } catch (_e) {}
+        refreshSelection(false).then(function () {
+          if (data && data.source === "undo") {
+            setStatus("Desfeito no Premiere (Ctrl+Z): " + (data.undoneLabel || "Curva"), "ok");
+          }
+        });
       });
       window.__adobe_cep__.addEventListener(PLUGIN_ID + ".panel.ping", function (evt) {
         var reqId = "";
@@ -3510,11 +4668,13 @@
       bindUIEvents();
       renderParamControls();
       syncGraphToolbarUI();
+      syncApplyModeVisuals();
       drawGraph();
       renderSlotBanks();
       renderPresetsGrid();
       renderHubBusCommands();
       updateSpanCacheLabel();
+      updateSettingsAccordionBadges();
       updatePreviewToggleIcon();
       startLiveSync();
       // Defer initial ExtendScript poll slightly so panel first paint & canvas render are never blocked
@@ -3523,6 +4683,10 @@
       }
       // Safety redraw after initial CEP 12 layout settles + passive art pre-decode for zero-flash tab switching
       setTimeout(function () { drawGraph(); }, 120);
+      // O canvas não espera a fonte carregar sozinho: redesenha quando a Poppins embutida chega
+      if (document.fonts && typeof document.fonts.load === "function") {
+        document.fonts.load("9px Poppins").then(function () { drawGraph(); }, function () {});
+      }
       setTimeout(function () {
         var curId = (STORE ? STORE.getHubConfig().activeTheme : "christ-is-king") || "christ-is-king";
         preloadScreenArts(curId);

@@ -63,8 +63,13 @@
 
     var words = name.split(/[\s_\-./()]+/);
     for (var w = 0; w < words.length; w++) {
-      if (words[w] && words[w].indexOf(q) === 0) {
-        return 650 + Math.max(0, 40 - w * 5);
+      if (words[w] && words[w] === q) {
+        return 720 + Math.max(0, 40 - w * 5);
+      }
+    }
+    for (var wp = 0; wp < words.length; wp++) {
+      if (words[wp] && words[wp].indexOf(q) === 0) {
+        return 650 + Math.max(0, 40 - wp * 5);
       }
     }
 
@@ -165,7 +170,13 @@
       return String(a.item.name || "").localeCompare(String(b.item.name || ""));
     });
 
-    var trimmed = scored.slice(0, maxResults);
+    // When there is a strong exact/prefix match, drop weak fuzzy noise (e.g. "MOTION TESTE" for "tint")
+    var filteredScored = scored;
+    if (q && scored.length > 0 && scored[0].score >= 800) {
+      filteredScored = scored.filter(function (entry) { return entry.score >= 350; });
+    }
+
+    var trimmed = filteredScored.slice(0, maxResults);
     var groupMap = {};
     var groups = [];
     for (var j = 0; j < trimmed.length; j++) {
@@ -177,14 +188,20 @@
           title: meta.title,
           order: meta.order,
           badge: meta.badge,
+          maxScore: entry.score,
           items: []
         };
         groups.push(groupMap[entry.category]);
+      } else if (entry.score > groupMap[entry.category].maxScore) {
+        groupMap[entry.category].maxScore = entry.score;
       }
       groupMap[entry.category].items.push(entry.item);
     }
 
-    groups.sort(function (a, b) { return a.order - b.order; });
+    groups.sort(function (a, b) {
+      if (q && b.maxScore !== a.maxScore) return b.maxScore - a.maxScore;
+      return a.order - b.order;
+    });
 
     var flat = [];
     for (var g = 0; g < groups.length; g++) {
@@ -194,7 +211,7 @@
     }
 
     return {
-      totalMatched: scored.length,
+      totalMatched: filteredScored.length,
       groups: groups,
       flat: flat
     };

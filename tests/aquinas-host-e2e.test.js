@@ -255,11 +255,13 @@ test("Aquinas PPRO.jsx E2E: inspect, smart_bake (batched updateUI), smart re-edi
   assert.equal(applyRes.ok, true, "applyBakedSpans failed: " + (applyRes.error || JSON.stringify(applyRes)));
   assert.equal(applyRes.data.appliedSpans, 2);
   assert.equal(env.scaleParam._keys.length, 61);
-  // First op must have ZERO updateUI=true calls
+  // First op must have ZERO updateUI=true calls (neither setValue nor setInterpolationTypeAtKey)
   assert.equal(env.scaleParam._updateUILog.filter(Boolean).length, 0);
-  // Second op must have EXACTLY ONE updateUI=true call, on the final write
-  assert.equal(env.posParam._updateUILog.filter(Boolean).length, 1);
-  assert.equal(env.posParam._updateUILog[env.posParam._updateUILog.length - 1], true);
+  assert.equal(env.scaleParam._interpCalls.filter(function (c) { return c.updateUI; }).length, 0);
+  // Second op must flush updateUI=true EXACTLY ONCE on the very final setInterpolationTypeAtKey write
+  assert.equal(env.posParam._updateUILog.filter(Boolean).length, 0);
+  assert.equal(env.posParam._interpCalls.filter(function (c) { return c.updateUI; }).length, 1);
+  assert.equal(env.posParam._interpCalls[env.posParam._interpCalls.length - 1].updateUI, true);
 
   // 4. Smart Re-edit over previously baked span leaves NO orphan interior keys
   var bakedReedit = curveEngine.bakeSpanKeyframes(
@@ -340,14 +342,27 @@ test("Aquinas PPRO.jsx E2E: inspect, smart_bake (batched updateUI), smart re-edi
 });
 
 test("Aquinas packaging & hub-manager install: valid SHA-256 succeeds, tampered SHA-256 fails safely", function () {
+  // Empacota fora de dist/: rodar os testes não pode trocar o ZIP oficial e invalidar o SHA-256 do catálogo
+  var tmpDist = fs.mkdtempSync(path.join(os.tmpdir(), "ttm-aq-dist-"));
+  var officialDist = path.join(ROOT, "dist");
+  function distSnapshot() {
+    if (!fs.existsSync(officialDist)) return "";
+    return fs.readdirSync(officialDist).sort().map(function (n) {
+      var st = fs.statSync(path.join(officialDist, n));
+      return n + ":" + st.size + ":" + st.mtimeMs;
+    }).join("|");
+  }
+  var distBefore = distSnapshot();
   var pkgRes = cp.spawnSync(process.execPath, [path.join(ROOT, "scripts", "package-plugin.js"), "aquinas"], {
-    encoding: "utf8"
+    encoding: "utf8",
+    env: Object.assign({}, process.env, { TTM_DIST_DIR: tmpDist })
   });
   assert.equal(pkgRes.status, 0, "package-plugin.js aquinas failed: " + (pkgRes.stderr || pkgRes.stdout));
 
-  var entry = JSON.parse(fs.readFileSync(path.join(ROOT, "dist", "catalog-entry-aquinas.json"), "utf8"));
-  var zipPath = path.join(ROOT, "dist", entry.fileName);
-  var zipBuf = fs.readFileSync(zipPath);
+  assert.equal(distSnapshot(), distBefore, "os testes não podem alterar dist/");
+  var entry = JSON.parse(fs.readFileSync(path.join(tmpDist, "catalog-entry-aquinas.json"), "utf8"));
+  var zipBuf = fs.readFileSync(path.join(tmpDist, entry.fileName));
+  fs.rmSync(tmpDist, { recursive: true, force: true });
   assert.equal(entry.id, "com.totustuusmariae.aquinas");
 
   var tmpExt = fs.mkdtempSync(path.join(os.tmpdir(), "ttm-aq-inst-"));

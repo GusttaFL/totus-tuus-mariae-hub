@@ -591,7 +591,7 @@ test("Sim 5: Headless panel/app.js full interactive flow (tabs, modes, presets, 
   ["aquinas", "augustinus"].forEach(function (st) {
     slotTargetBtns.push(makeEl("button", "", { "data-slot-target": st }));
   });
-  ["bezier", "speed", "multipoint", "back", "bounce", "elastic"].forEach(function (md) {
+  ["dual", "bezier", "speed", "multipoint", "back", "bounce", "elastic"].forEach(function (md) {
     modeBtns.push(makeEl("button", "", { "data-mode": md }));
   });
   ["ALL", "Essenciais", "Físicas", "Multi-Ponto", "CUSTOM", "FAV"].forEach(function (c) {
@@ -820,7 +820,7 @@ test("Sim 5: Headless panel/app.js full interactive flow (tabs, modes, presets, 
     elements["btn-close-send-popover"].click();
 
     // Link 2 handles & verify After Effects % inputs mirror uniformly in Bezier mode
-    modeBtns[0].click(); // bezier
+    modeBtns[1].click(); // bezier
     elements["btn-link-handles"].click();
     assert.ok(elements["btn-link-handles"].classList.contains("is-active"));
     elements["p-x1-pct"].value = "75";
@@ -828,13 +828,13 @@ test("Sim 5: Headless panel/app.js full interactive flow (tabs, modes, presets, 
     assert.equal(elements["p-x2-pct"].value, "75", "Linked 2 Alças must mirror Saída (%) to Entrada (%) in Bézier mode");
 
     // Verify Speed mode % mirroring too
-    modeBtns[1].click(); // speed
+    modeBtns[2].click(); // speed
     elements["p-out-pct"].value = "80";
     elements["p-out-pct"].dispatch("input", { target: elements["p-out-pct"] });
     assert.equal(elements["p-in-pct"].value, "80", "Linked 2 Alças must mirror Saída (%) to Entrada (%) in Speed mode");
 
     // Verify Snap Limites toggle clamps Y to [0, 1] when ON and unlocks when OFF
-    modeBtns[0].click(); // bezier
+    modeBtns[1].click(); // bezier
     elements["p-y1"].value = "2.2";
     elements["p-y1"].dispatch("input", { target: elements["p-y1"] });
     assert.ok(elements["aq-curve-desc"].textContent.indexOf("2.2") === -1, "Snap Limites ON must clamp Y1 <= 1.0");
@@ -971,6 +971,12 @@ test("Sim 7: aquinas-store modular config & preset-slots.json validation + corru
 });
 
 test("Sim 6: bg/app.js open-panel probe prevents blank ghost window and debounces duplicate calls", function () {
+  var tmpHub = fs.mkdtempSync(path.join(require("os").tmpdir(), "ttm-aq-sim6-"));
+  var prevTestHub = process.env.TTM_TEST_HUB_ROOT;
+  var prevAppData = process.env.APPDATA;
+  process.env.TTM_TEST_HUB_ROOT = tmpHub;
+  process.env.APPDATA = tmpHub;
+  try {
   var bgCode = fs.readFileSync(path.join(ROOT, "plugins", "aquinas", "client", "bg", "app.js"), "utf8");
   var listeners = {};
   var openCalls = [];
@@ -1051,6 +1057,11 @@ test("Sim 6: bg/app.js open-panel probe prevents blank ghost window and debounce
   }
     assert.equal(openCalls.length, 1);
     assert.equal(openCalls[0], "com.totustuusmariae.aquinas.panel");
+  } finally {
+    if (prevTestHub === undefined) delete process.env.TTM_TEST_HUB_ROOT; else process.env.TTM_TEST_HUB_ROOT = prevTestHub;
+    if (prevAppData === undefined) delete process.env.APPDATA; else process.env.APPDATA = prevAppData;
+    fs.rmSync(tmpHub, { recursive: true, force: true });
+  }
 });
 
 test("Sim 8: Cleaning Augustinus-baked animations (30-key dense + 6-key sparse) leaves exactly 2 clean linear keyframes", function () {

@@ -4,6 +4,7 @@ var fs = require("fs");
 var path = require("path");
 var os = require("os");
 var security = require("./security");
+var safeJson = require("./safe-json");
 
 var SAFE_ID_RE = /^[a-zA-Z0-9._-]{1,64}$/;
 var ALLOWED_SLOT_TYPES = {
@@ -16,6 +17,7 @@ var ALLOWED_SLOT_TYPES = {
   HUB: true
 };
 var MAX_MACROS = 200;
+var MAX_PRESETS = 5000;
 var MAX_MACRO_STEPS = 50;
 var MAX_TOTAL_SLOTS = 100;
 var MAX_BANKS = 20;
@@ -28,7 +30,11 @@ var ALLOWED_KEYBIND_ACTION_TYPES = {
   MACRO: true,
   HUB: true
 };
-var ALLOWED_MACRO_TARGETS = { clip: true, adjustment: true };
+var ALLOWED_MACRO_TARGETS = { clip: true, adjustment: true, layer_template: true };
+var ALLOWED_LAYER_TEMPLATE_KINDS = { prproj: true, mogrt: true };
+var ALLOWED_LAYER_DURATION_MODES = { original: true, clip: true, fixed: true };
+var ALLOWED_LAYER_SCOPES = { single: true, per_clip: true };
+var SAFE_TEMPLATE_FILE_RE = /^[a-zA-Z0-9._-]{1,80}\.prproj$/;
 var ALLOWED_ADJ_DURATION_MODES = { clip: true, fixed: true };
 var ALLOWED_ADJ_UNITS = { frames: true, seconds: true, timecode: true };
 var TIMECODE_RE = /^\d{2}:\d{2}:\d{2}:\d{2}$/;
@@ -218,6 +224,21 @@ function validatePluginConfig(body, currentConfig) {
     }
   }
 
+  if (Object.prototype.hasOwnProperty.call(body, "mogrtDefaultDir")) {
+    var mDir = String(body.mogrtDefaultDir || "").trim();
+    if (mDir) {
+      var mDirCheck = security.validateCommonPath(mDir);
+      if (!mDirCheck.ok) {
+        return { ok: false, error: "Pasta padrão de .mogrt inválida: " + mDirCheck.error };
+      }
+      base.mogrtDefaultDir = mDirCheck.path;
+    } else {
+      base.mogrtDefaultDir = getDefaultMogrtDir();
+    }
+  } else if (typeof base.mogrtDefaultDir !== "string" || !base.mogrtDefaultDir.trim()) {
+    base.mogrtDefaultDir = getDefaultMogrtDir();
+  }
+
   if (!Array.isArray(base.hiddenPremierePresets)) {
     base.hiddenPremierePresets = [];
   }
@@ -248,6 +269,37 @@ function validatePluginConfig(body, currentConfig) {
       }
     }
     base.hiddenPremierePresets = cleanHidden;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(body, "premierePresetAliases")) {
+    if (!body.premierePresetAliases || typeof body.premierePresetAliases !== "object" || Array.isArray(body.premierePresetAliases)) {
+      return { ok: false, error: "premierePresetAliases deve ser um objeto." };
+    }
+    var aKeys = Object.keys(body.premierePresetAliases);
+    if (aKeys.length > 500) {
+      return { ok: false, error: "Limite máximo de 500 aliases de presets excedido." };
+    }
+    var cleanAliases = {};
+    for (var ai = 0; ai < aKeys.length; ai++) {
+      var ak = aKeys[ai];
+      if (!ak || ak.indexOf("\0") !== -1 || ak.length > 160) {
+        return { ok: false, error: "Chave inválida em premierePresetAliases." };
+      }
+      var avRaw = body.premierePresetAliases[ak];
+      if (avRaw === null || avRaw === undefined || avRaw === "") continue;
+      if (typeof avRaw !== "string" || avRaw.indexOf("\0") !== -1) {
+        return { ok: false, error: "Valor inválido em premierePresetAliases." };
+      }
+      var avTrim = avRaw.trim();
+      if (!avTrim) continue;
+      if (avTrim.length > 120) {
+        return { ok: false, error: "Nome de preset excede o limite de 120 caracteres." };
+      }
+      cleanAliases[ak] = avTrim;
+    }
+    base.premierePresetAliases = cleanAliases;
+  } else if (!base.premierePresetAliases || typeof base.premierePresetAliases !== "object" || Array.isArray(base.premierePresetAliases)) {
+    base.premierePresetAliases = {};
   }
 
   if (Object.prototype.hasOwnProperty.call(body, "snapshot")) {
@@ -826,6 +878,68 @@ function validateMacro(rawMacro) {
     }
   }
 
+  var layerTemplate = null;
+  if (targetMode === "layer_template") {
+    var rlt = rawMacro.layerTemplate;
+    if (!rlt || typeof rlt !== "object" || Array.isArray(rlt)) {
+      return { ok: false, error: "Configuração 'layerTemplate' é obrigatória para macros de camada exata." };
+    }
+    var ltKind = String(rlt.kind || "prproj");
+    if (!ALLOWED_LAYER_TEMPLATE_KINDS[ltKind]) {
+      return { ok: false, error: "Tipo de template de camada inválido (use 'prproj' ou 'mogrt')." };
+    }
+    var ltClipName = validateSafeText(rlt.clipName || nameChk.value, "Nome da camada", 120, true);
+    if (!ltClipName.ok) return ltClipName;
+    var ltDurSec = rlt.durationSec === undefined ? 5 : Number(rlt.durationSec);
+    if (isNaN(ltDurSec) || !isFinite(ltDurSec) || ltDurSec <= 0 || ltDurSec > 21600) {
+      return { ok: false, error: "durationSec de layerTemplate deve ser entre >0 e 21600." };
+    }
+    var ltDurMode = String(rlt.durationMode || "original");
+    if (!ALLOWED_LAYER_DURATION_MODES[ltDurMode]) {
+      return { ok: false, error: "durationMode de layerTemplate inválido (use 'original', 'clip' ou 'fixed')." };
+    }
+    var ltAlign = String(rlt.align || "playhead");
+    if (!ALLOWED_ADJ_ALIGNS[ltAlign]) {
+      return { ok: false, error: "align de layerTemplate inválido." };
+    }
+    var ltScope = String(rlt.scope || "single");
+    if (!ALLOWED_LAYER_SCOPES[ltScope]) {
+      return { ok: false, error: "scope de layerTemplate inválido (use 'single' ou 'per_clip')." };
+    }
+    if (ltKind === "prproj") {
+      var tplFile = String(rlt.templateFile || "").trim();
+      if (!SAFE_TEMPLATE_FILE_RE.test(tplFile) || tplFile.indexOf("..") !== -1) {
+        return { ok: false, error: "Nome de arquivo templateFile inválido (deve ser *.prproj simples)." };
+      }
+      var tplSeqChk = validateSafeText(rlt.templateSeqName || nameChk.value, "Nome da sequência modelo", 80, true);
+      if (!tplSeqChk.ok) return tplSeqChk;
+      layerTemplate = {
+        kind: "prproj",
+        templateFile: tplFile,
+        templateSeqName: tplSeqChk.value,
+        clipName: ltClipName.value,
+        durationSec: ltDurSec,
+        durationMode: ltDurMode,
+        align: ltAlign,
+        scope: ltScope
+      };
+    } else {
+      var mogrtCheck = security.validateCommonPath(String(rlt.mogrtPath || "").trim());
+      if (!mogrtCheck.ok || path.extname(mogrtCheck.path).toLowerCase() !== ".mogrt") {
+        return { ok: false, error: "Caminho de arquivo .mogrt inválido." };
+      }
+      layerTemplate = {
+        kind: "mogrt",
+        mogrtPath: mogrtCheck.path,
+        clipName: ltClipName.value,
+        durationSec: ltDurSec,
+        durationMode: ltDurMode,
+        align: ltAlign,
+        scope: ltScope
+      };
+    }
+  }
+
   return {
     ok: true,
     value: {
@@ -834,6 +948,7 @@ function validateMacro(rawMacro) {
       description: descChk.value,
       targetMode: targetMode,
       adjustment: adj,
+      layerTemplate: layerTemplate,
       steps: cleanSteps
     }
   };
@@ -860,12 +975,85 @@ function validateMacros(macrosObj) {
   return { ok: true, value: { items: cleanItems } };
 }
 
+function makeUniqueId(id, taken) {
+  if (!Object.prototype.hasOwnProperty.call(taken, "id:" + id)) return id;
+  var n = 2;
+  while (Object.prototype.hasOwnProperty.call(taken, "id:" + id + "-" + n)) n++;
+  return id + "-" + n;
+}
+
+function validatePresets(presetsObj) {
+  if (!presetsObj || typeof presetsObj !== "object" || !Array.isArray(presetsObj.items)) {
+    return { ok: false, error: "Lista 'items' de presets inválida." };
+  }
+  if (presetsObj.items.length > MAX_PRESETS) {
+    return { ok: false, error: "Limite de " + MAX_PRESETS + " presets excedido." };
+  }
+  var seen = {};
+  var cleanItems = [];
+  for (var i = 0; i < presetsObj.items.length; i++) {
+    var item = presetsObj.items[i];
+    var label = "Preset #" + (i + 1);
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      return { ok: false, error: label + " deve ser um objeto." };
+    }
+    if (Object.prototype.hasOwnProperty.call(item, "__proto__")) {
+      return { ok: false, error: label + " contém chave proibida." };
+    }
+    if (typeof item.id !== "string" || !item.id.trim() || item.id.length > 200 || item.id.indexOf("\0") !== -1) {
+      return { ok: false, error: label + " tem id inválido." };
+    }
+    if (typeof item.name !== "string" || !item.name.trim() || item.name.length > 300 || item.name.indexOf("\0") !== -1) {
+      return { ok: false, error: label + " tem nome inválido." };
+    }
+    if (item.components !== undefined && !Array.isArray(item.components)) {
+      return { ok: false, error: label + " tem lista de efeitos inválida." };
+    }
+    // Bibliotecas antigas podem ter ids repetidos (reimportação): separa em vez de recusar
+    var uniqueId = makeUniqueId(item.id, seen);
+    seen["id:" + uniqueId] = true;
+    cleanItems.push(uniqueId === item.id ? item : Object.assign({}, item, { id: uniqueId }));
+  }
+  return { ok: true, value: { items: cleanItems } };
+}
+
 function getDefaultHubRoot() {
+  if (process.env.TTM_TEST_HUB_ROOT && typeof process.env.TTM_TEST_HUB_ROOT === "string" && process.env.TTM_TEST_HUB_ROOT.trim()) {
+    return process.env.TTM_TEST_HUB_ROOT.trim();
+  }
   var appData = process.env.APPDATA;
   if (appData && typeof appData === "string" && appData.trim()) {
     return path.join(appData, "TotusTuusMariaeHub");
   }
   return path.join(os.homedir(), ".totus-tuus-mariae-hub");
+}
+
+function getDefaultMogrtDir() {
+  if (process.env.NODE_TEST_CONTEXT || process.env.TTM_IS_TEST === "1") {
+    if (process.env.TTM_TEST_HOME_DIR && process.env.TTM_TEST_HOME_DIR.trim()) {
+      return path.join(process.env.TTM_TEST_HOME_DIR.trim(), "Motion Graphics Templates");
+    }
+    return path.join(getDefaultHubRoot(), "mogrt-templates");
+  }
+  var appData = process.env.APPDATA;
+  if (appData && typeof appData === "string" && appData.trim()) {
+    return path.join(appData, "Adobe", "Common", "Motion Graphics Templates");
+  }
+  return path.join(os.homedir(), "Documents", "Adobe", "Common", "Motion Graphics Templates");
+}
+
+function assertSafeTestRoot(hubRoot) {
+  var inTest = Boolean(process.env.NODE_TEST_CONTEXT || process.env.TTM_IS_TEST === "1");
+  if (!inTest) return;
+  var resolvedRoot = path.resolve(String(hubRoot || "")).toLowerCase();
+  var resolvedTmp = path.resolve(os.tmpdir()).toLowerCase();
+  var tmpPrefix = resolvedTmp.endsWith(path.sep) ? resolvedTmp : (resolvedTmp + path.sep);
+  if (resolvedRoot !== resolvedTmp && resolvedRoot.indexOf(tmpPrefix) !== 0) {
+    throw new Error(
+      "FATAL TEST ISOLATION GUARD: Tentativa bloqueada de acessar dados reais do usuário durante testes (" +
+      hubRoot + "). Use sempre os.tmpdir() e process.env.APPDATA/TTM_TEST_HUB_ROOT."
+    );
+  }
 }
 
 function ensureDir(dirPath) {
@@ -936,12 +1124,14 @@ function defaultPluginConfig() {
       pattern: "{Sequencia}_{Timecode}"
     },
     templatesPrproj: "",
+    mogrtDefaultDir: getDefaultMogrtDir(),
     defaultKeyframeMode: "anchor_in",
     bakeBezier: false,
     applyToAdjustmentLayer: false,
     keepManagerOnTop: true,
     smartPremiereUndo: true,
     hiddenPremierePresets: [],
+    premierePresetAliases: {},
     transitionDurationFrames: 8
   };
 }
@@ -965,21 +1155,32 @@ function defaultMacros() {
 function createStorage(options) {
   var opts = options || {};
   var hubRoot = opts.baseDir || getDefaultHubRoot();
+  assertSafeTestRoot(hubRoot);
   var pluginId = sanitizeId(opts.pluginId || "com.totustuusmariae.augustinus");
   if (!pluginId) {
     throw new Error("Invalid pluginId for storage");
   }
 
   var dataDir = path.join(hubRoot, "data", pluginId);
+  var backupsDir = path.join(dataDir, ".backups");
+  var layerTemplatesDir = path.join(dataDir, "layer-templates");
   var userThemesDir = path.join(hubRoot, "themes");
   var logsDir = path.join(hubRoot, "logs");
 
   ensureDir(hubRoot);
   ensureDir(dataDir);
+  ensureDir(backupsDir);
+  ensureDir(layerTemplatesDir);
   ensureDir(userThemesDir);
   ensureDir(logsDir);
 
-  var lastSerialized = {};
+  // .backups guarda as versões anteriores de cada arquivo do usuário (a fila de presets é transitória)
+  var jsonIo = safeJson.createSafeJsonIo({
+    getBackupDir: function (filePath) {
+      if (path.basename(filePath) === "pending-premiere-presets.json") return "";
+      return path.dirname(filePath) === hubRoot ? path.join(hubRoot, ".backups") : backupsDir;
+    }
+  });
 
   function resolveFile(scope, fileName) {
     var safeName = sanitizeId(fileName);
@@ -989,46 +1190,23 @@ function createStorage(options) {
   }
 
   function readJson(scope, fileName, fallbackFactory) {
-    var filePath = resolveFile(scope, fileName);
-    if (!fs.existsSync(filePath)) {
-      var initial = fallbackFactory();
-      lastSerialized[filePath] = "";
-      return initial;
-    }
-    try {
-      var raw = fs.readFileSync(filePath, "utf8");
-      var parsed = JSON.parse(raw);
-      lastSerialized[filePath] = raw;
-      if (parsed === null || typeof parsed !== "object") {
-        throw new Error("Root JSON must be object or array");
-      }
-      return parsed;
-    } catch (_err) {
-      try {
-        var backupPath = filePath + ".corrupt-" + Date.now() + ".bak";
-        fs.copyFileSync(filePath, backupPath);
-      } catch (_backupErr) {}
-      var recovered = fallbackFactory();
-      writeJson(scope, fileName, recovered, true);
-      return recovered;
-    }
+    return jsonIo.read(resolveFile(scope, fileName), fallbackFactory);
   }
 
   function writeJson(scope, fileName, data, force) {
-    var filePath = resolveFile(scope, fileName);
-    var serialized = JSON.stringify(data, null, 2);
-    if (!force && lastSerialized[filePath] === serialized && fs.existsSync(filePath)) {
-      return { written: false, path: filePath };
+    return jsonIo.write(resolveFile(scope, fileName), data, { skipIfSame: !force });
+  }
+
+  function assertReadable(scope, fileName) {
+    if (jsonIo.isBlocked(resolveFile(scope, fileName))) {
+      var err = new Error("Backup cancelado: " + fileName + " está em uso por outro programa. Tente novamente em alguns segundos.");
+      err.code = safeJson.BUSY_CODE;
+      throw err;
     }
-    var tmpPath = filePath + ".tmp-" + process.pid + "-" + Date.now();
-    fs.writeFileSync(tmpPath, serialized, "utf8");
-    fs.renameSync(tmpPath, filePath);
-    lastSerialized[filePath] = serialized;
-    return { written: true, path: filePath };
   }
 
   function exportBackup() {
-    return {
+    var bundle = {
       schemaVersion: 1,
       brand: "Totus Tuus Mariae",
       pluginId: pluginId,
@@ -1040,6 +1218,12 @@ function createStorage(options) {
       macros: readJson("plugin", "macros.json", function () { return { items: defaultMacros() }; }),
       keybinds: readJson("plugin", "keybinds.json", defaultKeybinds)
     };
+    // Um arquivo travado viraria "padrão de fábrica" dentro do backup: melhor falhar com aviso
+    assertReadable("hub", "config.json");
+    ["config.json", "slots.json", "presets.json", "macros.json", "keybinds.json"].forEach(function (name) {
+      assertReadable("plugin", name);
+    });
+    return bundle;
   }
 
   // Strictly validates ALL sections BEFORE writing a single byte to disk
@@ -1065,10 +1249,9 @@ function createStorage(options) {
       stagedWrites.push({ scope: "plugin", file: "slots.json", data: slCheck.value });
     }
     if (bundle.presets !== undefined) {
-      if (!bundle.presets || typeof bundle.presets !== "object" || !Array.isArray(bundle.presets.items)) {
-        throw new Error("Backup inválido (presets): lista 'items' inválida.");
-      }
-      stagedWrites.push({ scope: "plugin", file: "presets.json", data: { items: bundle.presets.items } });
+      var prCheck = validatePresets(bundle.presets);
+      if (!prCheck.ok) throw new Error("Backup inválido (presets): " + prCheck.error);
+      stagedWrites.push({ scope: "plugin", file: "presets.json", data: prCheck.value });
     }
     if (bundle.macros !== undefined) {
       var mcCheck = validateMacros(bundle.macros);
@@ -1091,6 +1274,9 @@ function createStorage(options) {
   return {
     hubRoot: hubRoot,
     dataDir: dataDir,
+    pluginDir: dataDir,
+    layerTemplatesDir: layerTemplatesDir,
+    pendingPremiereFile: path.join(dataDir, "pending-premiere-presets.json"),
     userThemesDir: userThemesDir,
     logsDir: logsDir,
     getHubConfig: function () {
@@ -1111,6 +1297,14 @@ function createStorage(options) {
     saveMacros: function (macros) { return writeJson("plugin", "macros.json", macros); },
     getKeybinds: function () { return readJson("plugin", "keybinds.json", defaultKeybinds); },
     saveKeybinds: function (kb) { return writeJson("plugin", "keybinds.json", kb); },
+    getPendingPremiereQueue: function () {
+      var data = readJson("plugin", "pending-premiere-presets.json", function () { return { items: [] }; });
+      return (data && Array.isArray(data.items)) ? data.items : [];
+    },
+    savePendingPremiereQueue: function (list) {
+      var items = Array.isArray(list) ? list : [];
+      return writeJson("plugin", "pending-premiere-presets.json", { items: items }, true);
+    },
     exportBackup: exportBackup,
     importBackup: importBackup,
     sanitizeId: sanitizeId,
@@ -1136,7 +1330,10 @@ module.exports = {
   defaultKeybinds: defaultKeybinds,
   validateMacro: validateMacro,
   validateMacros: validateMacros,
+  validatePresets: validatePresets,
   getDefaultHubRoot: getDefaultHubRoot,
+  getDefaultMogrtDir: getDefaultMogrtDir,
+  assertSafeTestRoot: assertSafeTestRoot,
   defaultBanks: defaultBanks,
   defaultPluginConfig: defaultPluginConfig,
   defaultHubConfig: defaultHubConfig,

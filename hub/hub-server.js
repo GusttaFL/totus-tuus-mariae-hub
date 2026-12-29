@@ -33,7 +33,8 @@ var MIME_TYPES = {
   ".jpeg": "image/jpeg",
   ".png": "image/png",
   ".webp": "image/webp",
-  ".svg": "image/svg+xml"
+  ".svg": "image/svg+xml",
+  ".ttf": "font/ttf"
 };
 
 function sendJson(res, status, payload, closeConn) {
@@ -150,7 +151,7 @@ function downloadHttpsAllowlisted(rawUrl, redirectsLeft) {
 function stopRunningOverlayIfWindows() {
   if (process.platform !== "win32") return;
   try {
-    cp.spawnSync("taskkill", ["/IM", "AugustinusOverlay.exe", "/T", "/F"], {
+    cp.spawnSync(hubManager.system32("taskkill.exe"), ["/IM", "AugustinusOverlay.exe", "/T", "/F"], {
       windowsHide: true,
       stdio: "ignore",
       timeout: 5000
@@ -163,7 +164,7 @@ function enablePlayerDebugModeWindows() {
   var okCount = 0;
   for (var v = 9; v <= 15; v++) {
     var key = "HKCU\\Software\\Adobe\\CSXS." + v;
-    var r = cp.spawnSync("reg.exe", ["add", key, "/v", "PlayerDebugMode", "/t", "REG_SZ", "/d", "1", "/f"], {
+    var r = cp.spawnSync(hubManager.system32("reg.exe"), ["add", key, "/v", "PlayerDebugMode", "/t", "REG_SZ", "/d", "1", "/f"], {
       windowsHide: true,
       encoding: "utf8",
       timeout: 4000
@@ -211,11 +212,9 @@ function validateCatalogObject(parsed, opts) {
     throw new Error("Catálogo remoto excede o limite de 50 plugins.");
   }
   var allowedPrefix = o.allowCustomReleasePrefix ? "https://" : OFFICIAL_RELEASE_PREFIX;
-  var clean = [];
-  for (var i = 0; i < parsed.plugins.length; i++) {
-    var p = parsed.plugins[i];
+  function cleanEntry(p, label) {
     if (!p || typeof p !== "object" || Array.isArray(p)) {
-      throw new Error("Entrada de plugin inválida no catálogo (#" + (i + 1) + ").");
+      throw new Error("Entrada de plugin inválida no catálogo (" + label + ").");
     }
     var id = String(p.id || "");
     var ver = String(p.version || "");
@@ -227,7 +226,7 @@ function validateCatalogObject(parsed, opts) {
     if (dl.indexOf(allowedPrefix) !== 0) {
       throw new Error("URL de download fora do repositório oficial para " + id);
     }
-    clean.push({
+    return {
       id: id,
       name: String(p.name || id).slice(0, 64),
       version: ver,
@@ -239,12 +238,18 @@ function validateCatalogObject(parsed, opts) {
       sizeBytes: typeof p.sizeBytes === "number" ? p.sizeBytes : 0,
       sha256: sha.toLowerCase(),
       changelog: Array.isArray(p.changelog) ? p.changelog.slice(0, 12).map(function (c) { return String(c).slice(0, 220); }) : []
-    });
+    };
   }
+  var clean = parsed.plugins.map(function (p, i) { return cleanEntry(p, "#" + (i + 1)); });
+  if (clean.some(function (p) { return p.id === hubManager.MOTOR_ID; })) throw new Error("O Motor TTM não pode vir na lista de plugins.");
+  // Fica fora de "plugins" para HUBs antigos ignorarem (eles copiariam o pacote para a pasta errada)
+  var motor = parsed.motor ? cleanEntry(parsed.motor, "motor") : null;
+  if (motor && motor.id !== hubManager.MOTOR_ID) throw new Error("ID inválido para o Motor TTM no catálogo.");
   return {
     hub: String(parsed.hub || "Totus Tuus Mariae"),
     schemaVersion: 1,
     updatedAt: String(parsed.updatedAt || new Date().toISOString()),
+    motor: motor,
     plugins: clean
   };
 }
@@ -266,6 +271,12 @@ function createHubServer(options) {
   var remoteCatalogCache = { data: null, fetchedAtMs: 0, source: "local" };
   var boundPort = 0;
 
+  function catalogStatus(catalog) {
+    var list = hubManager.computeCatalogStatus(catalog, extensionsDir);
+    var motor = hubManager.computeMotorStatus(catalog.motor, opts.appData);
+    return motor ? list.concat(motor) : list;
+  }
+
   function loadCatalog() {
     if (remoteCatalogCache.data) return remoteCatalogCache.data;
     var raw = fs.readFileSync(catalogPath, "utf8");
@@ -281,7 +292,7 @@ function createHubServer(options) {
       return Promise.resolve({
         ok: true,
         source: remoteCatalogCache.source,
-        plugins: hubManager.computeCatalogStatus(loadCatalog(), extensionsDir)
+        plugins: catalogStatus(loadCatalog())
       });
     }
     return downloadFn(remoteCatalogUrl).then(function (buf) {
@@ -299,20 +310,21 @@ function createHubServer(options) {
         ok: true,
         source: "remote_github",
         updatedAt: validated.updatedAt,
-        plugins: hubManager.computeCatalogStatus(validated, extensionsDir)
+        plugins: catalogStatus(validated)
       };
     }).catch(function (err) {
       return {
         ok: true,
         source: remoteCatalogCache.data ? remoteCatalogCache.source : "local_fallback",
         warning: (err && err.message) || "Não foi possível consultar atualizações no GitHub.",
-        plugins: hubManager.computeCatalogStatus(loadCatalog(), extensionsDir)
+        plugins: catalogStatus(loadCatalog())
       };
     });
   }
 
   function resolvePluginEntry(pluginId) {
     var catalog = loadCatalog();
+    if (pluginId === hubManager.MOTOR_ID) return catalog.motor && catalog.motor.id === pluginId ? catalog.motor : null;
     for (var i = 0; i < catalog.plugins.length; i++) {
       if (catalog.plugins[i].id === pluginId) return catalog.plugins[i];
     }
@@ -352,10 +364,12 @@ function createHubServer(options) {
       if (!opts.skipOverlayKill && entry.id === "com.totustuusmariae.augustinus") {
         stopRunningOverlayIfWindows();
       }
-      var result = hubManager.installFromZipBuffer(entry.id, zipBuf, {
-        expectedSha256: entry.sha256,
-        extensionsDir: extensionsDir
-      });
+      var result = entry.id === hubManager.MOTOR_ID
+        ? hubManager.installMotorFromBuffer(zipBuf, { expectedSha256: entry.sha256, installer: opts.adobeInstaller, appData: opts.appData })
+        : hubManager.installFromZipBuffer(entry.id, zipBuf, {
+          expectedSha256: entry.sha256,
+          extensionsDir: extensionsDir
+        });
       var debugRes = isRecover && !opts.skipRegistry ? enablePlayerDebugModeWindows() : null;
       return {
         ok: true,
@@ -474,7 +488,7 @@ function createHubServer(options) {
             ok: true,
             hub: "Totus Tuus Mariae",
             catalogSource: remoteCatalogCache.source,
-            plugins: hubManager.computeCatalogStatus(catalog, extensionsDir),
+            plugins: catalogStatus(catalog),
             activeTheme: hubCfg.activeTheme || "christ-is-king",
             themeOverrides: hubCfg.themeOverrides || {},
             themes: listAvailableThemes(builtInThemesDir, storage.userThemesDir)
@@ -558,7 +572,7 @@ if (require.main === module) {
     console.log("[HUB] Totus Tuus Mariae HUB ativo em " + info.url);
     console.log("[HUB] Pressione Ctrl+C ou clique em 'Encerrar HUB' para fechar.");
     if (shouldOpen && process.platform === "win32") {
-      cp.spawn("cmd.exe", ["/c", "start", "", info.url], { windowsHide: true, stdio: "ignore", detached: true }).unref();
+      cp.spawn(hubManager.system32("cmd.exe"), ["/c", "start", "", info.url], { windowsHide: true, stdio: "ignore", detached: true }).unref();
     }
   }).catch(function (err) {
     console.error("[HUB] Erro ao iniciar servidor local:", err.message);

@@ -2,7 +2,7 @@
   "id": "com.totustuusmariae.aquinas",
   "hub": "Totus Tuus Mariae",
   "name": "Aquinas",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "kind": "cep-panel",
   "minPremiere": "24.0",
   "hostApps": ["PPRO"],
