@@ -225,6 +225,21 @@ namespace TotusTuusMariae.OverlayHost
         public static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
     }
 
+    internal static class WindowsPaths
+    {
+        // Barras misturadas ("/\\servidor") também viram caminho de rede: normaliza antes de comparar
+        public static bool IsNetwork(string p)
+        {
+            return p != null && p.TrimStart().Replace('/', '\\').StartsWith("\\\\", StringComparison.Ordinal);
+        }
+
+        // Caminho completo: só pelo nome, um explorer.exe falso ao lado do overlay abriria no lugar
+        public static string Explorer()
+        {
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+        }
+    }
+
     public class ManagerForm : Form
     {
         private readonly StartupConfig _config;
@@ -484,6 +499,8 @@ namespace TotusTuusMariae.OverlayHost
                 }
 
                 core.WebMessageReceived += OnWebMessageReceived;
+                core.NewWindowRequested += delegate (object s, CoreWebView2NewWindowRequestedEventArgs args) { args.Handled = true; };
+                core.PermissionRequested += delegate (object s, CoreWebView2PermissionRequestedEventArgs args) { args.State = CoreWebView2PermissionState.Deny; };
                 core.NavigationStarting += delegate (object s, CoreWebView2NavigationStartingEventArgs args)
                 {
                     if (!args.Uri.StartsWith("https://augustinus.local/", StringComparison.OrdinalIgnoreCase))
@@ -647,8 +664,7 @@ namespace TotusTuusMariae.OverlayHost
                                 && initDir.IndexOf('\0') == -1
                                 && initDir.IndexOf("..", StringComparison.Ordinal) == -1
                                 && initDir.IndexOf("://", StringComparison.Ordinal) == -1
-                                && !initDir.StartsWith("\\\\", StringComparison.Ordinal)
-                                && !initDir.StartsWith("//", StringComparison.Ordinal)
+                                && !WindowsPaths.IsNetwork(initDir)
                                 && !initDir.StartsWith("-", StringComparison.Ordinal)
                                 && Directory.Exists(initDir))
                             {
@@ -671,8 +687,7 @@ namespace TotusTuusMariae.OverlayHost
                                 && initDir.IndexOf('\0') == -1
                                 && initDir.IndexOf("..", StringComparison.Ordinal) == -1
                                 && initDir.IndexOf("://", StringComparison.Ordinal) == -1
-                                && !initDir.StartsWith("\\\\", StringComparison.Ordinal)
-                                && !initDir.StartsWith("//", StringComparison.Ordinal)
+                                && !WindowsPaths.IsNetwork(initDir)
                                 && !initDir.StartsWith("-", StringComparison.Ordinal)
                                 && Directory.Exists(initDir))
                             {
@@ -693,8 +708,7 @@ namespace TotusTuusMariae.OverlayHost
                             && target.IndexOf('\0') == -1
                             && target.IndexOf("..", StringComparison.Ordinal) == -1
                             && target.IndexOf("://", StringComparison.Ordinal) == -1
-                            && !target.StartsWith("\\\\", StringComparison.Ordinal)
-                            && !target.StartsWith("//", StringComparison.Ordinal)
+                            && !WindowsPaths.IsNetwork(target)
                             && !target.StartsWith("-", StringComparison.Ordinal))
                         {
                             try
@@ -702,14 +716,14 @@ namespace TotusTuusMariae.OverlayHost
                                 string full = Path.GetFullPath(target);
                                 if (File.Exists(full))
                                 {
-                                    ProcessStartInfo psi = new ProcessStartInfo("explorer.exe", "/select,\"" + full + "\"");
+                                    ProcessStartInfo psi = new ProcessStartInfo(WindowsPaths.Explorer(), "/select,\"" + full + "\"");
                                     psi.UseShellExecute = false;
                                     Process.Start(psi);
                                     opened = true;
                                 }
                                 else if (Directory.Exists(full))
                                 {
-                                    ProcessStartInfo psi = new ProcessStartInfo("explorer.exe", "\"" + full + "\"");
+                                    ProcessStartInfo psi = new ProcessStartInfo(WindowsPaths.Explorer(), "\"" + full + "\"");
                                     psi.UseShellExecute = false;
                                     Process.Start(psi);
                                     opened = true;
@@ -1010,6 +1024,8 @@ namespace TotusTuusMariae.OverlayHost
                 }
 
                 core.WebMessageReceived += OnWebMessageReceived;
+                core.NewWindowRequested += delegate (object s, CoreWebView2NewWindowRequestedEventArgs args) { args.Handled = true; };
+                core.PermissionRequested += delegate (object s, CoreWebView2PermissionRequestedEventArgs args) { args.State = CoreWebView2PermissionState.Deny; };
                 core.NavigationStarting += delegate (object s, CoreWebView2NavigationStartingEventArgs args)
                 {
                     if (!args.Uri.StartsWith("https://augustinus.local/", StringComparison.OrdinalIgnoreCase))
@@ -2020,7 +2036,7 @@ namespace TotusTuusMariae.OverlayHost
             if (p.IndexOf('\0') != -1) return false;
             if (p.IndexOf("..", StringComparison.Ordinal) != -1) return false;
             if (p.IndexOf("://", StringComparison.Ordinal) != -1) return false;
-            if (p.StartsWith("\\\\", StringComparison.Ordinal) || p.StartsWith("//", StringComparison.Ordinal)) return false;
+            if (WindowsPaths.IsNetwork(p)) return false;
             if (p.StartsWith("-", StringComparison.Ordinal)) return false;
             return true;
         }

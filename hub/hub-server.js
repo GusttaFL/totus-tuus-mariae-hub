@@ -387,7 +387,7 @@ function createHubServer(options) {
 
   function serveSafeStatic(res, rootDir, relPath) {
     var cleanRel = String(relPath || "").replace(/\\/g, "/");
-    if (!cleanRel || cleanRel.indexOf("\0") !== -1 || cleanRel.indexOf("..") !== -1 || cleanRel.charAt(0) === "/") {
+    if (!cleanRel || cleanRel.indexOf("\0") !== -1 || cleanRel.indexOf("..") !== -1 || cleanRel.indexOf(":") !== -1 || cleanRel.charAt(0) === "/") {
       res.writeHead(400);
       res.end("Invalid path");
       return;

@@ -42,7 +42,8 @@ function sanitizeZipEntryPath(entryName, destRoot) {
   if (normalized.indexOf("//") === 0) return null;
   var parts = normalized.split("/");
   for (var i = 0; i < parts.length; i++) {
-    if (parts[i] === "..") return null;
+    // ":" abre fluxo escondido do NTFS; "CON", "NUL"... são dispositivos; o Windows ignora ponto e espaço no fim (".. " vira "..")
+    if (/^\.\.[. ]*$/.test(parts[i]) || parts[i].indexOf(":") !== -1 || /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(parts[i])) return null;
   }
   var resolved = path.resolve(destRoot, normalized);
   var rootResolved = path.resolve(destRoot);

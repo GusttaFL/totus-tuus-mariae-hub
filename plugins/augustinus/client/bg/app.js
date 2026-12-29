@@ -476,11 +476,17 @@
       return false;
     }
 
+    // Caminho completo: só pelo nome, um programa falso na pasta atual ou no PATH abriria no lugar
+    function systemExe(name) {
+      var root = String(process.env.SystemRoot || "");
+      return path.join(/^[a-zA-Z]:[\\/]/.test(root) ? root : "C:\\Windows", "System32", name);
+    }
+
     function killProcessTree(pid) {
       return new Promise(function (resolve) {
         if (!pid) return resolve();
         if (process.platform === "win32") {
-          var killer = cp.spawn("taskkill", ["/PID", String(pid), "/T", "/F"], {
+          var killer = cp.spawn(systemExe("taskkill.exe"), ["/PID", String(pid), "/T", "/F"], {
             windowsHide: true,
             stdio: "ignore"
           });
