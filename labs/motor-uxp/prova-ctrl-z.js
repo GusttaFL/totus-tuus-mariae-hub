@@ -11,9 +11,9 @@ const entrada = (c) => new Promise((r, no) => { fila.push((l) => (/outra janela|
 async function pagina(porta) {
   let t; for (let i = 0; i < 40 && !t; i++) { try { t = (await (await fetch("http://127.0.0.1:" + porta + "/json")).json()).find((x) => x.webSocketDebuggerUrl); } catch (e) {} if (!t) await dorme(500); }
   if (!t) throw new Error("sem página na porta " + porta);
-  const ws = new WebSocket(t.webSocketDebuggerUrl); await new Promise((r, n) => { ws.onopen = r; ws.onerror = () => n(new Error("cdp")); }); let id = 0; const w = {};
-  ws.onmessage = (m) => { const d = JSON.parse(m.data); if (w[d.id]) { w[d.id](d); delete w[d.id]; } };
-  return (js) => new Promise((r, no) => { const n = ++id; w[n] = (d) => { const x = d.result && d.result.exceptionDetails; x ? no(new Error((x.exception && x.exception.description) || x.text)) : r(d.result && d.result.result.value); }; ws.send(JSON.stringify({ id: n, method: "Runtime.evaluate", params: { expression: js, awaitPromise: true, returnByValue: true } })); });
+  const ws = new WebSocket(t.webSocketDebuggerUrl); await new Promise((r, n) => { ws.onopen = r; ws.onerror = () => n(new Error("cdp")); }); let id = 0; const espera = new Map();
+  ws.onmessage = (m) => { const d = JSON.parse(m.data); const f = espera.get(d.id); if (typeof f === "function") { espera.delete(d.id); f(d); } };
+  return (js) => new Promise((r, no) => { const n = ++id; espera.set(n, (d) => { const x = d.result && d.result.exceptionDetails; x ? no(new Error((x.exception && x.exception.description) || x.text)) : r(d.result && d.result.result.value); }); ws.send(JSON.stringify({ id: n, method: "Runtime.evaluate", params: { expression: js, awaitPromise: true, returnByValue: true } })); });
 }
 (async () => {
   console.log(await faz("monta", { video: VIDEO, nomeVideo: path.basename(VIDEO), nome: "TTM ctrlz " + Date.now().toString(36), clipes: 3 }));
@@ -24,12 +24,12 @@ async function pagina(porta) {
   await aug(`window.__adobe_cep__.requestOpenExtension(${JSON.stringify(AQ + ".panel")}, "")`); const pan = await pagina(8804); await dorme(2500);
   const janela = await entrada("frente"); console.log("janela:", janela);
   const dpr = await pan("devicePixelRatio");
-  const alvo = (sel) => pan(`(()=>{const e=document.querySelector(${JSON.stringify(sel)});if(!e)return null;e.scrollIntoView({block:"nearest"});const r=e.getBoundingClientRect();return [screenX+r.x+r.width/2,screenY+r.y+r.height/2].map(v=>Math.round(v*devicePixelRatio)).join(" ")})()`);
-  const clica = async (sel) => entrada("clica " + (await alvo(sel)) + " " + AQ + ".panel");
+  const alvo = () => pan(`(()=>{const e=document.getElementById("btn-apply-curve");if(!e)return null;e.scrollIntoView({block:"nearest"});const r=e.getBoundingClientRect();return [screenX+r.x+r.width/2,screenY+r.y+r.height/2].map(v=>Math.round(v*devicePixelRatio)).join(" ")})()`);
+  const clica = async () => entrada("clica " + (await alvo()) + " " + AQ + ".panel");
   // Posições do layout deste PC (janela maximizada em 2560 de largura): aba do Aquinas, aba da Caecilia e área vazia da timeline
   const ABA = "1515 93", ABA_ANTES = "1694 93", vazio = "clica 1000 612 premiere";
   await entrada("clica " + ABA + " premiere"); await dorme(1200);
-  { const d = await entrada("dono " + (await alvo("#btn-apply-curve"))); console.log("painel embaixo do botão:", d); if (d !== AQ + ".panel") throw new Error("o painel do Aquinas não está na frente"); }
+  { const d = await entrada("dono " + (await alvo())); console.log("painel embaixo do botão:", d); if (d !== AQ + ".panel") throw new Error("o painel do Aquinas não está na frente"); }
   console.log("painel em", await pan("[screenX,screenY,innerWidth,innerHeight].join()"), "dpr", dpr, "| foco:", await pan("document.hasFocus()"));
   const log = () => { try { return fs.readFileSync(path.join(LAB, "dados-prova", "logs", "augustinus.log"), "utf8").split("\n").filter((l) => /Ctrl\+Z/.test(l)).map((l) => l.replace(/^.*Ctrl/, "Ctrl")); } catch (e) { return []; } };
   await faz("seleciona", { clipes: [0] });
@@ -40,7 +40,7 @@ async function pagina(porta) {
   const modo = async (m) => { await pan(`document.querySelector('.aq-mode-btn[data-mode=${m}]').click()`); await dorme(300); };
   let fotos = 0;
   const aplica = async (m, quer) => {
-    await faz("seleciona", { clipes: [0] }); await dorme(1500); await modo(m); await clica("#btn-apply-curve"); await dorme(2500); let k = await n();
+    await faz("seleciona", { clipes: [0] }); await dorme(1500); await modo(m); await clica(); await dorme(2500); let k = await n();
     if (fotos < 3) await entrada("foto " + path.join(LAB, "foto-" + (++fotos) + ".png"));
     console.log("  [" + m + "] eventos:", await eventos(), "| aviso:", await aviso());
     if (quer && k <= 2) { console.log("  clique real não aplicou; aplicando pelo próprio botão"); await pan("document.querySelector('#btn-apply-curve').click()"); await dorme(2500); k = await n(); console.log("  →", k, "kf | aviso:", await aviso()); }
@@ -60,10 +60,10 @@ async function pagina(porta) {
   await entrada("ctrlz"); ok("edição depois da curva sai primeiro", (await espera(() => efs(2), e2 - 1)) === e2 - 1 && (await n()) === k, (await n()) + " kf");
   await dorme(500); await entrada("ctrlz"); ok("  depois sai a curva", (await espera(n, 2)) === 2 && (await efs(1)) === comBlur, (await n()) + " kf");
   // 4. Duas curvas e dois Ctrl+Z rápidos
-  await aplica("elastic", true); await modo("bounce"); await clica("#btn-apply-curve"); await dorme(2500); await entrada(vazio); await dorme(300);
+  await aplica("elastic", true); await modo("bounce"); await clica(); await dorme(2500); await entrada(vazio); await dorme(300);
   await entrada("ctrlz"); await dorme(230); await entrada("ctrlz"); ok("duas curvas, dois Ctrl+Z rápidos", (await espera(n, 2)) === 2 && (await efs(1)) === comBlur, (await n()) + " kf, efeitos do clipe 2: " + (await efs(1)));
   // 5. Curva exata pelo motor, com foco fora e com foco no painel
-  const antesDoModo = await pan("(()=>{const s=document.getElementById('sel-apply-mode');const v=s.value;s.value='native_exact:1frame';s.dispatchEvent(new Event('change',{bubbles:true}));return v})()");
+  await pan("(()=>{const s=document.getElementById('sel-apply-mode');const v=s.value;window.__modoAntes=v;s.value='native_exact:1frame';s.dispatchEvent(new Event('change',{bubbles:true}));return v})()");
   const ksJ = async () => JSON.stringify((await faz("le", R)).ks); const k0 = await ksJ();
   for (const fora of [true, false]) {
     const h0 = await hist(); const kx = await aplica("bezier"); await dorme(1500); const x = await hist();
@@ -71,7 +71,7 @@ async function pagina(porta) {
     await entrada("ctrlz"); await dorme(2500);
     ok("curva exata, foco " + (fora ? "no Premiere" : "no painel") + ": UM Ctrl+Z", kx === 2 && x > h0 && (await hist()) === h0 && (await ksJ()) === k0 && (await efs(1)) === comBlur, "histórico " + h0 + " > " + x + " > " + (await hist()));
   }
-  await pan("(()=>{const s=document.getElementById('sel-apply-mode');s.value=" + JSON.stringify(antesDoModo) + ";s.dispatchEvent(new Event('change',{bubbles:true}))})()");
+  await pan("(()=>{const s=document.getElementById('sel-apply-mode');s.value=window.__modoAntes;s.dispatchEvent(new Event('change',{bubbles:true}))})()");
   // 6. Nada mais do plugin: a tecla volta a ser do Premiere
   await dorme(500); await entrada(vazio); await dorme(300); await entrada("ctrlz"); ok("sem ação do plugin, o Premiere desfaz a edição do usuário", (await espera(() => efs(1), comBlur - 1)) === comBlur - 1);
   await entrada("clica " + ABA_ANTES + " premiere").catch(() => {});
