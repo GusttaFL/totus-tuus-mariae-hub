@@ -283,10 +283,8 @@ auditNeeds("packages/theme-engine/base.css", ["@font-face", "fonts/Poppins-Regul
       if (fs.existsSync(zip) && crypto.createHash("sha256").update(fs.readFileSync(zip)).digest("hex") !== entry.sha256) {
         failures.push("SHA-256 de dist/" + entry.fileName + " não bate com " + rel + ": rode npm.cmd run prepare:release");
       }
-      if (slug === "augustinus") {
-        auditNeeds("scripts/instalar-release.ps1", ["$ExpectedSha256 = \"" + entry.sha256 + "\"", "$PluginVersion = \"" + entry.version + "\""],
-          "Instalador precisa do mesmo SHA-256 e versão do catálogo");
-      }
+      auditNeeds("scripts/instalar-release.ps1", ["Id = \"" + entry.id + "\"; Nome = \"" + entry.name + "\"; Versao = \"" + entry.version + "\"", "Sha256 = \"" + entry.sha256 + "\"", "Url = \"" + entry.downloadUrl + "\""],
+        "Instalador precisa do mesmo SHA-256, versão e link do catálogo");
     });
   });
 })();

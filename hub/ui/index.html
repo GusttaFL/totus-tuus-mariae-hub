@@ -25,7 +25,7 @@
       background: linear-gradient(90deg, rgba(9,10,14,0.92) 0%, rgba(9,10,14,0.74) 55%, rgba(9,10,14,0.28) 100%);
       pointer-events: none;
     }
-    .hub-hero > * { position: relative; z-index: 2; }
+    .hub-hero > *:not(.ttm-corner) { position: relative; z-index: 2; }
     .hub-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
     .hub-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; }
     .hub-log { font-family: var(--ttm-font-mono); font-size: 11px; color: var(--ttm-muted); background: rgba(8,9,13,0.76); border: var(--ttm-border-width) var(--ttm-border-style) var(--ttm-border-soft); border-radius: var(--ttm-slot-radius); padding: 8px 10px; max-height: 110px; overflow-y: auto; white-space: pre-wrap; }
@@ -44,7 +44,7 @@
         <div style="max-width:500px;">
           <span class="ttm-badge">✠ HUB Oficial • Premiere Pro 2026</span>
           <h1 style="margin:8px 0 4px;font-size:24px;font-weight:700;letter-spacing:-0.01em;">Totus Tuus Mariae</h1>
-          <p class="ttm-muted" style="margin:0;font-size:12.5px;line-height:1.5;">Instalador central local e catálogo com validação SHA-256, 4 temas nativos (<strong>Christ is King</strong>, <strong>Aurum</strong>, <strong>Gothic Relic</strong> e <strong>Wireframe</strong>) e instalação sem admin.</p>
+          <p class="ttm-muted" style="margin:0;font-size:12.5px;line-height:1.5;">Instale, atualize e recupere os plugins, e troque o tema de todos de uma vez (são <strong>6 temas</strong>). Cada pacote é conferido antes de entrar.</p>
         </div>
         <span id="hub-mode-badge" class="ttm-badge">Modo Preview</span>
       </div>

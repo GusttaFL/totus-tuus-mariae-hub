@@ -1,20 +1,24 @@
 {
   "hub": "Totus Tuus Mariae",
   "schemaVersion": 1,
-  "updatedAt": "2026-12-26T19:20:00Z",
+  "updatedAt": "2026-12-29T13:11:34Z",
   "plugins": [
     {
       "id": "com.totustuusmariae.augustinus",
       "name": "Augustinus",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "kind": "cep-overlay",
       "minPremiere": "24.0",
-      "fileName": "com.totustuusmariae.augustinus-1.1.0.zip",
+      "fileName": "com.totustuusmariae.augustinus-1.2.0.zip",
       "description": "Console flutuante (Ctrl+Espaço) com até 100 slots dinâmicos, Atalhos globais de teclado/mouse, Meus Presets modulares, lixeira reversível, Ctrl+Z no Premiere, UI Clean com barra de título temática e snapshot com auto-import.",
-      "downloadUrl": "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/augustinus/com.totustuusmariae.augustinus-1.1.0.zip",
-      "sizeBytes": 5797894,
-      "sha256": "3ce47a0ce28ca1a683d146a8b1a142bd55656a4a8aba04246de46460f492b1ff",
+      "downloadUrl": "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/augustinus/com.totustuusmariae.augustinus-1.2.0.zip",
+      "sizeBytes": 6176997,
+      "sha256": "b49b7c682bd7ae1c7a3b1ea17aeac9bc8739ad9dc1c8339deadab7bca7283643",
       "changelog": [
+        "Ctrl+Z mais fiel: volta só o que a ação mudou, devolve a suavização dos keyframes e recusa desfazer com outra sequência aberta, sem perder a ação.",
+        "Fila de presets agora entra mesmo no Premiere quando ele fecha.",
+        "Dados protegidos: arquivo em uso não apaga mais presets, slots e macros; arquivo corrompido volta do último backup.",
+        "Fonte Poppins incluída no plugin e textos de Macros e Atalhos com acentuação corrigida.",
         "UI Clean com abas por sublinhado, seções retráteis, barra de slots em 1/2 linhas, barra de título DWM temática e ícone próprio.",
         "Ctrl+Z inteligente no Premiere + Ctrl+Z/Ctrl+Y no painel, lixeira em todos os Meus Presets e menu de botão direito nos slots."
       ]
@@ -22,33 +26,52 @@
     {
       "id": "com.totustuusmariae.aquinas",
       "name": "Aquinas",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "kind": "cep-panel",
       "minPremiere": "24.0",
-      "fileName": "com.totustuusmariae.aquinas-1.0.0.zip",
-      "description": "Editor de gráficos de keyframes (Bézier, Speed Graph, Multi-Ponto, Back, Bounce, Elastic) com Smart Baking, Re-edição/Unbake, Mini-Timeline multi-clipe e integração HUB Bus.",
-      "downloadUrl": "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/aquinas/com.totustuusmariae.aquinas-1.0.0.zip",
-      "sizeBytes": 5532154,
-      "sha256": "1253dc546423f0783163f93b107b1c06a50933a1a84970d22b02f6b3782a4709",
+      "fileName": "com.totustuusmariae.aquinas-1.1.0.zip",
+      "description": "Editor de gráficos de keyframes (Duplo Valor+Velocidade, Bézier, Speed Graph, Multi-Ponto, Back, Bounce, Elastic) com Smart Baking, Nativo 2kf, exportador .prfpset 2kf Bézier, Mini-Timeline multi-clipe e integração HUB Bus.",
+      "downloadUrl": "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/aquinas/com.totustuusmariae.aquinas-1.1.0.zip",
+      "sizeBytes": 5905569,
+      "sha256": "f093f804f3db653d5548ac039a9d84b29811468f0b0c528dc17de26b7907796a",
       "changelog": [
-        "Lançamento inicial v1.0.0 com Editor Bézier, Speed Graph, Multi-Ponto e curvas Back/Bounce/Elastic.",
-        "Smart Baking alinhado a frames/ticks com re-edição não destrutiva e dock modular de Presets."
+        "Novo modo Curva nativa exata: grava o desenho nas alças dos seus próprios keyframes, sem criar outros (precisa do Motor TTM). Exportador .prfpset corrigido.",
+        "Ctrl+Z não perde mais a ação quando o Premiere recusa, e só registra os trechos em que a curva foi mesmo aplicada.",
+        "Backup automático de curvas e slots, volta para a cor do tema ao apagar a cor de destaque e fonte Poppins incluída.",
+        "Novo modo Duplo (Valor + Velocidade), Quick-Ease, valores ao vivo blindados contra reversão, Ctrl+Z global via HUB Undo Bus com Augustinus, Nativo 2kf, Clean UI e exportador .prfpset 2kf Bézier."
       ]
     },
     {
       "id": "com.totustuusmariae.caecilia",
       "name": "Caecilia",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "kind": "cep-panel",
       "minPremiere": "24.0",
-      "fileName": "com.totustuusmariae.caecilia-1.1.0.zip",
+      "fileName": "com.totustuusmariae.caecilia-1.2.0.zip",
       "description": "Biblioteca segura e atualizada de músicas, SFX, vídeos, fotos, acervo histórico, ícones e logos livres de copyright (com separação clara CC0/PD vs CC BY), Watchdog anti-comprometimento e sugestão por IA híbrida (Local, MCP e Gemini).",
-      "downloadUrl": "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/caecilia/com.totustuusmariae.caecilia-1.1.0.zip",
-      "sizeBytes": 5576742,
-      "sha256": "bff3ae41c1cf16340d890f49f8d0c547f90ea4a4dc77f4700eb4772a9445de24",
+      "downloadUrl": "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/caecilia/com.totustuusmariae.caecilia-1.2.0.zip",
+      "sizeBytes": 5996825,
+      "sha256": "16b1490059455aafd1146aeea4c8702764b7b77dd2492879d59af49166f7fdef",
       "changelog": [
+        "Limpar Cache não apaga mais as mídias baixadas que os projetos usam.",
+        "Reescanear a pasta mantém a análise da IA e as categorias escolhidas à mão; HD externo desligado não esvazia a biblioteca.",
+        "IA atualizada para o Gemini 3.5 Flash-Lite (o modelo antigo foi desligado pelo Google); a troca é automática.",
+        "Fonte em quarentena só volta depois de uma verificação íntegra; prévia do Jamendo e direitos da Library of Congress corrigidos.",
+        "Backup automático de configurações, favoritos e biblioteca, e fonte Poppins incluída.",
         "Busca PT-BR ↔ EN com consenso multi-dicionário, isolamento Música vs SFX, player dual-deck com faixa completa (crossfade 160ms), seek seguro de vídeo e verificação ao vivo de chaves API."
       ]
     }
-  ]
+  ],
+  "motor": {
+    "id": "com.totustuusmariae.motor",
+    "name": "Motor TTM",
+    "version": "1.0.1",
+    "kind": "uxp",
+    "minPremiere": "26.2.0",
+    "fileName": "com.totustuusmariae.motor-1.0.1.ccx",
+    "sizeBytes": 8368,
+    "sha256": "503b142e6b5ff55a0f3598ceb0b37dcea389266af51166db0dfa98ea795d52e6",
+    "description": "Motor sem painel que dá aos plugins as funções novas do Premiere, como a curva nativa exata do Aquinas e do Augustinus. Instale com o Premiere fechado.",
+    "downloadUrl": "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/hub/com.totustuusmariae.motor-1.0.1.ccx"
+  }
 }

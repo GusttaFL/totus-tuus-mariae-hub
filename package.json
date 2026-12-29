@@ -1,6 +1,6 @@
 {
   "name": "totus-tuus-mariae-hub",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "Totus Tuus Mariae HUB ecosystem and Augustinus plugin for Adobe Premiere Pro 2026",
   "scripts": {
@@ -9,7 +9,7 @@
     "sync:aquinas": "node scripts/sync-plugin-assets.js aquinas",
     "sync:caecilia": "node scripts/sync-plugin-assets.js caecilia",
     "build:overlay": "powershell -NoProfile -ExecutionPolicy Bypass -File packages/overlay-host/build-overlay.ps1",
-    "test": "node --test tests/security.test.js tests/prfpset-parser.test.js tests/storage-and-themes.test.js tests/hub-manager.test.js tests/search.test.js tests/label-colors.test.js tests/virtual-editing-e2e.test.js tests/macro-extreme.test.js tests/modular-presets-slots-keybinds.test.js tests/clean-ui-undo-trash.test.js tests/p1-p4-presets-search-layers.test.js tests/aquinas-curve-engine.test.js tests/aquinas-host-e2e.test.js tests/aquinas-editing-simulation.test.js tests/aquinas-extreme-usability-security.test.js tests/caecilia-security-and-watchdog.test.js tests/caecilia-engines-and-store.test.js tests/caecilia-extreme-user-simulation.test.js tests/caecilia-performance-and-ux.test.js tests/caecilia-storage-and-local-library.test.js tests/caecilia-search-and-live-folder.test.js tests/caecilia-audio-analyzer.test.js tests/caecilia-guard-and-analysis.test.js tests/regressions-2026-12-28.test.js tests/premiere-rigido.test.js tests/motor-ttm.test.js tests/preset-curvas.test.js tests/code-scanning.test.js",
+    "test": "node --test tests/security.test.js tests/prfpset-parser.test.js tests/storage-and-themes.test.js tests/hub-manager.test.js tests/search.test.js tests/label-colors.test.js tests/virtual-editing-e2e.test.js tests/macro-extreme.test.js tests/modular-presets-slots-keybinds.test.js tests/clean-ui-undo-trash.test.js tests/p1-p4-presets-search-layers.test.js tests/aquinas-curve-engine.test.js tests/aquinas-host-e2e.test.js tests/aquinas-editing-simulation.test.js tests/aquinas-extreme-usability-security.test.js tests/caecilia-security-and-watchdog.test.js tests/caecilia-engines-and-store.test.js tests/caecilia-extreme-user-simulation.test.js tests/caecilia-performance-and-ux.test.js tests/caecilia-storage-and-local-library.test.js tests/caecilia-search-and-live-folder.test.js tests/caecilia-audio-analyzer.test.js tests/caecilia-guard-and-analysis.test.js tests/caecilia-secret-box.test.js tests/caecilia-gemini-broken-answers.test.js tests/regressions-2026-12-28.test.js tests/premiere-rigido.test.js tests/motor-ttm.test.js tests/preset-curvas.test.js tests/code-scanning.test.js tests/instalador-e-release.test.js",
     "audit": "node tests/syntax-and-privacy-audit.js",
     "package:augustinus": "node scripts/package-plugin.js augustinus",
     "package:aquinas": "node scripts/package-plugin.js aquinas",
