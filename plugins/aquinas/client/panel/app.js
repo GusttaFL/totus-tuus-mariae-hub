@@ -645,7 +645,7 @@
 
   // ---- ExtendScript Host Bridge ----
   function escapeExtendScriptPath(p) {
-    return String(p || "").replace(/\\/g, "/").replace(/"/g, "\\\"");
+    return JSON.stringify(String(p || "").replace(/\\/g, "/")).slice(1, -1); // o texto entra entre aspas no script
   }
 
   function ensureHostLoaded() {

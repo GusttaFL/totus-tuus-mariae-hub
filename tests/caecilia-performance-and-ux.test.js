@@ -2,6 +2,7 @@
 
 var test = require("node:test");
 var assert = require("node:assert/strict");
+var isHost = require("./helpers/url-host.js");
 var fs = require("fs");
 var path = require("path");
 var os = require("os");
@@ -101,7 +102,7 @@ test("streaming & abort: onPartial fires early before slow provider finishes; st
             }, 5);
           });
         }
-        if (url.indexOf("openaccess-api.clevelandart.org") !== -1) {
+        if (isHost(url, "openaccess-api.clevelandart.org")) {
           return new Promise(function (resolve) {
             slowTimer = setTimeout(function () {
               resolve({
@@ -197,4 +198,46 @@ test("ui guards: dual audio decks, safe video seek clamping, strict stopAllPrevi
   assert.ok(appJs.indexOf("state.tab !== \"explore\"") !== -1);
   assert.ok(appJs.indexOf("prewarmIncompetech") !== -1);
   assert.ok(appJs.indexOf("verifyApiKey") !== -1);
+});
+
+test("relevance: Wikimedia filters .tif/.pdf/duplicates, demotes vinyl scans, and ALL interleaves sources", async function () {
+  var wm = providersMod.normalizeByProvider("wikimedia", {
+    query: {
+      pages: {
+        "1": { pageid: 1, title: "File:Epic_Banner.webp", imageinfo: [{ url: "https://upload.wikimedia.org/epic.webp", thumburl: "https://upload.wikimedia.org/epic_t.webp", mime: "image/webp", extmetadata: { LicenseShortName: { value: "CC0" } } }] },
+        "2": { pageid: 2, title: "File:Epic_Banner.tif", imageinfo: [{ url: "https://upload.wikimedia.org/epic.tif", mime: "image/tiff", extmetadata: { LicenseShortName: { value: "CC0" } } }] },
+        "3": { pageid: 3, title: "File:Epic_Banner.jpg", imageinfo: [{ url: "https://upload.wikimedia.org/epic.jpg", thumburl: "https://upload.wikimedia.org/epic_j.jpg", mime: "image/jpeg", extmetadata: { LicenseShortName: { value: "CC0" } } }] },
+        "4": { pageid: 4, title: "File:Book.pdf", imageinfo: [{ url: "https://upload.wikimedia.org/book.pdf", mime: "application/pdf", extmetadata: { LicenseShortName: { value: "CC0" } } }] }
+      }
+    }
+  }, "ALL");
+  assert.equal(wm.length, 1, "Must filter .tif/.pdf and deduplicate matching stem");
+  assert.equal(wm[0].title, "Epic Banner");
+
+  var exp = sentiment.expandSentimentQuery("epic", "ALL");
+  var cleanTitleScore = sentiment.scoreAsset({ title: "Epic Orchestra", sourceId: "incompetech", tags: ["epic"] }, exp, null, { category: "ALL" });
+  var noisyVinylScore = sentiment.scoreAsset({ title: "God Gave Rock and Roll to You single side-A yellow 1970s Epic logo.webp", sourceId: "wikimedia", tags: ["image"] }, exp, null, { category: "ALL" });
+  assert.ok(cleanTitleScore > noisyVinylScore + 20, "Clean Epic title must strongly outrank noisy vinyl scan filename");
+
+  var tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ttm-cc-div-"));
+  try {
+    var st = storeMod.createCaeciliaStore({ core: core, baseDir: tmp });
+    var hub = providersMod.createMediaHub({
+      store: st,
+      transport: function (url) {
+        if (url.indexOf("api.iconify.design/search") !== -1) {
+          return { statusCode: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ icons: ["mdi:epic1", "mdi:epic2", "mdi:epic3", "mdi:epic4"] }) };
+        }
+        if (isHost(url, "openaccess-api.clevelandart.org")) {
+          return { statusCode: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ data: [{ id: 10, title: "Epic Battle", share_license_status: "CC0", images: { web: { url: "https://openaccess-cdn.clevelandart.org/10.jpg" } } }] }) };
+        }
+        return { statusCode: 404, headers: {}, body: "{}" };
+      }
+    });
+    var res = await hub.search({ query: "epic", category: "ALL", skipLexicon: true, providerIds: ["iconify", "cleveland"] });
+    var topSources = res.freeNoAttr.slice(0, 4).map(function (x) { return x.sourceId; });
+    assert.ok(topSources.indexOf("cleveland") !== -1, "ALL diversity must bring Cleveland into top 4 alongside Iconify");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

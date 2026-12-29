@@ -2,6 +2,7 @@
 
 var test = require("node:test");
 var assert = require("node:assert/strict");
+var isHost = require("./helpers/url-host.js");
 var fs = require("fs");
 var path = require("path");
 var os = require("os");
@@ -38,7 +39,7 @@ test("source-security: strict HTTPS allowlist, port, credentials, and bare IP ch
   assert.equal(sec.validateProviderUrl("https://127.0.0.1/v1/audio/", "openverse").ok, false);
   assert.equal(sec.validateProviderUrl("https://api.openverse.org/x", "met").ok, false);
   assert.equal(sec.validateProviderUrl("https://images.metmuseum.org/a.jpg", "met").ok, true);
-  assert.equal(sec.validateProviderUrl("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent", "gemini").ok, true);
+  assert.equal(sec.validateProviderUrl("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent", "gemini").ok, true);
   assert.equal(sec.validateProviderUrl("https://generativelanguage.googleapis.com/x", "openverse").ok, false);
 });
 
@@ -177,13 +178,13 @@ test("watchdog: auto-quarantines compromised provider (HTML spoof & rogue redire
     var wd = sec.createSourceWatchdog({
       store: store,
       transport: function (url) {
-        if (url.indexOf("openverse.org") !== -1) {
+        if (isHost(url, "openverse.org")) {
           if (spoofed) {
             return { statusCode: 200, headers: { "content-type": "text/html" }, body: "<!DOCTYPE html><html><script>phish()</script></html>" };
           }
           return { statusCode: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ results: [] }) };
         }
-        if (url.indexOf("metmuseum.org") !== -1) {
+        if (isHost(url, "metmuseum.org")) {
           return { statusCode: 302, headers: { location: "https://hijacked.example.net/steal" }, body: "" };
         }
         return { statusCode: 200, headers: { "content-type": "application/json" }, body: "{}" };

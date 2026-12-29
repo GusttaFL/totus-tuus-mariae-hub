@@ -2,6 +2,7 @@
 
 var test = require("node:test");
 var assert = require("node:assert/strict");
+var isHost = require("./helpers/url-host.js");
 var fs = require("fs");
 var path = require("path");
 var os = require("os");
@@ -164,7 +165,11 @@ test("media-providers: normalizers handle all providers and strictly drop NC/ND/
   // DEFAULT_CATEGORY_QUERIES covers every category & suggestAsYouType adapts to category
   assert.ok(sentiment.DEFAULT_CATEGORY_QUERIES && sentiment.DEFAULT_CATEGORY_QUERIES.ALL);
   sentiment.MEDIA_CATEGORIES.forEach(function (cat) {
-    assert.ok(sentiment.DEFAULT_CATEGORY_QUERIES[cat.id], "missing default query for " + cat.id);
+    if (cat.id === "my_imports") {
+      assert.equal(sentiment.DEFAULT_CATEGORY_QUERIES[cat.id], "", "my_imports defaults to empty (show all imported items)");
+    } else {
+      assert.ok(sentiment.DEFAULT_CATEGORY_QUERIES[cat.id], "missing default query for " + cat.id);
+    }
     var catSug = sentiment.suggestAsYouType("", cat.id);
     assert.ok(catSug.suggestions.length >= 3, "expected broad initial suggestions for " + cat.id);
   });
@@ -204,7 +209,7 @@ test("store: validates config, isolates secrets, recovers corrupt JSON, blocks p
     // Corrupt config auto-recovers with backup
     var cfgPath = path.join(st.dataDir, "caecilia-config.json");
     fs.writeFileSync(cfgPath, "{broken!!", "utf8");
-    assert.equal(st.getConfig().themePreset, "caecilia-rubric");
+    assert.equal(st.getConfig().themePreset, "wireframe-lowfi", "arquivo corrompido volta do último backup, não do padrão");
     assert.ok(fs.readdirSync(st.dataDir).some(function (f) { return f.indexOf(".corrupt-") !== -1; }));
 
     // Favorites & HUB Bus payload
@@ -277,7 +282,7 @@ test("ai-advisor: local heuristic, MCP pack roundtrip, and Gemini opt-in header-
     var gem = await aiMod.analyzeWithGemini({
       optIn: true,
       apiKey: "TESTKEY123",
-      model: "gemini-2.5-flash",
+      model: "gemini-3.5-flash-lite",
       timelineInfo: tl,
       transcriptText: "Cena épica de superação",
       transport: function (url, reqOpts) {
@@ -303,7 +308,7 @@ test("ai-advisor: local heuristic, MCP pack roundtrip, and Gemini opt-in header-
     await aiMod.analyzeWithGemini({
       optIn: true,
       apiKey: "TESTKEY123",
-      model: "gemini-2.5-flash",
+      model: "gemini-3.5-flash-lite",
       timelineInfo: tl,
       transcriptText: "Teste seguro",
       framePaths: [
@@ -487,19 +492,19 @@ test("lexicon-consensus: multi-dictionary weighted vote picks consensus term and
       store: st,
       transport: function (url) {
         hits++;
-        if (url.indexOf("pt.wiktionary.org") !== -1) {
+        if (isHost(url, "pt.wiktionary.org")) {
           return { statusCode: 200, body: JSON.stringify({ parse: { wikitext: { "*": "{{trad|en|notebook}}\n{{trad|en|pad}}" } } }) };
         }
-        if (url.indexOf("en.wiktionary.org") !== -1) {
+        if (isHost(url, "en.wiktionary.org")) {
           return { statusCode: 200, body: JSON.stringify({ parse: { wikitext: { "*": "==Portuguese==\n# [[notebook]]\n# [[exercise book]]" } } }) };
         }
-        if (url.indexOf("api.mymemory.translated.net") !== -1) {
+        if (isHost(url, "api.mymemory.translated.net")) {
           return { statusCode: 200, body: JSON.stringify({ responseData: { translatedText: "notebook" }, matches: [{ translation: "notebook" }] }) };
         }
-        if (url.indexOf("api.dictionaryapi.dev") !== -1) {
+        if (isHost(url, "api.dictionaryapi.dev")) {
           return { statusCode: 200, body: JSON.stringify([{ word: "notebook", meanings: [{ synonyms: ["journal", "notepad"] }] }]) };
         }
-        if (url.indexOf("api.datamuse.com") !== -1) {
+        if (isHost(url, "api.datamuse.com")) {
           return { statusCode: 200, body: JSON.stringify([{ word: "diary" }, { word: "pad" }]) };
         }
         return { statusCode: 404, body: "{}" };

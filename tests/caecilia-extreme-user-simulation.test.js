@@ -2,6 +2,7 @@
 
 var test = require("node:test");
 var assert = require("node:assert/strict");
+var isHost = require("./helpers/url-host.js");
 var fs = require("fs");
 var path = require("path");
 var os = require("os");
@@ -195,10 +196,10 @@ test("extreme E2E simulation: 600+ clips, locked tracks, Adjustment Layer 3600s,
     var wd = sec.createSourceWatchdog({
       store: store,
       transport: function (url) {
-        if (url.indexOf("archive.org") !== -1) {
+        if (isHost(url, "archive.org")) {
           return { statusCode: 302, headers: { location: "https://malware.example.org/evil.zip" }, body: "" };
         }
-        if (url.indexOf("openverse.org") !== -1) {
+        if (isHost(url, "openverse.org")) {
           return {
             statusCode: 200,
             headers: { "content-type": "application/json" },
@@ -219,10 +220,10 @@ test("extreme E2E simulation: 600+ clips, locked tracks, Adjustment Layer 3600s,
       store: store,
       watchdog: wd,
       transport: function (url) {
-        if (url.indexOf("archive.org") !== -1) {
+        if (isHost(url, "archive.org")) {
           return { statusCode: 302, headers: { location: "https://malware.example.org/evil.zip" }, body: "" };
         }
-        if (url.indexOf("openverse.org") !== -1) {
+        if (isHost(url, "openverse.org")) {
           return {
             statusCode: 200,
             headers: { "content-type": "application/json" },
