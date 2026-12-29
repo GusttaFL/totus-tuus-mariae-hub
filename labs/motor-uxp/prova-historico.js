@@ -1,0 +1,46 @@
+"use strict";
+// Mede o histórico do Premiere: o que muda undoStackIndex e o que um Ctrl+Z desfaz depois de uma curva do Aquinas.
+// Rodar: prova-motor.ps1 -Prova prova-historico.js (Premiere fechado; usa só o projeto do laboratório)
+const path = require("path"), { LAB, RAIZ } = require("./cliente.js"), { ponte } = require("./prova-motor.js"), E = require(path.join(RAIZ, "plugins/aquinas/client/shared/curve-engine.js"));
+const VIDEO = path.join(LAB, "video-teste.mp4"), F = (q) => Math.round(q * 30) * 8475667200;
+const faz = async (cmd, a, e) => { const r = await ponte(cmd, a, e); if (!r.ok) throw new Error(cmd + ": " + r.error); return r.data; };
+const hist = () => faz("desfaz", { n: 0 });
+(async () => {
+  console.log(await faz("monta", { video: VIDEO, nomeVideo: path.basename(VIDEO), nome: "TTM historico " + Date.now().toString(36), clipes: 3 }));
+  const comps = await faz("efeitos", { clipe: 0 }), mo = comps.findIndex((c) => c.match === "AE.ADBE Motion"), R = { clipe: 0, comp: mo, prop: 4 };
+  const ks = async () => { const k = (await faz("le", R)).ks; return k.length + " kf [" + k.slice(0, 4).map((x) => x[1]).join(", ") + (k.length > 4 ? ", …" : "") + "]"; };
+  const passo = async (nome, f) => { const a = await hist(); let x; try { x = await f(); } catch (e) { x = "ERRO " + e.message; } const b = await hist(); console.log(`${String(a).padStart(4)} → ${String(b).padEnd(4)} ${a === b ? "igual " : "MUDOU "} ${nome} | ${await ks()}${x && x.ok === false ? " | " + x.error : typeof x === "string" ? " | " + x : ""}`); return x; };
+  await passo("nada", async () => {});
+  await passo("selecionar clipe", () => faz("seleciona", { clipes: [0] }));
+  await passo("selecionar outro e voltar", async () => { await faz("seleciona", { clipes: [1] }); await faz("seleciona", { clipes: [0] }); });
+  await passo("mover playhead", () => faz("aquinas.jumpPlayhead", { timeSec: 2 }));
+  await passo("ler clipes (inspect)", async () => { await faz("aquinas.inspectSelectedClips"); });
+  await passo("efeito por QE no clipe 2 (edição nativa A)", () => faz("efeito", { clipe: 1, nome: "Gaussian Blur" }).then(() => {}));
+  await passo("keyframes por script", () => faz("anima", { ...R, ks: [[F(1), 0], [F(3), 40]] }).then(() => {}));
+  const trechos = async () => { const d = await faz("aquinas.inspectSelectedClips"), o = []; d.clips.forEach((c) => c.properties.forEach((p) => { if (p.propIndex !== 4 || p.keys.length < 2) return; const a = p.keys[0], b = p.keys[p.keys.length - 1]; o.push({ clipUid: c.clipUid, compIndex: p.compIndex, compMatchName: p.compMatchName, compDisplayName: p.compDisplayName, propIndex: p.propIndex, propDisplayName: p.propDisplayName, startSec: a.timeSec, endSec: b.timeSec, startTicks: a.ticks, endTicks: b.ticks, startValue: a.value, endValue: b.value }); })); return o; };
+  const elastic = async () => { const o = await trechos(); o.forEach((x) => { const k = []; for (let i = 0; i <= 60; i++) { const t = i / 60, v = 1 - Math.pow(2, -10 * t) * Math.cos(t * 20); k.push({ timeSec: x.startSec + (x.endSec - x.startSec) * t, value: x.startValue + (x.endValue - x.startValue) * v, interp: 0 }); } x.keys = k; x.mode = "smart_bake"; }); return ponte("aquinas.applyBakedSpans", { operations: o, undoLabel: "Elastic prova" }); };
+  const exato = async () => { const o = await trechos(); o.forEach((x) => { x.curve = { type: "bezier", x1: 0.8, y1: 0, x2: 0.2, y2: 1 }; }); return ponte("exato", { ops: o, nome: "Exata" }); };
+  await passo("ELASTIC por script", elastic);
+  await passo("Ctrl+Z do Premiere (1)", () => faz("desfaz", { n: 1 }).then(() => {}));
+  console.log("   efeitos do clipe 2 depois:", (await faz("efeitos", { clipe: 1 })).length);
+  await passo("Ctrl+Z do Premiere (2)", () => faz("desfaz", { n: 1 }).then(() => {}));
+  await passo("refaz a cena: keyframes", () => faz("anima", { ...R, ks: [[F(1), 0], [F(3), 40]] }).then(() => {}));
+  await faz("seleciona", { clipes: [0] });
+  await passo("ELASTIC", elastic);
+  await passo("desfazer do Aquinas", () => ponte("aquinas.undoLastApply"));
+  await passo("CURVA EXATA (motor)", exato);
+  await passo("Ctrl+Z do Premiere", () => faz("desfaz", { n: 1 }).then(() => {}));
+  await passo("CURVA EXATA (motor)", exato);
+  await passo("CURVA EXATA de novo", exato);
+  await passo("desfazer do Aquinas (motor)", () => ponte("exatoDesfaz"));
+  await passo("Ctrl+Z do Premiere depois disso", () => faz("desfaz", { n: 1 }).then(() => {}));
+  await passo("CURVA EXATA (motor)", exato);
+  await passo("edição nativa B no clipe 3", () => faz("efeito", { clipe: 2, nome: "Gaussian Blur" }).then(() => {}));
+  await passo("Ctrl+Z desfaz a B", () => faz("desfaz", { n: 1 }).then(() => {}));
+  await passo("ELASTIC por cima", elastic);
+  await passo("edição nativa C no clipe 3", () => faz("efeito", { clipe: 2, nome: "Gaussian Blur" }).then(() => {}));
+  await passo("Ctrl+Z desfaz a C", () => faz("desfaz", { n: 1 }).then(() => {}));
+  await passo("velocidade no clipe 2", () => faz("velocidade", { clipe: 1, v: 2 }).then(() => {}));
+  await passo("Ctrl+Z da velocidade", () => faz("desfaz", { n: 1 }).then(() => {}));
+  await faz("seleciona", { clipes: [0] });
+})().catch((e) => { console.log("ERRO", e.message); process.exitCode = 1; });

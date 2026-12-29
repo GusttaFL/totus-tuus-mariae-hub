@@ -231,11 +231,8 @@ if (fs.existsSync(overlayCsPath)) {
   if (overlayCsTxt.indexOf('msg.ContainsKey("initialDir")') === -1) {
     failures.push("File dialog regression: OverlayHost.cs browseFolder/browseFile must support initialDir");
   }
-  if (overlayCsTxt.indexOf("0xBB") === -1 || overlayCsTxt.indexOf("0xBD") === -1) {
-    failures.push("Undo nav key regression: OverlayHost.cs IsPlaybackOrNavKey must keep 0xBB/0xBD zoom keys safe");
-  }
-  if (overlayCsTxt.indexOf("WM_LBUTTONDOWN") === -1 || overlayCsTxt.indexOf("NotifyUndoDisarmAsync") === -1) {
-    failures.push("Smart Undo mouse disarm regression: OverlayHost.cs must disarm on WM_LBUTTONDOWN via NotifyUndoDisarmAsync");
+  if (overlayCsTxt.indexOf("/api/undo/disarm") !== -1 || overlayCsTxt.indexOf("NoteTyping") === -1) {
+    failures.push("Ctrl+Z: OverlayHost.cs não pode desligar a captura em clique ou atalho; quem decide é o undo-coordinator");
   }
 }
 
@@ -313,8 +310,8 @@ if (fs.existsSync(augBgAuditPath)) {
   if (bgAuditTxt.indexOf("buildMogrtFromPrproj") === -1 || bgAuditTxt.indexOf("mogrt_auto") === -1) {
     failures.push("MOGRT auto-create regression: augustinus/bg/app.js must support kind='mogrt_auto' using buildMogrtFromPrproj");
   }
-  if (bgAuditTxt.indexOf("POST /api/undo/disarm") === -1 || bgAuditTxt.indexOf("autoUndoStreak") === -1) {
-    failures.push("Smart Undo streak regression: augustinus/bg/app.js must expose POST /api/undo/disarm and track autoUndoStreak");
+  if (bgAuditTxt.indexOf("POST /api/undo/disarm") === -1 || bgAuditTxt.indexOf("createUndoCoordinator") === -1) {
+    failures.push("Ctrl+Z: augustinus/bg/app.js precisa usar o undo-coordinator e manter POST /api/undo/disarm");
   }
 }
 
@@ -601,7 +598,7 @@ if (fs.existsSync(augBgPathForSlots)) {
   if (augBgSlotsTxt.indexOf("com.totustuusmariae.augustinus.slotsUpdated") === -1) {
     failures.push("Cross-plugin sync regression: augustinus/bg/app.js must listen for slotsUpdated");
   }
-  if (augBgSlotsTxt.indexOf("com.totustuusmariae.hub.undo.armed") === -1 || augBgSlotsTxt.indexOf("com.totustuusmariae.hub.undo.execute") === -1) {
+  if (augBgSlotsTxt.indexOf("com.totustuusmariae.hub.undo.armed") === -1 || augBgSlotsTxt.indexOf("askPlugin(\"execute\"") === -1) {
     failures.push("HUB Undo regression: augustinus/bg/app.js must orchestrate hub.undo.armed and hub.undo.execute");
   }
 }

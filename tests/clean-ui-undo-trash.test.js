@@ -923,7 +923,7 @@ test("PPRO.jsx: Roughen Edges preset flushes updateUI=true on all static params,
   assert.deepEqual(colorCalls, [[255, 153, 51, 0, true]]);
 });
 
-test("bg/app.js: autoUndoStreak disarms after manual edit so next Ctrl+Z never removes earlier effect", async function () {
+test("bg/app.js: depois de uma edição manual, o Ctrl+Z tira a edição e só depois o efeito do plugin", async function () {
   var tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "aug-undo-streak-"));
   var fakeAppData = path.join(tmpRoot, "appdata");
   fs.mkdirSync(fakeAppData, { recursive: true });
@@ -940,6 +940,7 @@ test("bg/app.js: autoUndoStreak disarms after manual edit so next Ctrl+Z never r
   var bgCode = fs.readFileSync(bgPath, "utf8");
   var bgReq = Module.createRequire(bgPath);
   var hostStack = [];
+  var history = [5, 6]; // números do histórico do Premiere
   var overlayCmds = [];
   var beforeUnload = null;
   var srvPort = 0;
@@ -955,12 +956,15 @@ test("bg/app.js: autoUndoStreak disarms after manual edit so next Ctrl+Z never r
           if (script.indexOf("typeof $._TTM_AUGUSTINUS") !== -1) return cb("true");
           if (script.indexOf("$._TTM_AUGUSTINUS.applyEffect") !== -1) {
             hostStack.push("FX");
+            history.push(history[history.length - 1] + 1);
             return cb(JSON.stringify({ ok: true, data: { name: "FX" } }));
           }
           if (script.indexOf("$._TTM_AUGUSTINUS.undoLastApply") !== -1) {
             var u = hostStack.pop();
             return cb(JSON.stringify({ ok: true, data: { undoneName: u || "FX", remainingUndoCount: hostStack.length } }));
           }
+          if (script.indexOf("$._TTM_AUGUSTINUS.historyMark") !== -1) return cb(JSON.stringify({ ok: true, data: { index: history[history.length - 1], project: "P" } }));
+          if (script.indexOf("$._TTM_AUGUSTINUS.nativeUndo") !== -1) history.pop();
           return cb(JSON.stringify({ ok: true, data: {} }));
         },
         dispatchEvent: function (ev) {
@@ -1053,20 +1057,29 @@ test("bg/app.js: autoUndoStreak disarms after manual edit so next Ctrl+Z never r
     assert.equal(a1.status, 200);
     assert.equal(hostStack.length, 1);
 
-    // 2) User manually edits something in Premiere -> overlay sends POST /api/undo/disarm
-    var d1 = await post("/api/undo/disarm", {});
-    assert.equal(d1.status, 200);
-    assert.equal(d1.json.autoUndoStreak, 0);
+    // 2) O usuário edita algo à mão: o Premiere cria um passo novo. Nenhum clique desliga a captura.
+    history.push(20);
 
-    // 3) Apply Effect #2 (hostStack now has 2 items, autoUndoStreak = 1!)
+    // 3) Efeito #2 do plugin, por cima da edição
     var a2 = await post("/api/apply", { type: "FX", matchName: "Blur", displayName: "Blur" });
     assert.equal(a2.status, 200);
     assert.equal(hostStack.length, 2);
 
-    // 4) Press Ctrl+Z once -> undoes ONLY Effect #2, autoUndoStreak drops to 0, MUST NOT re-arm!
-    var u1 = await post("/api/undo", {});
-    assert.equal(u1.status, 200);
+    // 4) Ctrl+Z tira só o efeito #2; o seguinte tira a edição do usuário, e o efeito #1 fica
+    await post("/api/undo", {});
     assert.equal(hostStack.length, 1);
+    var u2 = await post("/api/undo", {});
+    assert.equal(u2.json.data.nativeUndo, true);
+    assert.equal(hostStack.length, 1, "o efeito anterior não pode sair no lugar da edição");
+    assert.equal(history[history.length - 1], 7);
+
+    // 5) Agora sim é a vez do efeito #1
+    await post("/api/undo", {});
+    assert.equal(hostStack.length, 0);
+
+    // 6) O próximo é da edição anterior do usuário: passa pelo rastro do efeito e a captura desliga
+    await post("/api/undo", {});
+    assert.deepEqual(history, [5]);
 
     // Confirm overlay DISARM_UNDO state via /api/bootstrap undoArmedCount === 0
     var bootRes = await new Promise(function (resolve, reject) {

@@ -878,6 +878,9 @@ namespace TotusTuusMariae.OverlayHost
         private volatile bool _undoArmed = false;
         private volatile bool _smartPremiereUndo = true;
         private DateTime _lastUndoFireUtc = DateTime.MinValue;
+        // Letras seguidas depois do último clique: sinal de texto sendo digitado no Premiere
+        private int _typedRun = 0;
+        private DateTime _lastLetterUtc = DateTime.MinValue;
         private bool _isReady = false;
         private bool _isDraggingOrResizing = false;
         private DateTime _lastShownAtUtc = DateTime.MinValue;
@@ -1151,20 +1154,6 @@ namespace TotusTuusMariae.OverlayHost
             else post();
         }
 
-        private static bool IsPlaybackOrNavKey(int vk)
-        {
-            if (vk == NativeWin32.VK_CONTROL || vk == NativeWin32.VK_LCONTROL || vk == NativeWin32.VK_RCONTROL) return true;
-            if (vk == NativeWin32.VK_SHIFT || vk == NativeWin32.VK_LSHIFT || vk == NativeWin32.VK_RSHIFT) return true;
-            if (vk == NativeWin32.VK_MENU || vk == NativeWin32.VK_LMENU || vk == NativeWin32.VK_RMENU) return true;
-            if (vk == NativeWin32.VK_LWIN || vk == NativeWin32.VK_RWIN) return true;
-            if (vk == NativeWin32.VK_SPACE || vk == NativeWin32.VK_ESCAPE || vk == NativeWin32.VK_TAB) return true;
-            if (vk == 'J' || vk == 'K' || vk == 'L' || vk == 'I' || vk == 'O' || vk == 'V' || vk == 'H') return true;
-            if (vk == 0xBB || vk == 0xBD || vk == 0x6B || vk == 0x6D || vk == 0xDC || vk == 0xC0) return true;
-            if (vk >= NativeWin32.VK_F1 && vk <= NativeWin32.VK_F12) return true;
-            if (vk >= NativeWin32.VK_PRIOR && vk <= NativeWin32.VK_DOWN) return true;
-            return false;
-        }
-
         private void DispatchPremiereUndoAsync()
         {
             Task.Run(async delegate ()
@@ -1176,30 +1165,20 @@ namespace TotusTuusMariae.OverlayHost
                     req.Content = new StringContent("{}", Encoding.UTF8, "application/json");
                     await _http.SendAsync(req);
                 }
-                catch { }
+                catch { SetUndoArmed(false); } // sem o plugin, o Ctrl+Z volta a ser só do Premiere
             });
         }
 
-        private void NotifyUndoDisarmAsync()
+        private void NoteTyping(int vk, bool ctrlDown, bool altDown)
         {
-            Task.Run(async delegate ()
-            {
-                try
-                {
-                    HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Post, "http://127.0.0.1:" + _config.port + "/api/undo/disarm");
-                    req.Headers.Add("X-TTM-Token", _config.token);
-                    req.Content = new StringContent("{}", Encoding.UTF8, "application/json");
-                    await _http.SendAsync(req);
-                }
-                catch { }
-            });
-        }
-
-        private void DisarmUndoFromPremiereInteraction()
-        {
-            if (!_undoArmed) return;
-            SetUndoArmed(false);
-            NotifyUndoDisarmAsync();
+            if (vk == NativeWin32.VK_ESCAPE || vk == 0x0D) { _typedRun = 0; return; }
+            if (ctrlDown || altDown) return;
+            bool letter = (vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9') || (vk >= 0xBA && vk <= 0xC0) || (vk >= 0xDB && vk <= 0xDF);
+            if (!letter) return;
+            DateTime now = DateTime.UtcNow;
+            // Atalho solto (C, V, M...) não é texto; quem decide aí é o histórico do Premiere
+            _typedRun = _typedRun >= 3 || (now - _lastLetterUtc).TotalMilliseconds < 1000 ? _typedRun + 1 : 1;
+            _lastLetterUtc = now;
         }
 
         private void RefreshConfigAsync()
@@ -1476,11 +1455,7 @@ namespace TotusTuusMariae.OverlayHost
             if (nCode >= 0)
             {
                 int msg = wParam.ToInt32();
-                if ((msg == NativeWin32.WM_LBUTTONDOWN || msg == NativeWin32.WM_RBUTTONDOWN)
-                    && !_capturingBinding && _undoArmed && _smartPremiereUndo && IsPremiereStrictlyForeground())
-                {
-                    DisarmUndoFromPremiereInteraction();
-                }
+                if (msg == NativeWin32.WM_LBUTTONDOWN || msg == NativeWin32.WM_RBUTTONDOWN) _typedRun = 0;
 
                 string mouseKind = null;
                 bool isWheel = false;
@@ -1617,18 +1592,21 @@ namespace TotusTuusMariae.OverlayHost
                 {
                     if (vkCode == 'Z' && ctrlDown && !altDown && !shiftDown)
                     {
+                        if (_typedRun >= 3)
+                        {
+                            // Digitando um texto: o Ctrl+Z é do texto
+                            _typedRun--;
+                            return NativeWin32.CallNextHookEx(_hookHandle, nCode, wParam, lParam);
+                        }
+                        // Clique e atalho não desligam a captura: o plugin confere no histórico do Premiere o que veio por último
                         if ((DateTime.UtcNow - _lastUndoFireUtc).TotalMilliseconds >= 200)
                         {
                             _lastUndoFireUtc = DateTime.UtcNow;
-                            SetUndoArmed(false);
                             DispatchPremiereUndoAsync();
                         }
                         return (IntPtr)1;
                     }
-                    if (!IsPlaybackOrNavKey(vkCode))
-                    {
-                        DisarmUndoFromPremiereInteraction();
-                    }
+                    NoteTyping(vkCode, ctrlDown, altDown);
                 }
 
                 if (_keybindsEnabled && IsPremiereStrictlyForeground())

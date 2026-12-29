@@ -3326,6 +3326,34 @@ $._TTM_AUGUSTINUS = (function () {
         });
     }
 
+    // Posição no histórico do Premiere: só muda com edição de verdade (o que o script grava não conta)
+    function historyMark() {
+        try {
+            app.enableQE();
+            var index = Number(qe.project.undoStackIndex());
+            if (!isFinite(index)) return fail("Histórico indisponível.");
+            return ok({ index: index, project: String(app.project.documentID || app.project.path || "") });
+        } catch (e) {
+            return fail(e.message);
+        }
+    }
+
+    function nativeUndo() {
+        try {
+            app.enableQE();
+            qe.project.undo();
+            return ok({});
+        } catch (e) {
+            return fail(e.message);
+        }
+    }
+
+    // Esquece a última ação sem mexer no clipe: o usuário já a desfez pelo próprio Premiere
+    function dropLastApply() {
+        applyUndoStack.pop();
+        return ok({ remainingUndoCount: applyUndoStack.length });
+    }
+
     function undoLastApply() {
         try {
             var seq = getActiveSequence();
@@ -3484,6 +3512,9 @@ $._TTM_AUGUSTINUS = (function () {
         motorUndoStep: motorUndoStep,
         runMacro: runMacro,
         undoLastApply: undoLastApply,
+        historyMark: historyMark,
+        nativeUndo: nativeUndo,
+        dropLastApply: dropLastApply,
         exportSnapshot: exportSnapshot
     };
 })();

@@ -13,6 +13,7 @@ var search = require("./search");
 var labelColors = require("./label-colors");
 var motorCurve = require("./motor-curve");
 var motorClient = require("./motor-client");
+var undoCoordinator = require("./undo-coordinator");
 
 module.exports = {
   createLogger: logger.createLogger,
@@ -52,6 +53,7 @@ module.exports = {
   buildIsolatedPrprojFromExport: mogrtWriter.buildIsolatedPrprojFromExport,
   buildAdjustmentLayerPrproj: adjustmentLayer.buildAdjustmentLayerPrproj,
   createHubBus: hubBus.createHubBus,
+  createUndoCoordinator: undoCoordinator.createUndoCoordinator,
   generateToken: security.generateToken,
   timingSafeCompare: security.timingSafeCompare,
   sanitizeChildEnv: security.sanitizeChildEnv,

@@ -103,14 +103,31 @@
     var runtimeInfo = null;
     var hostLoadedChecked = false;
     var undoArmedCount = 0;
-    var autoUndoStreak = 0;
-    var hubUndoStack = [];
-    var MAX_HUB_UNDO = 20;
+    var focusedPanel = ""; // plugin cujo painel está com o cursor
+    var undoWaiters = {};
+    var undoReqSeq = 0;
 
-    function syncOverlayUndoArm() {
-      undoArmedCount = Math.min(autoUndoStreak, hubUndoStack.length);
-      var curCfg = STORAGE.getConfig() || {};
-      notifyOverlay(undoArmedCount > 0 && curCfg.smartPremiereUndo !== false ? "ARM_UNDO" : "DISARM_UNDO");
+    // Ctrl+Z no Premiere: a barra captura a tecla e aqui se decide o que volta (packages/core-bridge/undo-coordinator.js)
+    var UNDO = core.createUndoCoordinator({
+      readMark: function () { return evalHostFunction("historyMark").then(function (r) { return r && r.ok ? r.data : null; }); },
+      nativeUndo: function () { return evalHostFunction("nativeUndo"); },
+      run: function (entry) { return entry.pluginId === PLUGIN_ID ? evalHostFunction("undoLastApply") : askPlugin("execute", entry, false); },
+      drop: function (entry) { return entry.pluginId === PLUGIN_ID ? evalHostFunction("dropLastApply") : askPlugin("execute", entry, true); },
+      onChange: function (count) {
+        undoArmedCount = count;
+        var curCfg = STORAGE.getConfig() || {};
+        notifyOverlay(count > 0 && curCfg.smartPremiereUndo !== false ? "ARM_UNDO" : "DISARM_UNDO");
+      }
+    });
+
+    /** Pede a outro plugin que desfaça e espera a resposta. Versão antiga não responde: segue depois de 4 s. */
+    function askPlugin(kind, entry, drop) {
+      return new Promise(function (resolve) {
+        var reqId = "u" + (++undoReqSeq) + "-" + Date.now().toString(36);
+        var timer = setTimeout(function () { delete undoWaiters[reqId]; resolve({ ok: true, noReply: true }); }, 4000);
+        undoWaiters[reqId] = function (d) { clearTimeout(timer); delete undoWaiters[reqId]; resolve(d); };
+        dispatchCepEvent("com.totustuusmariae.hub.undo." + kind, { pluginId: entry.pluginId, label: entry.label, reqId: reqId, drop: Boolean(drop) });
+      });
     }
 
     function getVisiblePremierePresets(pproPresets) {
@@ -289,8 +306,8 @@
     }
 
     function trackApply(start) {
-      var startedAt = Date.now();
-      return Promise.resolve(start()).then(function (res) {
+      var startedAt = Date.now(), before = null;
+      return UNDO.mark().then(function (m) { before = m; return start(); }).then(function (res) {
         if (!res || !res.ok || !res.data || !(res.data.pendingParams > 0)) return res;
         // Segunda chamada: agora o Premiere já mostra os efeitos que acabou de criar
         return evalHostFunction("completePendingParams").then(function (done) {
@@ -304,13 +321,11 @@
         LOGGER.info("Aplicar: " + (res && res.ok ? "ok" : "erro") + " | " + String(d.name || (res && res.error) || "") +
           " | efeitos " + (d.appliedEffects || 0) + " | parâmetros " + (d.appliedParams || 0) + " | ignorados " + (d.skippedParams || 0) + " | 2ª chamada " + (d.pendingParams || 0) + " | curvas nativas " + (d.nativeCurves || 0) +
           " | " + (Date.now() - startedAt) + " ms | avisos " + ((d.warnings || []).join("; ") || "nenhum"));
-        if (res && res.ok && !d.nativeUndo) {
-          hubUndoStack.push({ pluginId: PLUGIN_ID, label: "Augustinus" });
-          if (hubUndoStack.length > MAX_HUB_UNDO) hubUndoStack.shift();
-          autoUndoStreak = Math.min(MAX_HUB_UNDO, autoUndoStreak + 1);
-          syncOverlayUndoArm();
-        }
-        return res;
+        if (!res || !res.ok || d.nativeUndo) return res;
+        return UNDO.mark().then(function (now) {
+          UNDO.push({ pluginId: PLUGIN_ID, label: "Augustinus", before: before && before.index, after: now && now.index, project: now && now.project });
+          return res;
+        });
       });
     }
 
@@ -1802,47 +1817,23 @@
           return { ok: false, error: "Tipo de ação inválido: " + String(type) };
         },
         "POST /api/undo/disarm": function () {
-          autoUndoStreak = 0;
-          hubUndoStack.length = 0;
-          undoArmedCount = 0;
-          notifyOverlay("DISARM_UNDO");
-          return { ok: true, autoUndoStreak: 0 };
+          UNDO.clear();
+          return { ok: true };
         },
         "POST /api/undo": function () { return inHostQueue(function () {
-          var streakBefore = autoUndoStreak;
-          autoUndoStreak = Math.max(0, autoUndoStreak - 1);
-          var top = hubUndoStack.length > 0 ? hubUndoStack.pop() : null;
-          if (top && top.pluginId !== PLUGIN_ID) {
-            dispatchCepEvent("com.totustuusmariae.hub.undo.execute", {
-              pluginId: top.pluginId,
-              label: top.label
+          function decide() {
+            return UNDO.undo().then(function (res) {
+              var d = (res && res.data) || {};
+              LOGGER.info("Ctrl+Z: " + (d.nativeUndo ? "edição do Premiere" : res && res.ok ? "ação de plugin" : "não desfez" + (res && res.error ? " (" + res.error + ")" : "")) + " | restam " + UNDO.count());
+              return res;
             });
-            syncOverlayUndoArm();
-            LOGGER.info("Undo global delegado para " + top.pluginId + ": " + top.label);
-            return {
-              ok: true,
-              data: {
-                delegatedTo: top.pluginId,
-                undoneName: top.label,
-                remainingUndoCount: hubUndoStack.length
-              }
-            };
           }
-          return evalHostFunction("undoLastApply").then(function (res) {
-            if (res && res.ok && res.data) {
-              var hostRem = Number(res.data.remainingUndoCount) || 0;
-              undoArmedCount = Math.min(autoUndoStreak, Math.max(hostRem, hubUndoStack.length));
-              var curCfg = STORAGE.getConfig() || {};
-              notifyOverlay(undoArmedCount > 0 && curCfg.smartPremiereUndo !== false ? "ARM_UNDO" : "DISARM_UNDO");
-            } else {
-              if (res && res.retryable) {
-                // Nada foi desfeito (outra sequência aberta): a ação continua disponível
-                if (top) hubUndoStack.push(top);
-                autoUndoStreak = streakBefore;
-              }
-              syncOverlayUndoArm();
-            }
-            return res;
+          // Cursor no painel de um plugin: vale o histórico do painel, igual ao botão de desfazer dele
+          if (!focusedPanel) return decide();
+          return askPlugin("panel", { pluginId: focusedPanel, label: "" }, false).then(function (r) {
+            if (r && !r.declined && !r.noReply) return { ok: true, data: { panelUndo: true } };
+            focusedPanel = "";
+            return decide();
           });
         }); },
         "POST /api/snapshot": function (ctx) {
@@ -1961,25 +1952,30 @@
             if (!data || typeof data.pluginId !== "string") return;
             var pid = data.pluginId.trim();
             if (!pid || pid.length > 64 || !/^[a-z0-9._-]+$/i.test(pid)) return;
-            hubUndoStack.push({
-              pluginId: pid,
-              label: String(data.label || pid).slice(0, 80)
-            });
-            if (hubUndoStack.length > MAX_HUB_UNDO) hubUndoStack.shift();
-            autoUndoStreak = Math.min(MAX_HUB_UNDO, autoUndoStreak + 1);
-            syncOverlayUndoArm();
+            UNDO.push({ pluginId: pid, label: String(data.label || pid), before: data.before, after: data.after, project: data.project });
           } catch (_ue) {}
         });
         window.__adobe_cep__.addEventListener("com.totustuusmariae.hub.undo.disarm", function (e) {
           try {
             var data = typeof e.data === "string" ? JSON.parse(e.data) : e.data;
             if (!data || typeof data.pluginId !== "string") return;
-            if (hubUndoStack.length > 0 && hubUndoStack[hubUndoStack.length - 1].pluginId === data.pluginId) {
-              hubUndoStack.pop();
-            }
-            autoUndoStreak = Math.max(0, autoUndoStreak - 1);
-            syncOverlayUndoArm();
+            UNDO.undoneElsewhere(data.pluginId, data.at);
           } catch (_ud) {}
+        });
+        window.__adobe_cep__.addEventListener("com.totustuusmariae.hub.undo.done", function (e) {
+          try {
+            var data = typeof e.data === "string" ? JSON.parse(e.data) : e.data;
+            var waiter = data && Object.prototype.hasOwnProperty.call(undoWaiters, String(data.reqId)) ? undoWaiters[String(data.reqId)] : null;
+            if (waiter) waiter({ ok: data.ok === true, retryable: data.retryable === true, declined: data.declined === true, error: String(data.error || "").slice(0, 200) });
+          } catch (_uo) {}
+        });
+        window.__adobe_cep__.addEventListener("com.totustuusmariae.hub.undo.focus", function (e) {
+          try {
+            var data = typeof e.data === "string" ? JSON.parse(e.data) : e.data;
+            if (!data || typeof data.pluginId !== "string" || !/^[a-z0-9._-]{1,64}$/i.test(data.pluginId)) return;
+            if (data.focused === true) focusedPanel = data.pluginId;
+            else if (focusedPanel === data.pluginId) focusedPanel = "";
+          } catch (_uf) {}
         });
         // Private CEP-local handshake so Window > Extensions panel receives runtime connection info without any open HTTP route
         window.__adobe_cep__.addEventListener(PLUGIN_ID + ".panel.hello", function () {

@@ -4,8 +4,8 @@
   var raiz = decodeURIComponent(location.pathname).replace(/^\/([A-Za-z]:)/, "$1").replace(/\/index\.html$/, "");
   var cfg = JSON.parse(fs.readFileSync(path.join(raiz, "config.json"), "utf8")), LAB = cfg.lab, AQ = path.join(cfg.repo, "plugins", "aquinas"), exato = null;
   var pasta = LAB.replace(/\\/g, "/").toLowerCase() + "/projetos/", j = function (x) { return JSON.stringify(x); };
-  // O Aquinas instalado (versão antiga) divide o mesmo ExtendScript e pode trocar as funções: garante as do repositório
-  var h = AQ.replace(/\\/g, "/") + "/host/", garante = "if(!$._TTM_AQUINAS||!$._TTM_AQUINAS.prepareNativeExact){$.evalFile(" + j(h + "json2.jsx") + ");$.evalFile(" + j(h + "PPRO.jsx") + ");}";
+  // Aquinas sempre do repositório: a cópia instalada divide o mesmo ExtendScript e pode ser de outra versão
+  var h = AQ.replace(/\\/g, "/") + "/host/", garante = "if(!$._TTM_AQUINAS||$._TTM_AQUINAS.origem!=='prova'){$.evalFile(" + j(h + "json2.jsx") + ");$.evalFile(" + j(h + "PPRO.jsx") + ");$._TTM_AQUINAS.origem='prova';}";
   // O Augustinus sempre do repositório: a cópia instalada tem o mesmo nome e pode ser de outra versão
   var AU = path.join(cfg.repo, "plugins", "augustinus"), hu = AU.replace(/\\/g, "/") + "/host/", curvas = null;
   garante += "if(!$._TTM_AUGUSTINUS||$._TTM_AUGUSTINUS.origem!=='prova'){$.evalFile(" + j(hu + "json2.jsx") + ");$.evalFile(" + j(hu + "PPRO.jsx") + ");$._TTM_AUGUSTINUS.origem='prova';}";

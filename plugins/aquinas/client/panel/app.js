@@ -393,11 +393,15 @@
   }
 
   function undoOnTimeline(mark) {
+    var at = null;
     state.timelineBusy = true;
-    return (NATIVE_EXACT ? NATIVE_EXACT.undoLast() : evalHost("undoLastApply")).then(function (res) {
+    return evalHost("historyMark").then(function (m) {
+      if (m && m.ok && m.data) at = m.data.index;
+      return NATIVE_EXACT ? NATIVE_EXACT.undoLast() : evalHost("undoLastApply");
+    }).then(function (res) {
       if (res && res.ok && res.data) {
         restoreBakedRecordsFromUndo(res.data.itemsMeta);
-        dispatchCepEvent("com.totustuusmariae.hub.undo.disarm", { pluginId: PLUGIN_ID });
+        dispatchCepEvent("com.totustuusmariae.hub.undo.disarm", { pluginId: PLUGIN_ID, at: at });
         if (mark && mark.redo) state.redoStack.push(mark);
         state.lastDigest = "";
         setResultStatus(res.data.alreadyUndone
@@ -433,17 +437,43 @@
     });
   }
 
+  function isTextField(el) {
+    if (!el) return false;
+    if (TEXT_INPUT_IDS[String(el.id || "")]) return true;
+    if (el.classList && el.classList.contains("aq-preset-rename-inp")) return true;
+    return String(el.tagName || "").toUpperCase() === "INPUT" && String(el.type || "").toLowerCase() === "text";
+  }
+
+  /** Com o cursor aqui, Ctrl+Z, Ctrl+Shift+Z e Ctrl+Y são do painel: sem isto o Premiere também recebe as teclas. */
+  function claimUndoKeys() {
+    try {
+      window.__adobe_cep__.registerKeyEventsInterest(JSON.stringify([
+        { keyCode: 90, ctrlKey: true }, { keyCode: 90, ctrlKey: true, shiftKey: true }, { keyCode: 89, ctrlKey: true }
+      ]));
+    } catch (_e) {}
+  }
+
+  function tellFocus(focused) {
+    dispatchCepEvent("com.totustuusmariae.hub.undo.focus", { pluginId: PLUGIN_ID, focused: focused });
+  }
+
+  /** O Augustinus capturou um Ctrl+Z com o cursor neste painel: faz o mesmo que o botão. */
+  function undoFromHub(reqId) {
+    function reply(declined) { dispatchCepEvent("com.totustuusmariae.hub.undo.done", { reqId: reqId, pluginId: PLUGIN_ID, ok: !declined, declined: Boolean(declined) }); }
+    if (typeof document.hasFocus === "function" && !document.hasFocus()) return reply(true);
+    if (isTextField(document.activeElement)) { try { document.execCommand("undo"); } catch (_e) {} return reply(false); }
+    Promise.resolve(performUndo()).then(function () { reply(false); }, function () { reply(false); });
+  }
+
+  /** Desfaz o último passo do painel. Devolve uma promessa quando mexe na timeline. */
   function performUndo() {
     if (state.timelineBusy || state.applying) return false; // tecla repetida enquanto o Premiere responde
     flushPendingEditBurst();
-    if (state.undoStack.length === 0) {
-      undoOnTimeline(null); // curva de uma sessão anterior do painel
-      return false;
-    }
+    if (state.undoStack.length === 0) return undoOnTimeline(null); // curva de uma sessão anterior do painel
     if (state.undoStack[state.undoStack.length - 1].applied) {
-      undoOnTimeline(state.undoStack.pop());
+      var going = undoOnTimeline(state.undoStack.pop());
       syncGraphToolbarUI();
-      return true;
+      return going;
     }
     var cur = captureCurveSnapshot();
     var prev = state.undoStack.pop();
@@ -3165,7 +3195,10 @@
           dispatchCepEvent("com.totustuusmariae.hub.undo.armed", {
             pluginId: PLUGIN_ID,
             label: "Aquinas: " + undoLabel,
-            count: res.data.undoStackCount || 1
+            count: res.data.undoStackCount || 1,
+            before: res.data.undoEntry.histBefore,
+            after: res.data.undoEntry.histAfter,
+            project: res.data.undoEntry.histProject
           });
         }
         if (applied.appliedSpans === 0) {
@@ -4044,11 +4077,7 @@
     // Keyboard Undo / Redo (guarded against text inputs)
     document.addEventListener("keydown", function (evt) {
       if (!evt || !(evt.ctrlKey || evt.metaKey) || evt.altKey) return;
-      var target = evt.target;
-      var targetId = (target && target.id) ? String(target.id) : "";
-      if (TEXT_INPUT_IDS[targetId]) return;
-      if (target && target.classList && target.classList.contains("aq-preset-rename-inp")) return;
-      if (target && String(target.tagName || "").toUpperCase() === "INPUT" && String(target.type || "").toLowerCase() === "text") return;
+      if (isTextField(evt.target)) return;
       var k = String(evt.key || "").toLowerCase();
       if (k === "z" && evt.shiftKey) {
         if (evt.preventDefault) evt.preventDefault();
@@ -4823,6 +4852,13 @@
           applyHubTheme();
         }
       });
+      claimUndoKeys();
+      window.__adobe_cep__.addEventListener("com.totustuusmariae.hub.undo.panel", function (evt) {
+        var data = null;
+        try { data = evt && typeof evt.data === "string" ? JSON.parse(evt.data) : (evt && evt.data) || null; } catch (_e) {}
+        if (data && data.pluginId === PLUGIN_ID) undoFromHub(String(data.reqId || ""));
+      });
+      window.addEventListener("beforeunload", function () { tellFocus(false); });
       window.__adobe_cep__.addEventListener(PLUGIN_ID + ".stateChanged", function (evt) {
         state.lastDigest = "";
         var data = null;
@@ -4865,8 +4901,9 @@
     }
 
     window.addEventListener("resize", function () { fitScreen(); drawGraph(); });
-    window.addEventListener("focus", function () { pollSelectionDigest(); });
+    window.addEventListener("focus", function () { tellFocus(true); pollSelectionDigest(); });
     window.addEventListener("blur", function () {
+      tellFocus(false);
       if (state.previewContinuous || state.previewRafId !== 0) {
         stopPreview(true);
       }

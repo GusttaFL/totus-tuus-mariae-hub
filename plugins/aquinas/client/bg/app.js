@@ -423,7 +423,10 @@
               dispatchCepEvent("com.totustuusmariae.hub.undo.armed", {
                 pluginId: PLUGIN_ID,
                 label: "Aquinas: " + undoLabel,
-                count: applyRes.data.undoStackCount || 1
+                count: applyRes.data.undoStackCount || 1,
+                before: applyRes.data.undoEntry.histBefore,
+                after: applyRes.data.undoEntry.histAfter,
+                project: applyRes.data.undoEntry.histProject
               });
             }
             dispatchCepEvent(PLUGIN_ID + ".stateChanged", { source: "hub-bus" });
@@ -514,7 +517,10 @@
             data = evt && typeof evt.data === "string" ? JSON.parse(evt.data) : (evt && evt.data) || null;
           } catch (_ue) {}
           if (!data || data.pluginId !== PLUGIN_ID) return;
-          nativeExact.undoLast().then(function (res) {
+          var reply = function (res) {
+            if (data.reqId) dispatchCepEvent("com.totustuusmariae.hub.undo.done", { reqId: data.reqId, pluginId: PLUGIN_ID, ok: Boolean(res && res.ok), retryable: Boolean(res && res.retryable), error: (res && res.error) || "" });
+          };
+          (data.drop === true ? nativeExact.forgetLast() : nativeExact.undoLast()).then(function (res) {
             if (res && res.ok && res.data) {
               var metas = Array.isArray(res.data.itemsMeta) ? res.data.itemsMeta : [];
               for (var mi = 0; mi < metas.length; mi++) {
@@ -532,7 +538,7 @@
               });
               LOGGER.info("Undo global (Ctrl+Z) executado: " + String(res.data.undoneLabel || "Curva") + " (" + String(res.data.restoredSpans || 0) + " trecho(s), " + String(res.data.removedKeys || 0) + " kf removidos)");
             } else {
-              if (res && res.retryable) {
+              if (res && res.retryable && !data.reqId) {
                 dispatchCepEvent("com.totustuusmariae.hub.undo.armed", {
                   pluginId: PLUGIN_ID,
                   label: data.label || "Aquinas",
@@ -541,6 +547,10 @@
               }
               LOGGER.warn("Undo global falhou/sem ação pendente", res && res.error);
             }
+            reply(res);
+          }, function (e) {
+            LOGGER.warn("Undo global falhou", e && e.message);
+            reply({ ok: false, error: String((e && e.message) || e) });
           });
         });
         window.__adobe_cep__.addEventListener(PLUGIN_ID + ".panel.pong", function (evt) {

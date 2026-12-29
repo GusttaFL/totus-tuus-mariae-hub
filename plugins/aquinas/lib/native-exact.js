@@ -51,11 +51,12 @@ function createNativeExact(options) {
         undoCaptured: false, undoEntry: null, undoStackCount: 0
       };
       if (!items.length || restoring) return { ok: true, data: data };
-      var entry = { seqId: prep.sequenceId, seqName: prep.sequenceName, label: text, motorUndoId: res.undoId, items: items };
+      var entry = { seqId: prep.sequenceId, seqName: prep.sequenceName, label: text, motorUndoId: res.undoId, items: items, histBefore: prep.historyBefore };
       return evalHost("pushUndoEntry", { entry: entry }).then(function (r) {
         data.undoCaptured = Boolean(r && r.ok);
         data.undoEntry = entry;
         data.undoStackCount = (r && r.data && r.data.undoStackCount) || 1;
+        if (r && r.data && r.data.history) Object.assign(entry, { histBefore: r.data.history.before, histAfter: r.data.history.after, histProject: r.data.history.project });
         return { ok: true, data: data };
       });
     }).then(done, function (e) { return done({ ok: false, error: e.message, code: e.code }); });
@@ -105,12 +106,15 @@ function createNativeExact(options) {
       store.popUndoEntry();
       return evalHost("dropUndoEntry", { motorUndoId: entry.motorUndoId });
     }
-    return motor.request("undo", { undoId: entry.motorUndoId, label: "Aquinas: desfazer " + entry.label }, 30000).then(function (u) {
+    var native = false;
+    return evalHost("undoMotorNatively", { motorUndoId: entry.motorUndoId }).then(function (r) { native = Boolean(r && r.ok && r.data && r.data.undone); }, function () {}).then(function () {
+      return motor.request("undo", { undoId: entry.motorUndoId, label: "Aquinas: desfazer " + entry.label }, 30000); // confere (e grava só o que faltar)
+    }).then(function (u) {
       return drop().then(function (d) {
         var metas = entry.items.map(function (it) {
           return { clipUid: it.clipUid, compMatchName: it.compMatchName, propDisplayName: it.propDisplayName, startSec: it.startSec, endSec: it.endSec, prevBakedRecord: it.prevBakedRecord || null };
         });
-        return { ok: true, data: { undoneLabel: entry.label, restoredSpans: metas.length, removedKeys: 0, alreadyUndone: u.restored === 0,
+        return { ok: true, data: { undoneLabel: entry.label, restoredSpans: metas.length, removedKeys: 0, alreadyUndone: u.restored === 0 && !native,
           remainingUndoCount: (d && d.data && d.data.remainingUndoCount) || 0, itemsMeta: metas } };
       });
     }, function (e) {
@@ -123,7 +127,13 @@ function createNativeExact(options) {
     });
   }
 
-  return { apply: apply, undoLast: undoLast, ping: function () { return motor.ping(); } };
+  /** O usuário já voltou para antes desta ação pelo Premiere: sai do histórico sem mexer no clipe. */
+  function forgetLast() {
+    var entry = store && typeof store.popUndoEntry === "function" ? store.popUndoEntry() : null;
+    return evalHost("dropUndoEntry", { any: true }).then(function () { return { ok: true, data: { undoneLabel: entry ? entry.label : "Curva", itemsMeta: entry ? entry.items : [], restoredSpans: 0, removedKeys: 0, forgotten: true } }; });
+  }
+
+  return { apply: apply, undoLast: undoLast, forgetLast: forgetLast, ping: function () { return motor.ping(); } };
 }
 
 module.exports = { createNativeExact: createNativeExact };

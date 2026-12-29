@@ -1071,6 +1071,8 @@ $._TTM_AQUINAS = (function () {
             var errors = [];
             var undoItems = [];
             var appliedOps = [];
+            var startMark = safeParse(historyMark());
+            var historyBefore = startMark && startMark.ok ? startMark.data.index : null;
 
             undoStart();
             for (var oi = 0; oi < ops.length; oi++) {
@@ -1187,6 +1189,7 @@ $._TTM_AQUINAS = (function () {
                     label: String((payload && payload.undoLabel) || "Curva Aquinas"),
                     items: undoItems
                 };
+                markHistory(undoEntry, historyBefore);
                 applyUndoStack.push(undoEntry);
                 if (applyUndoStack.length > MAX_APPLY_UNDO) {
                     applyUndoStack.shift();
@@ -1210,6 +1213,41 @@ $._TTM_AQUINAS = (function () {
         }
     }
 
+    // Posição no histórico do Premiere: só muda com edição de verdade (o que o script grava não conta)
+    function historyMark() {
+        try {
+            app.enableQE();
+            var index = Number(qe.project.undoStackIndex());
+            if (!isFinite(index)) return fail("Histórico indisponível.");
+            return ok({ index: index, project: String(app.project.documentID || app.project.path || "") });
+        } catch (e) {
+            return fail(e.message);
+        }
+    }
+
+    function markHistory(entry, before) {
+        var now = safeParse(historyMark());
+        if (!now || !now.ok) return;
+        entry.histBefore = before;
+        entry.histAfter = now.data.index;
+        entry.histProject = now.data.project;
+    }
+
+    // A curva do motor é um passo do Premiere. Se nada veio depois dela, volta por ele e o histórico fica limpo.
+    function undoMotorNatively(payloadJson) {
+        try {
+            var id = String(safeParse(payloadJson).motorUndoId || "");
+            var top = applyUndoStack.length ? applyUndoStack[applyUndoStack.length - 1] : null;
+            var now = safeParse(historyMark());
+            if (!id || !top || String(top.motorUndoId || "") !== id || !now || !now.ok || typeof top.histBefore !== "number" ||
+                now.data.index !== top.histAfter || now.data.project !== top.histProject || top.histAfter <= top.histBefore) return ok({ undone: false });
+            qe.project.undo();
+            return ok({ undone: true });
+        } catch (e) {
+            return fail(e.message);
+        }
+    }
+
     // ---- Curva nativa exata (Motor TTM) ----
     // Descreve cada propriedade de um jeito que o motor consegue achar e conferir, e guarda o estado para o desfazer.
     function prepareNativeExact(payloadJson) {
@@ -1225,7 +1263,8 @@ $._TTM_AQUINAS = (function () {
                 try { out.push(describeNativeTarget(seq, ops[i], frameDur)); }
                 catch (eOp) { out.push({ error: String(eOp.message || eOp) }); }
             }
-            return ok({ sequenceId: getSequenceIdText(seq), sequenceName: String(seq.name || ""), items: out });
+            var startMark = safeParse(historyMark());
+            return ok({ sequenceId: getSequenceIdText(seq), sequenceName: String(seq.name || ""), items: out, historyBefore: startMark && startMark.ok ? startMark.data.index : null });
         } catch (e) {
             return fail(e.message);
         }
@@ -1324,9 +1363,10 @@ $._TTM_AQUINAS = (function () {
         try {
             var entry = safeParse(payloadJson).entry;
             if (!entry || !isArrayLike(entry.items) || entry.items.length === 0) return fail("Entrada de undo inválida.");
+            markHistory(entry, typeof entry.histBefore === "number" ? entry.histBefore : null);
             applyUndoStack.push(entry);
             if (applyUndoStack.length > MAX_APPLY_UNDO) applyUndoStack.shift();
-            return ok({ undoStackCount: applyUndoStack.length });
+            return ok({ undoStackCount: applyUndoStack.length, history: { before: entry.histBefore, after: entry.histAfter, project: entry.histProject } });
         } catch (e) {
             return fail(e.message);
         }
@@ -1335,9 +1375,10 @@ $._TTM_AQUINAS = (function () {
     // Remove a entrada que o motor já desfez, sem mexer em keyframes
     function dropUndoEntry(payloadJson) {
         try {
-            var id = String(safeParse(payloadJson).motorUndoId || "");
+            var payload = safeParse(payloadJson) || {};
+            var id = String(payload.motorUndoId || "");
             var top = applyUndoStack.length ? applyUndoStack[applyUndoStack.length - 1] : null;
-            var dropped = Boolean(id && top && String(top.motorUndoId || "") === id);
+            var dropped = Boolean(top && (payload.any === true || (id && String(top.motorUndoId || "") === id)));
             if (dropped) applyUndoStack.pop();
             return ok({ dropped: dropped, remainingUndoCount: applyUndoStack.length });
         } catch (e) {
@@ -1466,6 +1507,8 @@ $._TTM_AQUINAS = (function () {
         prepareNativeExact: prepareNativeExact,
         motorUndoImport: motorUndoImport,
         motorUndoStep: motorUndoStep,
+        historyMark: historyMark,
+        undoMotorNatively: undoMotorNatively,
         pushUndoEntry: pushUndoEntry,
         dropUndoEntry: dropUndoEntry,
         jumpPlayhead: jumpPlayhead
