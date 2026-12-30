@@ -85,7 +85,7 @@ var TTMPROVA = {
     // ---- camadas empilhadas (prova-camadas.js)
     abre: function (a) {
       var r = app.project.rootItem, i, base = null;
-      app.project.importFiles(a.arquivos, true, r, false);
+      if (a.arquivos.length) { app.project.importFiles(a.arquivos, true, r, false); }
       for (i = 0; i < r.children.numItems; i++) { if (String(r.children[i].name) === a.base) { base = r.children[i]; } }
       var s = app.project.createNewSequenceFromClips(a.nome, [base], r), q;
       app.project.openSequence(s.sequenceID);
@@ -98,7 +98,9 @@ var TTMPROVA = {
       var r = app.project.rootItem, i, item = null, s = app.project.activeSequence, tr = (a.audio ? s.audioTracks : s.videoTracks)[a.trilha], c, t = new Time();
       for (i = 0; i < r.children.numItems; i++) { if (String(r.children[i].name) === a.item) { item = r.children[i]; } }
       t.seconds = a.de; tr.overwriteClip(item, t);
-      for (i = 0; i < tr.clips.numItems; i++) { c = tr.clips[i]; if (Math.abs(c.start.seconds - a.de) < 0.05) { t = new Time(); t.seconds = a.ate; c.end = t; return [String(c.name), c.start.seconds, c.end.seconds]; } }
+      // O mais próximo: clipes de 1 quadro ficam a menos de 0,05 s um do outro
+      for (i = 0, c = null; i < tr.clips.numItems; i++) { if (Math.abs(tr.clips[i].start.seconds - a.de) < 0.05 && (!c || Math.abs(tr.clips[i].start.seconds - a.de) < Math.abs(c.start.seconds - a.de))) { c = tr.clips[i]; } }
+      if (c) { t = new Time(); t.seconds = a.ate; c.end = t; return [String(c.name), c.start.seconds, c.end.seconds]; }
       throw new Error("nao entrou: " + a.item);
     },
     poeEfeito: function (a) {
@@ -110,16 +112,24 @@ var TTMPROVA = {
       throw new Error("trilha vazia");
     },
     animaEm: function (a) {
-      var c = app.project.activeSequence.videoTracks[a.trilha].clips[0], i, j, p, t;
+      var s = app.project.activeSequence, c = (a.audio ? s.audioTracks : s.videoTracks)[a.trilha].clips[0], i, j, p, t;
       for (i = 0; i < c.components.numItems; i++) { for (j = 0; j < c.components[i].properties.numItems; j++) {
         p = c.components[i].properties[j];
-        if (String(c.components[i].matchName) !== a.match || String(p.displayName) !== a.prop) { continue; }
+        if ((String(c.components[i].matchName) !== a.match && String(c.components[i].displayName) !== a.match) || String(p.displayName) !== a.prop) { continue; }
         p.setTimeVarying(true);
-        for (i = 0; i < a.ks.length; i++) { t = TTMPROVA.tempo(Number(c.inPoint.ticks) + a.ks[i][0] * 8475667200); p.addKey(t); p.setValueAtKey(t, a.ks[i][1], true); p.setInterpolationTypeAtKey(t, 5, true); }
+        for (i = 0; i < a.ks.length; i++) { t = TTMPROVA.tempo(Number(c.inPoint.ticks) + a.ks[i][0] * 8475667200); p.addKey(t); p.setValueAtKey(t, a.ks[i][1], true); p.setInterpolationTypeAtKey(t, a.ks[i][2] === undefined ? 5 : a.ks[i][2], true); }
         return p.getKeys().length;
       } }
       throw new Error("propriedade nao achada");
     },
+    ajusta: function (a) {
+      var s = app.project.activeSequence, c = s.videoTracks[a.trilha].clips[0], q = qe.project.getActiveSequence().getVideoTrackAt(a.trilha), i;
+      if (a.desliga) { c.disabled = true; }
+      if (a.vel) { for (i = 0; i < q.numItems; i++) { if (String(q.getItemAt(i).type) !== "Empty") { q.getItemAt(i).setSpeed(a.vel, "", false, false, false); break; } } }
+      return [c.disabled, c.getSpeed(), c.start.seconds, c.end.seconds];
+    },
+    abreSeq: function (a) { for (var i = 0; i < app.project.sequences.numSequences; i++) { if (String(app.project.sequences[i].name) === a.nome) { app.project.openSequence(app.project.sequences[i].sequenceID); } } return String(app.project.activeSequence.name); },
+    trava: function (a) { app.project.activeSequence.videoTracks[a.trilha].setLocked(a.v ? 1 : 0); return app.project.activeSequence.videoTracks[a.trilha].isLocked(); },
     transicao: function (a) {
       var s = qe.project.getActiveSequence(), q = a.audio ? s.getAudioTrackAt(a.trilha) : s.getVideoTrackAt(a.trilha), i;
       for (i = 0; i < q.numItems; i++) { if (String(q.getItemAt(i).type) !== "Empty") { return String(q.getItemAt(i).addTransition(a.audio ? qe.project.getAudioTransitionByName(a.nome) : qe.project.getVideoTransitionByName(a.nome), a.inicio, "00:00:00:12")); } }
@@ -136,7 +146,7 @@ var TTMPROVA = {
     },
     escolhe: function (a) {
       var s = app.project.activeSequence, k, t, i, tr;
-      for (k = 0; k < 2; k++) { tr = k ? s.audioTracks : s.videoTracks; for (t = 0; t < tr.numTracks; t++) { for (i = 0; i < tr[t].clips.numItems; i++) { tr[t].clips[i].setSelected((k ? a.audio : a.video).join(",").indexOf(String(t)) >= 0, true); } } }
+      for (k = 0; k < 2; k++) { tr = k ? s.audioTracks : s.videoTracks; for (t = 0; t < tr.numTracks; t++) { for (i = 0; i < tr[t].clips.numItems; i++) { tr[t].clips[i].setSelected(("," + (k ? a.audio : a.video).join(",") + ",").indexOf("," + t + ",") >= 0, true); } } }
       return s.getSelection().length;
     },
     agulha: function (a) { var t = new Time(); t.seconds = a.s; app.project.activeSequence.setPlayerPosition(t.ticks); return app.project.activeSequence.getPlayerPosition().seconds; },
@@ -152,7 +162,7 @@ var TTMPROVA = {
           if (typeof q === "string") { var soma = 0; for (var w = 0; w < q.length; w++) { soma = (soma * 31 + q.charCodeAt(w)) % 1000000007; } q = "txt" + q.length + ":" + soma; }
           ps.push([q, ks]);
         } cs.push([String(c.components[m].matchName), ps]); }
-        o.push({ audio: k === 1, trilha: t, nome: String(c.name), de: String(c.start.ticks), ate: String(c.end.ticks), dentro: String(c.inPoint.ticks), comps: cs });
+        o.push({ audio: k === 1, trilha: t, nome: String(c.name), de: String(c.start.ticks), ate: String(c.end.ticks), dentro: String(c.inPoint.ticks), desligado: Boolean(c.disabled), vel: k ? 1 : c.getSpeed(), comps: cs });
       } } }
       return { clipes: o, v: s.videoTracks.numTracks, a: s.audioTracks.numTracks, hist: qe.project.undoStackIndex() };
     },

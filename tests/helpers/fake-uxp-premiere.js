@@ -66,7 +66,7 @@ function createFake(options) {
     },
     deleteSequence: async (s) => { world.sequences = world.sequences.filter((x) => x !== s); return true; },
     lockedAccess: (fn) => fn(),
-    executeTransaction: (fn, label) => { const list = []; fn({ addAction: (a) => list.push(a) }); world.history.push(shot()); world.lastLabel = label; list.forEach((a) => a()); return true; }
+    executeTransaction: (fn, label) => { if (options.refuse) return false; const list = []; fn({ addAction: (a) => list.push(a) }); world.history.push(shot()); world.lastLabel = label; list.forEach((a) => a()); return true; }
   };
   const ppro = {
     Project: { getActiveProject: async () => project }, TickTime: { createWithTicks: (t) => ({ ticks: String(t) }) }, PointF: function (x, y) { this.x = x; this.y = y; },

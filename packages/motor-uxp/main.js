@@ -5,7 +5,7 @@ const ppro = require("premierepro");
 const fs = require("fs");
 const uxp = require("uxp");
 
-const VERSION = "1.1.0";
+const VERSION = "1.1.1";
 const PROTOCOL = 2;
 const DATA = "plugin-data:/";
 const LIBRARY_FILE = "library.prproj";
@@ -141,7 +141,20 @@ async function findLibrarySequence(project, name) {
 const TEMPLATE_NAME = /^_AugLayer_tpl-[0-9]{10,16}$/;
 const MAX_CLONES = 100;
 const SNAP_TICKS = 12700800000n; // 1/20 s: o Premiere encosta o clipe copiado no quadro (ou na amostra) mais próximo
-const near = (a, b) => (a > b ? a - b : b - a) <= SNAP_TICKS;
+const gap = (a, b) => (a > b ? a - b : b - a);
+/** Quanto dois clipes podem se encostar sem contar como ocupado: nunca mais que meio clipe, senão um clipe de 1 quadro passaria despercebido. */
+const touch = (a, b) => [SNAP_TICKS, (a.end - a.start) / 2n, (b.end - b.start) / 2n].reduce((x, y) => (y < x ? y : x));
+/** Clipe que nasceu de cada pedido: o mais próximo, sem repetir. Clipes de 1 quadro colados cabem todos na mesma folga. */
+function matchPlaced(want, now) {
+  const used = new Set();
+  return want.map((w) => {
+    const off = (b) => gap(b.start, w.start) + gap(b.end, w.end);
+    const hit = now.filter((b) => !used.has(b) && b.isAudio === w.isAudio && b.track === w.trackIndex && gap(b.start, w.start) <= SNAP_TICKS && gap(b.end, w.end) <= SNAP_TICKS)
+      .reduce((best, b) => (!best || off(b) < off(best) ? b : best), null);
+    if (hit) used.add(hit);
+    return hit;
+  });
+}
 /** Clipes de uma sequência, com tipo, trilha e tempos. */
 async function sequenceItems(seq, isAudio) {
   const out = [], total = isAudio ? await seq.getAudioTrackCount() : await seq.getVideoTrackCount();
@@ -303,7 +316,7 @@ const COMMANDS = {
     const busy = await read();
     for (const w of want) {
       if (w.trackIndex >= counts[w.isAudio]) fail("NO_TRACK", "Faltam trilhas para as camadas.");
-      if (busy.some((b) => b.isAudio === w.isAudio && b.track === w.trackIndex && b.start + SNAP_TICKS < w.end && b.end > w.start + SNAP_TICKS)) fail("OCCUPIED", "Há um clipe no lugar onde as camadas entrariam.");
+      if (busy.some((b) => b.isAudio === w.isAudio && b.track === w.trackIndex && b.start + touch(b, w) < w.end && b.end > w.start + touch(b, w))) fail("OCCUPIED", "Há um clipe no lugar onde as camadas entrariam.");
     }
     const editor = ppro.SequenceEditor.getEditor(seq), offset = tick(startTicks);
     const done = transact(project, cleanLabel(label), (add) => {
@@ -312,7 +325,7 @@ const COMMANDS = {
     if (done.partial) return { wrote: true, missing: want.length, error: message(done.error) };
     if (!done.ok) fail("REFUSED", "O Premiere recusou as camadas. Nada mudou." + (done.error ? " (" + message(done.error) + ")" : ""));
     const now = await read();
-    const found = want.map((w) => now.find((b) => b.isAudio === w.isAudio && b.track === w.trackIndex && near(b.start, w.start) && near(b.end, w.end)));
+    const found = matchPlaced(want, now);
     return {
       wrote: true, missing: found.filter((f) => !f).length, extra: now.length - busy.length - want.length,
       placed: found.filter(Boolean).map((f) => ({ isAudio: f.isAudio, trackIndex: f.track, startTicks: String(f.start), endTicks: String(f.end) })),

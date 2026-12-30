@@ -545,6 +545,8 @@ function findMatchingVideoTrackItem(parsed, vtgBlock, opts) {
     }
   }
 
+  // Várias camadas: a trilha é sabida, e um clipe igual em outra trilha não serve
+  if (opts.strict && wantedTrackIdx >= 0) candidates = candidates.filter(function (c) { return c.trackIndex === wantedTrackIdx; });
   if (candidates.length === 0) return null;
 
   var i;
@@ -572,8 +574,10 @@ function findMatchingVideoTrackItem(parsed, vtgBlock, opts) {
       if (ds < 0n) ds = -ds;
       var de = candidates[i].endTicks - targetEnd;
       if (de < 0n) de = -de;
-      if (ds <= tol && de <= tol) near.push(candidates[i]);
+      if (ds <= tol && de <= tol) near.push({ c: candidates[i], off: ds + de });
     }
+    // O mais próximo primeiro: com clipes de 1 quadro, o vizinho também cabe na folga
+    near = near.sort(function (a, b) { return a.off < b.off ? -1 : (a.off > b.off ? 1 : 0); }).map(function (n) { return n.c; });
     if (near.length > 0) {
       for (i = 0; i < near.length; i++) {
         if (wantedTrackIdx >= 0 && near[i].trackIndex === wantedTrackIdx) return near[i];
@@ -1035,13 +1039,18 @@ function extractIsolatedLayerPrproj(prprojInput, opts) {
     }
   }
 
-  // Um clipe fora das trilhas deixa o arquivo inválido: melhor avisar agora do que na hora de usar
+  // Um clipe desta timeline que não foi escolhido não pode ir: melhor avisar agora do que na hora de usar.
+  // Os clipes de dentro de um Nest escolhido são de outra sequência e vão com ele.
   var chosen = Object.create(null);
   layers.forEach(function (l) { chosen[l.vti.objectId] = true; });
-  parsed.blocks.forEach(function (b, i) {
-    if (reachable[i] && /^(Video|Audio)ClipTrackItem$/.test(b.tag) && !chosen[b.objectId]) {
-      throw new Error("Não consegui separar a seleção do resto da timeline. Nada foi salvo.");
-    }
+  [vtgBlock, atgBlock].forEach(function (group) {
+    if (group) extractTrackUidsFromGroup(group.xml).forEach(function (uid) {
+      if (parsed.byUid[uid]) extractTrackItemRefsFromTrack(parsed.byUid[uid].xml).forEach(function (id) {
+        if (parsed.byId[id] && reachable[parsed.byId[id].index] && !chosen[id]) {
+          throw new Error("Não consegui separar a seleção do resto da timeline. Nada foi salvo.");
+        }
+      });
+    });
   });
 
   var outParts = [

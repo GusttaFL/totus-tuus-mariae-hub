@@ -1,24 +1,10 @@
 "use strict";
 // Prova do "Gravar seleção" no Premiere real: captura camadas empilhadas com efeitos e áudios, recoloca com o Motor TTM e compara clipe a clipe.
 // Rodar: prova-motor.ps1 -Prova prova-camadas.js
-const fs = require("fs"), path = require("path"), cp = require("child_process");
-const { LAB, RAIZ } = require("./cliente.js"), { ponte } = require("./prova-motor.js"), core = require(path.join(RAIZ, "packages/core-bridge"));
-const faz = async (cmd, a, e) => { const r = await ponte(cmd, a, e); if (!r.ok) throw new Error(cmd + ": " + r.error); return r.data; };
-let falhas = 0; const ok = (n, c, x) => { if (!c) falhas++; console.log((c ? "PASSOU  " : "FALHOU  ") + n + (x !== undefined ? "  → " + x : "")); };
-const S = 254016000000, arq = (n) => path.join(LAB, n), seg = (c) => (c.audio ? "A" : "V") + (c.trilha + 1) + " " + c.nome + " " + (c.de / S).toFixed(2) + "-" + (c.ate / S).toFixed(2);
-const igual = (a, b) => a.nome === b.nome && a.dentro === b.dentro && Math.abs(Number(a.ate) - Number(a.de) - Number(b.ate) + Number(b.de)) < S / 25 && JSON.stringify(a.comps) === JSON.stringify(b.comps);
-
-async function grava(id, insertAs) {
-  const bruto = path.join(LAB, "projetos", "bruto.prproj"), nome = "_AugLayer_tpl-" + id, r = await faz("augustinus.captureLayerTemplate", { outputPath: bruto, templateSeqName: nome });
-  const iso = core.buildIsolatedPrprojFromExport(fs.readFileSync(bruto), { ...r, templateSeqName: nome }), arquivo = path.join(LAB, "projetos", "tpl-" + id + ".prproj");
-  fs.unlinkSync(bruto); fs.writeFileSync(arquivo, iso.prprojBuffer);
-  const x = iso.extracted, m = core.validateMacro({ id: "m" + id, name: "Prova " + id, targetMode: "layer_template", steps: [], layerTemplate: { kind: "prproj", templateFile: "tpl-" + id + ".prproj", templateSeqName: nome, layerCount: x.layerCount, audioCount: x.audioCount, trackCount: x.trackCount, audioTrackCount: x.audioTrackCount, durationSec: r.durationSec, insertAs, align: "playhead", durationMode: "original" } });
-  if (!m.ok) throw new Error(m.error);
-  m.value.layerTemplate.resolvedTemplatePath = arquivo;
-  return { macro: m.value, r, x };
-}
+const fs = require("fs"), path = require("path");
+const { ponte, faz, conta, ok, S, arq, seg, igual, grava, gera, LAB } = require("./camadas-comum.js");
 (async () => {
-  for (const [n, canais] of [["som-estereo.wav", 2], ["som-mono.wav", 1]]) if (!fs.existsSync(arq(n))) cp.execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=f=440:d=8", "-ac", String(canais), "-ar", "48000", arq(n)]);
+  for (const [n, canais] of [["som-estereo.wav", 2], ["som-mono.wav", 1]]) gera(n, ["-f", "lavfi", "-i", "sine=f=440:d=8", "-ac", String(canais), "-ar", "48000"]);
   console.log(await faz("abre", { arquivos: ["video-som.mp4", "video-teste.mp4", "som-estereo.wav", "som-mono.wav"].map(arq), base: "video-som.mp4", nome: "TTM camadas " + Date.now().toString(36), v: 4, a: 3 }));
   console.log(await faz("poe", { item: "Adjustment Layer", trilha: 1, de: 2, ate: 5 }), await faz("poe", { item: "video-teste.mp4", trilha: 2, de: 2.5, ate: 4.5 }), await faz("poe", { item: "Adjustment Layer", trilha: 3, de: 3, ate: 4 }));
   console.log(await faz("poe", { item: "som-estereo.wav", audio: true, trilha: 1, de: 2, ate: 4 }), await faz("poe", { item: "som-mono.wav", audio: true, trilha: 2, de: 3, ate: 5 }));
@@ -53,8 +39,6 @@ async function grava(id, insertAs) {
   await faz("agulha", { s: 14 }); await faz("escolhe", { video: [1, 2, 3], audio: [1, 2] }); const n = await grava("1700000000002", "nest"), a = await faz("foto"), r = await ponte("augustinus.runMacro", n.macro), d = await faz("foto");
   const novos = d.clipes.filter((c) => !a.clipes.some((x) => seg(x) === seg(c))); const u = await ponte("augustinus.undoLastApply"); ok("Nest: o botão Desfazer tira imagem e som", u.ok && (await faz("foto")).clipes.length === a.clipes.length);
   ok("Nest: entra com vídeo e som, sem cobrir nada", r.ok && novos.some((c) => c.audio) && novos.some((c) => !c.audio) && a.clipes.every((x) => d.clipes.some((c) => JSON.stringify(c) === JSON.stringify(x))), r.ok ? novos.map(seg).join(" | ") : r.error);
-  // Caso real que já falhou, só neste PC (fica em tmp/, fora do git)
-  const real = path.join(LAB, "projetos", "caso-real.prproj"); if (fs.existsSync(real)) { const c = await faz("dentroDe", { arquivo: real, nome: "caso-real" }); ok("arquivo do caso real abre no Premiere", Array.isArray(c) && c.length === 5, JSON.stringify(c)); }
   console.log("  transições no Nest:", JSON.stringify(await faz("dentroDe", { arquivo: n.macro.layerTemplate.resolvedTemplatePath, nome: "_AugLayer_tpl-1700000000002" })));
-  console.log(falhas ? falhas + " FALHA(S)" : "TUDO PASSOU"); process.exit(falhas ? 1 : 0);
+  console.log(conta.falhas ? conta.falhas + " FALHA(S)" : "TUDO PASSOU"); process.exit(conta.falhas ? 1 : 0);
 })().catch((e) => { console.error("PAROU: " + e.stack); process.exit(1); });

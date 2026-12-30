@@ -26,8 +26,13 @@ function createLayerMacro(options) {
       return motor.request("placeLayers", {
         sequenceId: spot.sequenceId, templateName: spot.templateName, startTicks: spot.startTicks,
         videoTrack: spot.videoTrack, audioTrack: spot.audioTrack, label: "Augustinus: " + String(macro.name || "Macro").slice(0, 60)
-      }, 60000);
+      }, 60000).catch(function (e) {
+        // Recusado antes de escrever qualquer coisa: o bloco único ainda serve
+        if (e.code === "REFUSED") return { refused: e.message };
+        throw e;
+      });
     }).then(function (r) {
+      if (r.refused) return asNest(macro, r.refused);
       if (r.missing || r.extra) {
         return hostCall("motorUndoStep").then(function () {
           return asNest(macro, "o Premiere não copiou todas separadas.");
