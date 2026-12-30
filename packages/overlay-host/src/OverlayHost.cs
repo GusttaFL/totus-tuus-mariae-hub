@@ -72,7 +72,9 @@ namespace TotusTuusMariae.OverlayHost
         public const int WM_LBUTTONDOWN = 0x0201;
         public const int WM_RBUTTONDOWN = 0x0204;
         public const int WM_MBUTTONDOWN = 0x0207;
+        public const int WM_MBUTTONUP = 0x0208;
         public const int WM_MOUSEWHEEL = 0x020A;
+        public const int WM_XBUTTONUP = 0x020C;
         public const int WM_XBUTTONDOWN = 0x020B;
         public const int XBUTTON1 = 1;
         public const int XBUTTON2 = 2;
@@ -875,6 +877,12 @@ namespace TotusTuusMariae.OverlayHost
         private readonly Dictionary<string, DateTime> _lastKeybindFire = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
         private volatile bool _keybindsEnabled = true;
         private volatile bool _capturingBinding = false;
+        // Gravação pedida pelo painel encaixado no Premiere: termina sozinha se ninguém apertar nada
+        private const int PanelCaptureSeconds = 20;
+        private volatile bool _panelCapturing = false;
+        private DateTime _panelCaptureUntilUtc = DateTime.MinValue;
+        // Botões cujo "apertar" foi engolido: o "soltar" também precisa ser, senão o Premiere recebe metade do clique
+        private readonly HashSet<string> _swallowUp = new HashSet<string>();
         private volatile bool _undoArmed = false;
         private volatile bool _smartPremiereUndo = true;
         private DateTime _lastUndoFireUtc = DateTime.MinValue;
@@ -1087,14 +1095,58 @@ namespace TotusTuusMariae.OverlayHost
             );
         }
 
+        private static void EmitEvent(string json)
+        {
+            try
+            {
+                Console.Out.WriteLine(json);
+                Console.Out.Flush();
+            }
+            catch { }
+        }
+
+        private bool IsManagerCapturing()
+        {
+            return _capturingBinding && _managerForm != null && !_managerForm.IsDisposed && _managerForm.Visible;
+        }
+
+        // Só vale com o Premiere na frente: nunca grava o que é apertado em outro programa
+        private bool IsPanelCapturing()
+        {
+            if (!_panelCapturing) return false;
+            if (DateTime.UtcNow > _panelCaptureUntilUtc)
+            {
+                _panelCapturing = false;
+                return false;
+            }
+            return IsPremiereStrictlyForeground();
+        }
+
+        private void FinishCapture(string binding, bool cancelled)
+        {
+            if (IsManagerCapturing())
+            {
+                _capturingBinding = false;
+                _managerForm.SendCapturedBinding(binding, cancelled);
+                return;
+            }
+            _panelCapturing = false;
+            EmitEvent("{\"event\":\"capturedBinding\",\"cancelled\":" + (cancelled ? "true" : "false") + ",\"binding\":\"" + (binding ?? "") + "\"}");
+        }
+
         private void InstallHook()
         {
             using (Process curProcess = Process.GetCurrentProcess())
             using (ProcessModule curModule = curProcess.MainModule)
             {
                 IntPtr hMod = NativeWin32.GetModuleHandle(curModule.ModuleName);
+                int hookError = 0;
                 _hookHandle = NativeWin32.SetWindowsHookEx(NativeWin32.WH_KEYBOARD_LL, _hookProc, hMod, 0);
+                if (_hookHandle == IntPtr.Zero) hookError = Marshal.GetLastWin32Error();
                 _mouseHookHandle = NativeWin32.SetWindowsHookEx(NativeWin32.WH_MOUSE_LL, _mouseHookProc, hMod, 0);
+                if (_mouseHookHandle == IntPtr.Zero) hookError = Marshal.GetLastWin32Error();
+                EmitEvent("{\"event\":\"hookStatus\",\"keyboard\":" + (_hookHandle != IntPtr.Zero ? "true" : "false") +
+                    ",\"mouse\":" + (_mouseHookHandle != IntPtr.Zero ? "true" : "false") + ",\"error\":" + hookError + "}");
             }
             _winEventHook = NativeWin32.SetWinEventHook(
                 NativeWin32.EVENT_SYSTEM_FOREGROUND,
@@ -1450,12 +1502,27 @@ namespace TotusTuusMariae.OverlayHost
             return null;
         }
 
+        private static string ReadXButton(IntPtr lParam)
+        {
+            NativeWin32.MSLLHOOKSTRUCT hs = (NativeWin32.MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(NativeWin32.MSLLHOOKSTRUCT));
+            int xBtn = (int)((hs.mouseData >> 16) & 0xFFFF);
+            if (xBtn == NativeWin32.XBUTTON1) return "Mouse4";
+            if (xBtn == NativeWin32.XBUTTON2) return "Mouse5";
+            return null;
+        }
+
         private IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
         {
             if (nCode >= 0)
             {
                 int msg = wParam.ToInt32();
                 if (msg == NativeWin32.WM_LBUTTONDOWN || msg == NativeWin32.WM_RBUTTONDOWN) _typedRun = 0;
+
+                if (msg == NativeWin32.WM_MBUTTONUP || msg == NativeWin32.WM_XBUTTONUP)
+                {
+                    string released = msg == NativeWin32.WM_MBUTTONUP ? "MouseMiddle" : ReadXButton(lParam);
+                    if (released != null && _swallowUp.Remove(released)) return (IntPtr)1;
+                }
 
                 string mouseKind = null;
                 bool isWheel = false;
@@ -1466,10 +1533,7 @@ namespace TotusTuusMariae.OverlayHost
                 }
                 else if (msg == NativeWin32.WM_XBUTTONDOWN)
                 {
-                    NativeWin32.MSLLHOOKSTRUCT hs = (NativeWin32.MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(NativeWin32.MSLLHOOKSTRUCT));
-                    int xBtn = (int)((hs.mouseData >> 16) & 0xFFFF);
-                    if (xBtn == NativeWin32.XBUTTON1) mouseKind = "Mouse4";
-                    else if (xBtn == NativeWin32.XBUTTON2) mouseKind = "Mouse5";
+                    mouseKind = ReadXButton(lParam);
                 }
                 else if (msg == NativeWin32.WM_MOUSEWHEEL)
                 {
@@ -1481,25 +1545,27 @@ namespace TotusTuusMariae.OverlayHost
 
                 if (mouseKind != null)
                 {
+                    // Se o "soltar" anterior se perdeu, um clique novo e normal não pode ficar sem o dele
+                    _swallowUp.Remove(mouseKind);
                     bool ctrlDown = (NativeWin32.GetAsyncKeyState(NativeWin32.VK_CONTROL) & 0x8000) != 0 ||
                                     (NativeWin32.GetAsyncKeyState(NativeWin32.VK_LCONTROL) & 0x8000) != 0 ||
                                     (NativeWin32.GetAsyncKeyState(NativeWin32.VK_RCONTROL) & 0x8000) != 0;
                     bool shiftDown = (NativeWin32.GetAsyncKeyState(NativeWin32.VK_SHIFT) & 0x8000) != 0;
                     bool altDown = (NativeWin32.GetAsyncKeyState(NativeWin32.VK_MENU) & 0x8000) != 0;
 
-                    if (_capturingBinding && _managerForm != null && !_managerForm.IsDisposed && _managerForm.Visible)
+                    if (IsManagerCapturing() || IsPanelCapturing())
                     {
                         if (isWheel && !ctrlDown && !altDown && !shiftDown)
                         {
                             return NativeWin32.CallNextHookEx(_mouseHookHandle, nCode, wParam, lParam);
                         }
-                        string captured = FormatModifiers(ctrlDown, altDown, shiftDown) + mouseKind;
-                        _capturingBinding = false;
-                        _managerForm.SendCapturedBinding(captured, false);
+                        if (!isWheel) _swallowUp.Add(mouseKind);
+                        FinishCapture(FormatModifiers(ctrlDown, altDown, shiftDown) + mouseKind, false);
                         return (IntPtr)1;
                     }
 
-                    if (!_capturingBinding && _keybindsEnabled && IsPremiereStrictlyForeground())
+                    // Janela fechada no meio da gravação não pode deixar os atalhos do mouse mudos
+                    if (_keybindsEnabled && IsPremiereStrictlyForeground())
                     {
                         KeybindEntry matched = null;
                         lock (_keybindLock)
@@ -1517,6 +1583,7 @@ namespace TotusTuusMariae.OverlayHost
                         }
                         if (matched != null)
                         {
+                            if (!isWheel) _swallowUp.Add(mouseKind);
                             DispatchKeybindAsync(matched);
                             return (IntPtr)1;
                         }
@@ -1561,19 +1628,17 @@ namespace TotusTuusMariae.OverlayHost
                 bool shiftDown = (NativeWin32.GetAsyncKeyState(NativeWin32.VK_SHIFT) & 0x8000) != 0;
                 bool altDown = (NativeWin32.GetAsyncKeyState(NativeWin32.VK_MENU) & 0x8000) != 0;
 
-                if (_capturingBinding && _managerForm != null && !_managerForm.IsDisposed && _managerForm.Visible)
+                if (IsManagerCapturing() || IsPanelCapturing())
                 {
                     if (vkCode == NativeWin32.VK_ESCAPE)
                     {
-                        _capturingBinding = false;
-                        _managerForm.SendCapturedBinding("", true);
+                        FinishCapture("", true);
                         return (IntPtr)1;
                     }
                     string cap = TryFormatKeyboardCapture(vkCode, ctrlDown, altDown, shiftDown);
                     if (cap != null)
                     {
-                        _capturingBinding = false;
-                        _managerForm.SendCapturedBinding(cap, false);
+                        FinishCapture(cap, false);
                         return (IntPtr)1;
                     }
                     return NativeWin32.CallNextHookEx(_hookHandle, nCode, wParam, lParam);
@@ -1813,6 +1878,15 @@ namespace TotusTuusMariae.OverlayHost
                         else if (cmd == "RELOAD_KEYBINDS")
                         {
                             RefreshKeybindsAsync();
+                        }
+                        else if (cmd == "CAPTURE_START")
+                        {
+                            _panelCaptureUntilUtc = DateTime.UtcNow.AddSeconds(PanelCaptureSeconds);
+                            _panelCapturing = true;
+                        }
+                        else if (cmd == "CAPTURE_STOP")
+                        {
+                            _panelCapturing = false;
                         }
                         else if (cmd == "ARM_UNDO")
                         {

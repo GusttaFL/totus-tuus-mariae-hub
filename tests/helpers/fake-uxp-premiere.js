@@ -43,12 +43,16 @@ const linearKeys = (rows) => rows.map(([s, v], i) => {
 class Comp { constructor(match, params) { this.match = match; this.params = params; } async getMatchName() { return this.match; } getParamCount() { return this.params.length; } getParam(i) { return this.params[i]; } }
 class Clip { constructor(a, b, comps) { this.a = a; this.b = b; this.comps = comps; } async getStartTime() { return { ticks: this.a }; } async getEndTime() { return { ticks: this.b }; }
   async getComponentChain() { return { getComponentCount: () => this.comps.length, getComponentAtIndex: (n) => this.comps[n] }; } }
-class Sequence { constructor(name, guid, tracks) { this.name = name; this.guid = guid; this.tracks = tracks; } async getVideoTrackCount() { return this.tracks.length; } async getVideoTrack(n) { return { getTrackItems: async () => this.tracks[n] }; } }
+class Sequence { constructor(name, guid, tracks, audio) { this.name = name; this.guid = guid; this.tracks = tracks; this.audio = audio || []; }
+  async getAudioTrackCount() { return this.audio.length; } async getAudioTrack(n) { return { getTrackItems: async () => this.audio[n].slice() }; } async getVideoTrackCount() { return this.tracks.length; } async getVideoTrack(n) { return { getTrackItems: async () => this.tracks[n] }; } }
 
 function createFake(options) {
   const world = { sequences: options.sequences, active: options.sequences[0], history: [], imports: 0, failUndo: false };
   const params = () => world.sequences.flatMap((s) => s.tracks.flat().flatMap((c) => c.comps.flatMap((k) => k.params)));
-  const shot = () => { const seqs = world.sequences.slice(), ks = params().map((p) => [p, p.keys.slice()]); return () => { world.sequences = seqs; ks.forEach(([p, k]) => { p.keys = k; }); }; };
+  const shot = () => {
+    const seqs = world.sequences.slice(), ks = params().map((p) => [p, p.keys.slice()]), clips = seqs.map((s) => [s, s.tracks.map((t) => t.slice()), s.audio.map((t) => t.slice())]);
+    return () => { world.sequences = seqs; clips.forEach(([s, v, a]) => { s.tracks = v; s.audio = a; }); ks.forEach(([p, k]) => { p.keys = k; }); };
+  };
   world.undo = () => { const back = world.history.pop(); if (back) back(); };
   const project = {
     getActiveSequence: async () => world.active, getSequences: async () => world.sequences, getRootItem: async () => ({}),
@@ -62,12 +66,29 @@ function createFake(options) {
     },
     deleteSequence: async (s) => { world.sequences = world.sequences.filter((x) => x !== s); return true; },
     lockedAccess: (fn) => fn(),
-    executeTransaction: (fn, label) => { const list = []; fn({ addAction: (a) => list.push(a) }); world.history.push(shot()); world.lastLabel = label; list.forEach((a) => a()); return true; }
+    executeTransaction: (fn, label) => { if (options.refuse) return false; const list = []; fn({ addAction: (a) => list.push(a) }); world.history.push(shot()); world.lastLabel = label; list.forEach((a) => a()); return true; }
   };
   const ppro = {
     Project: { getActiveProject: async () => project }, TickTime: { createWithTicks: (t) => ({ ticks: String(t) }) }, PointF: function (x, y) { this.x = x; this.y = y; },
     Constants: { TrackItemType: { CLIP: 1 } }, Transcript: { transcribeClipProjectItem() {}, exportToJSON() {} }
   };
+  // Como no Premiere: o tempo e a trilha são somados aos do próprio clipe, que pode estar em outra sequência
+  if (!options.noClone) ppro.SequenceEditor = { getEditor: (seq) => ({ createCloneTrackItemAction: (item, offset, v, a) => { if (options.stale && options.stale(item)) throw new Error("The script object is no longer valid."); return () => {
+    if (options.dropClone && options.dropClone(item)) return;
+    for (const s of world.sequences) for (const [from, to, add] of [[s.tracks, seq.tracks, v], [s.audio, seq.audio, a]]) {
+      const n = from.findIndex((t) => t.includes(item));
+      if (n < 0) continue;
+      // Medido no 26.5.4: o fim encosta no próximo quadro
+      const snap = (t) => (add === v && options.frame ? (BigInt(t) + BigInt(options.frame) - 1n) / BigInt(options.frame) * BigInt(options.frame) : BigInt(t));
+      const c = new Clip(String(BigInt(item.a) + BigInt(offset.ticks)), String(snap(BigInt(item.b) + BigInt(offset.ticks))), item.comps);
+      // Medido no 26.5.4: trilha 5.1 não aceita som mono ou estéreo, que vai para a seguinte
+      const dest = to === seq.audio && n + add === options.track51 ? n + add + 1 : n + add;
+      if (!to[dest]) return;
+      const cut = to[dest].flatMap((x) => { const [a1, b1, a2, b2] = [x.a, x.b, c.a, c.b].map(BigInt); return b1 <= a2 || a1 >= b2 ? [x] : [a1 < a2 && new Clip(x.a, c.a, x.comps), b1 > b2 && new Clip(c.b, x.b, x.comps)].filter(Boolean); });
+      to[dest] = cut.concat(c).sort((x, y) => (BigInt(x.a) < BigInt(y.a) ? -1 : 1));
+      return;
+    }
+  }; } }) };
   const at = (u) => { if (!u.startsWith("plugin-data:/")) throw new Error("fora da pasta do motor: " + u); return path.join(options.dir, u.slice(13)); };
   const ufs = { readFile: (u) => fs.promises.readFile(at(u), "utf8"), writeFile: (u, d) => fs.promises.writeFile(at(u), d), readdir: (u) => fs.promises.readdir(at(u)), unlink: (u) => fs.promises.unlink(at(u)), lstat: (u) => fs.promises.lstat(at(u)), rename: (a, b) => fs.promises.rename(at(a), at(b)) };
   let stopped = false;

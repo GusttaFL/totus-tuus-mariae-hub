@@ -34,6 +34,7 @@ var ALLOWED_MACRO_TARGETS = { clip: true, adjustment: true, layer_template: true
 var ALLOWED_LAYER_TEMPLATE_KINDS = { prproj: true, mogrt: true };
 var ALLOWED_LAYER_DURATION_MODES = { original: true, clip: true, fixed: true };
 var ALLOWED_LAYER_SCOPES = { single: true, per_clip: true };
+var MAX_TEMPLATE_LAYERS = 50;
 var SAFE_TEMPLATE_FILE_RE = /^[a-zA-Z0-9._-]{1,80}\.prproj$/;
 var ALLOWED_ADJ_DURATION_MODES = { clip: true, fixed: true };
 var ALLOWED_ADJ_UNITS = { frames: true, seconds: true, timecode: true };
@@ -913,8 +914,33 @@ function validateMacro(rawMacro) {
       }
       var tplSeqChk = validateSafeText(rlt.templateSeqName || nameChk.value, "Nome da sequência modelo", 80, true);
       if (!tplSeqChk.ok) return tplSeqChk;
+      // Macros antigas não têm a contagem: valem 1 camada
+      var ltCount = rlt.layerCount === undefined ? 1 : Number(rlt.layerCount);
+      if (Math.floor(ltCount) !== ltCount || ltCount < 1 || ltCount > MAX_TEMPLATE_LAYERS) {
+        return { ok: false, error: "layerCount de layerTemplate deve ser inteiro entre 1 e " + MAX_TEMPLATE_LAYERS + "." };
+      }
+      var ltAudio = rlt.audioCount === undefined ? 0 : Number(rlt.audioCount);
+      if (Math.floor(ltAudio) !== ltAudio || ltAudio < 0 || ltAudio > MAX_TEMPLATE_LAYERS) {
+        return { ok: false, error: "audioCount de layerTemplate deve ser inteiro entre 0 e " + MAX_TEMPLATE_LAYERS + "." };
+      }
+      var ltTracks = rlt.trackCount === undefined ? ltCount : Number(rlt.trackCount);
+      var ltAudioTracks = rlt.audioTrackCount === undefined ? ltAudio : Number(rlt.audioTrackCount);
+      if (Math.floor(ltTracks) !== ltTracks || ltTracks < 1 || ltTracks > ltCount ||
+          Math.floor(ltAudioTracks) !== ltAudioTracks || ltAudioTracks < 0 || ltAudioTracks > ltAudio) {
+        return { ok: false, error: "Número de trilhas de layerTemplate inválido." };
+      }
+      // "layers": cada camada volta solta na timeline; "nest": tudo num bloco só, como nas macros antigas
+      var ltInsert = rlt.insertAs === undefined ? "nest" : rlt.insertAs;
+      if (ltInsert !== "nest" && ltInsert !== "layers") {
+        return { ok: false, error: "insertAs de layerTemplate inválido (use 'layers' ou 'nest')." };
+      }
       layerTemplate = {
         kind: "prproj",
+        layerCount: ltCount,
+        audioCount: ltAudio,
+        trackCount: ltTracks,
+        audioTrackCount: ltAudioTracks,
+        insertAs: ltInsert,
         templateFile: tplFile,
         templateSeqName: tplSeqChk.value,
         clipName: ltClipName.value,

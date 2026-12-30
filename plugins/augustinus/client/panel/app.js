@@ -147,7 +147,7 @@
       syncCatalogAndPickers();
     } else if (name === "macros") {
       refreshPremiereLabels(false);
-    } else if (name === "recovery") {
+    } else if (name === "recovery" || name === "keybinds") {
       refreshHealthLive();
     }
   }
@@ -339,6 +339,7 @@
 
   function updateHealthUI(h) {
     var badge = document.getElementById("conn-badge");
+    if (h && h.ok) renderKeybindServiceWarning(h);
     if (h && h.ok) {
       badge.textContent = "Conectado";
       badge.className = "ttm-badge ttm-status-ok";
@@ -352,6 +353,17 @@
       badge.className = "ttm-badge ttm-status-err";
       document.getElementById("st-bridge").textContent = "● Offline";
     }
+  }
+
+  function renderKeybindServiceWarning(h) {
+    var box = document.getElementById("kb-service-warning");
+    var text = document.getElementById("kb-service-text");
+    var btn = document.getElementById("kb-service-restart");
+    if (!box || !text || !window.TTMKeybindCapture) return;
+    var warn = window.TTMKeybindCapture.serviceWarning(h);
+    text.textContent = warn ? warn.text : "";
+    if (btn) btn.style.display = warn && warn.canRestart ? "" : "none";
+    box.classList.toggle("is-open", Boolean(warn));
   }
 
   function refreshHealthLive() {
@@ -1224,7 +1236,9 @@
     el.className = "mc-feedback is-open" + (kind === "err" ? " is-err" : (kind === "warn" ? " is-warn" : ""));
   }
 
+  var kbCaptureTimer = null;
   function setKeybindCaptureMode(active) {
+    var wasCapturing = Boolean(state.kbCapturing);
     state.kbCapturing = Boolean(active);
     var disp = document.getElementById("kb-binding-display");
     var recBtn = document.getElementById("kb-record");
@@ -1241,7 +1255,19 @@
     }
     if (isWebView2) {
       nativeAction(state.kbCapturing ? "startKeybindCapture" : "stopKeybindCapture");
+    } else if (state.kbCapturing !== wasCapturing) {
+      apiCall("POST", "/api/keybinds/capture", { active: state.kbCapturing });
+      clearTimeout(kbCaptureTimer);
+      // Mesmo prazo da barra (PanelCaptureSeconds em OverlayHost.cs)
+      if (state.kbCapturing) kbCaptureTimer = setTimeout(function () { finishKeybindCapture("", true); }, 20000);
     }
+  }
+
+  function finishKeybindCapture(binding, cancelled) {
+    if (!state.kbCapturing) return;
+    if (!cancelled) state.kbPendingBinding = String(binding);
+    setKeybindCaptureMode(false);
+    showKeybindFeedback(cancelled ? "Gravação cancelada." : "Gatilho gravado: " + state.kbPendingBinding);
   }
 
   function renderKeybindPicker() {
@@ -2628,12 +2654,12 @@
       var stCount = Array.isArray(m.steps) ? m.steps.filter(function (s) { return s.type !== "adjustmentLayer"; }).length : 0;
       var isLayerTpl = m.targetMode === "layer_template" && m.layerTemplate;
       var tLabel = isLayerTpl
-        ? (m.layerTemplate.kind === "mogrt" ? "MOGRT (editável)" : "Camada Exata (Nest)")
+        ? (m.layerTemplate.kind === "mogrt" ? "MOGRT (editável)" : (m.layerTemplate.insertAs === "layers" ? "Camadas gravadas" : "Camada Exata (Nest)"))
         : ((m.targetMode === "adjustment" || (Array.isArray(m.steps) && m.steps.some(function (s) { return s.type === "adjustmentLayer" && s.enabled !== false; })))
           ? "Camada de Ajuste"
           : "Direto no clipe");
       meta.textContent = isLayerTpl
-        ? (tLabel + (m.layerTemplate.durationSec ? (" • " + Number(m.layerTemplate.durationSec).toFixed(1) + "s") : ""))
+        ? (tLabel + (m.layerTemplate.layerCount > 1 ? (" • " + m.layerTemplate.layerCount + " camadas") : "") + (m.layerTemplate.audioCount > 0 ? (" • " + m.layerTemplate.audioCount + " áudio(s)") : "") + (m.layerTemplate.durationSec ? (" • " + Number(m.layerTemplate.durationSec).toFixed(1) + "s") : ""))
         : (tLabel + " • " + stCount + " etapa(s)");
       info.appendChild(nm);
       info.appendChild(meta);
@@ -3180,14 +3206,7 @@
       } else if (msg.event === "reload") {
         refreshAll();
       } else if (msg.event === "capturedBinding") {
-        if (msg.cancelled) {
-          setKeybindCaptureMode(false);
-          showKeybindFeedback("Gravacao cancelada.");
-        } else if (msg.binding) {
-          state.kbPendingBinding = String(msg.binding);
-          setKeybindCaptureMode(false);
-          showKeybindFeedback("Gatilho gravado: " + state.kbPendingBinding);
-        }
+        if (msg.cancelled || msg.binding) finishKeybindCapture(msg.binding, Boolean(msg.cancelled));
       }
     });
   }
@@ -3627,15 +3646,69 @@
           var gParts = String(r.generatedMogrtPath).split(/[\\/]/);
           genNote = " (.mogrt criado: " + gParts[gParts.length - 1] + ")";
         }
-        var okMsg = "Macro de camada '" + name + "' salva" + extra + genNote + ".";
+        var many = r.layerCount > 1 ? (" com " + r.layerCount + " camadas") : "";
+        var okMsg = "Macro de camada '" + name + "' salva" + many + extra + genNote + "." + (r.warning ? " " + r.warning : "");
         logLine(okMsg);
         updateUndoToastUI(okMsg);
         refreshAll();
       } else {
         var eMsg = (r && r.error) || "falha ao capturar camada";
+        if (r && r.code === "NEEDS_NEST") {
+          state.prLayerKind = "prproj";
+          updatePresetCaptureModeUI();
+          eMsg = "O .mogrt guarda uma camada só e você selecionou " + r.layerCount + ". Já troquei para 'Camada como Nest', que salva todas juntas: clique em salvar de novo.";
+        }
         logLine("Erro: " + eMsg);
         updateUndoToastUI("Erro: " + eMsg);
       }
+    });
+  });
+
+  // Macros: gravar a seleção inteira (camadas + efeitos + áudios) em um clique
+  function firstFreeSlot() {
+    var banks = state.banks || [];
+    for (var b = 0; b < banks.length; b++) {
+      for (var s = 0; s < banks[b].slots.length; s++) {
+        var type = banks[b].slots[s].type;
+        if (!type || type === "EMPTY") return { bankIndex: b, slotIndex: s, code: "" };
+      }
+    }
+    return null;
+  }
+  function showQuickFeedback(msg, kind) {
+    var el = document.getElementById("mc-quick-feedback");
+    el.textContent = msg;
+    el.className = "mc-feedback is-open" + (kind === "err" ? " is-err" : (kind === "warn" ? " is-warn" : ""));
+  }
+  var mcQuickToggle = document.getElementById("mc-quick-toggle");
+  if (mcQuickToggle) mcQuickToggle.addEventListener("click", function () {
+    var open = document.getElementById("mc-quick-drawer").classList.toggle("is-open");
+    if (open) document.getElementById("mc-quick-name").focus();
+  });
+  var mcQuickName = document.getElementById("mc-quick-name");
+  if (mcQuickName) mcQuickName.addEventListener("keydown", function (ev) {
+    if (ev.key === "Enter") document.getElementById("mc-quick-save").click();
+  });
+  var mcQuickSave = document.getElementById("mc-quick-save");
+  if (mcQuickSave) mcQuickSave.addEventListener("click", function () {
+    var btn = mcQuickSave;
+    var nameEl = document.getElementById("mc-quick-name");
+    var name = nameEl.value.trim();
+    if (!name) return showQuickFeedback("Dê um nome para a macro.", "err");
+    var payload = { name: name, kind: "prproj", align: "playhead", durationMode: "original", scope: "single", insertAs: document.getElementById("mc-quick-insert").value };
+    var slot = document.getElementById("mc-quick-slot").checked ? firstFreeSlot() : null;
+    if (slot) payload.assignSlot = slot;
+    btn.disabled = true;
+    showQuickFeedback("Gravando a seleção...");
+    apiCall("POST", "/api/macro/capture-layer", payload).then(function (r) {
+      btn.disabled = false;
+      if (!r || !r.ok) return showQuickFeedback((r && r.error) || "Não consegui gravar a seleção.", "err");
+      var where = r.slotResult && r.slotResult.slotAssigned
+        ? " Está no Banco " + (r.slotResult.bankIndex + 1) + ", slot " + (r.slotResult.slotIndex + 1) + "."
+        : (document.getElementById("mc-quick-slot").checked ? " Não havia slot livre." : "");
+      showQuickFeedback("Macro '" + name + "' gravada: " + r.layerCount + " camada(s) e " + (r.audioCount || 0) + " áudio(s)." + where + (r.warning ? " " + r.warning : ""), r.warning ? "warn" : "");
+      nameEl.value = "";
+      refreshAll();
     });
   });
   var prOpenExpBtn = document.getElementById("pr-open-export-dir");
@@ -3695,24 +3768,49 @@
       }
     });
   });
-  // Fallback keyboard capture inside CEP panel when WebView2 native hook isn't active
+  // Painel encaixado: a barra ouve primeiro (evento capturedBinding); isto cobre quando ela está parada
+  var kbSwallowUntil = 0;
+  function swallowMouse(ev) {
+    // Mouse4/Mouse5 são "voltar" e "avançar" no navegador do painel
+    if (ev.button > 0 && (state.kbCapturing || Date.now() < kbSwallowUntil)) ev.preventDefault();
+  }
+  if (!isWebView2) {
+    window.addEventListener("mousedown", function (ev) {
+      if (!state.kbCapturing) return;
+      var combo = window.TTMKeybindCapture.fromMouseDown(ev);
+      if (!combo) return;
+      ev.preventDefault();
+      kbSwallowUntil = Date.now() + 1000;
+      finishKeybindCapture(combo, false);
+    }, true);
+    window.addEventListener("mouseup", swallowMouse, true);
+    window.addEventListener("auxclick", swallowMouse, true);
+    window.addEventListener("wheel", function (ev) {
+      if (!state.kbCapturing) return;
+      var combo = window.TTMKeybindCapture.fromWheel(ev);
+      if (!combo) return;
+      ev.preventDefault();
+      finishKeybindCapture(combo, false);
+    }, { capture: true, passive: false });
+  }
+  var kbRestart = document.getElementById("kb-service-restart");
+  if (kbRestart) kbRestart.addEventListener("click", function () {
+    kbRestart.disabled = true;
+    apiCall("POST", "/api/service/restart", {}).then(function () {
+      // A barra leva um instante para avisar que está pronta
+      setTimeout(function () {
+        kbRestart.disabled = false;
+        refreshHealthLive();
+      }, 1500);
+    });
+  });
   window.addEventListener("keydown", function (ev) {
     if (!state.kbCapturing || isWebView2) return;
-    if (ev.key === "Escape") { ev.preventDefault(); setKeybindCaptureMode(false); return; }
-    var mods = [];
-    if (ev.ctrlKey) mods.push("Ctrl");
-    if (ev.altKey) mods.push("Alt");
-    if (ev.shiftKey) mods.push("Shift");
-    var k = "";
-    if (/^F([1-9]|1[0-2])$/i.test(ev.key)) k = ev.key.toUpperCase();
-    else if (ev.code && /^Numpad[0-9]$/.test(ev.code)) k = ev.code;
-    else if ((ev.ctrlKey || ev.altKey) && ev.key === " ") k = "Space";
-    else if ((ev.ctrlKey || ev.altKey) && /^[a-z0-9]$/i.test(ev.key)) k = ev.key.toUpperCase();
-    if (!k) return;
+    if (ev.key === "Escape") { ev.preventDefault(); finishKeybindCapture("", true); return; }
+    var combo = window.TTMKeybindCapture.fromKey(ev);
+    if (!combo) return;
     ev.preventDefault();
-    state.kbPendingBinding = (mods.length ? mods.join("+") + "+" : "") + k;
-    setKeybindCaptureMode(false);
-    showKeybindFeedback("Gatilho gravado: " + state.kbPendingBinding);
+    finishKeybindCapture(combo, false);
   });
   document.getElementById("pr-import").addEventListener("click", function () {
     var filePath = document.getElementById("pr-file-path").value.trim();
@@ -3949,6 +4047,14 @@
     if (!isWebView2 && window.__adobe_cep__) {
       window.__adobe_cep__.addEventListener("com.totustuusmariae.hub.themeChanged", function () {
         if (conn.port && conn.token) refreshAll();
+      });
+      window.__adobe_cep__.addEventListener(PLUGIN_ID + ".capturedBinding", function (e) {
+        try {
+          var cap = typeof e.data === "string" ? JSON.parse(e.data) : e.data;
+          if (cap && (cap.cancelled || cap.binding)) finishKeybindCapture(cap.binding, Boolean(cap.cancelled));
+        } catch (err) {
+          logLine("Erro ao ler o atalho gravado: " + err.message);
+        }
       });
       window.__adobe_cep__.addEventListener(PLUGIN_ID + ".bg.ready", function (e) {
         try {
