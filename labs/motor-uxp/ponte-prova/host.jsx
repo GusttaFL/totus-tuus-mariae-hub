@@ -120,6 +120,20 @@ var TTMPROVA = {
       } }
       throw new Error("propriedade nao achada");
     },
+    transicao: function (a) {
+      var s = qe.project.getActiveSequence(), q = a.audio ? s.getAudioTrackAt(a.trilha) : s.getVideoTrackAt(a.trilha), i;
+      for (i = 0; i < q.numItems; i++) { if (String(q.getItemAt(i).type) !== "Empty") { return String(q.getItemAt(i).addTransition(a.audio ? qe.project.getAudioTransitionByName(a.nome) : qe.project.getVideoTransitionByName(a.nome), a.inicio, "00:00:00:12")); } }
+    },
+    transicoes: function () {
+      var s = app.project.activeSequence, o = [], k, t, i, tr;
+      for (k = 0; k < 2; k++) { tr = k ? s.audioTracks : s.videoTracks; for (t = 0; t < tr.numTracks; t++) { for (i = 0; i < tr[t].transitions.numItems; i++) { o.push((k ? "A" : "V") + (t + 1) + " " + tr[t].transitions[i].name + " " + tr[t].transitions[i].start.seconds.toFixed(2) + "-" + tr[t].transitions[i].end.seconds.toFixed(2)); } } }
+      return o;
+    },
+    dentroDe: function (a) {
+      app.project.importFiles([a.arquivo], true, app.project.rootItem, false);
+      for (var i = 0; i < app.project.sequences.numSequences; i++) { var s = app.project.sequences[i]; if (String(s.name) === a.nome) { var o = [], k, t, c, tr; for (k = 0; k < 2; k++) { tr = k ? s.audioTracks : s.videoTracks; for (t = 0; t < tr.numTracks; t++) { for (c = 0; c < tr[t].clips.numItems; c++) { o.push((k ? "A" : "V") + (t + 1) + " " + tr[t].clips[c].start.seconds.toFixed(2) + "-" + tr[t].clips[c].end.seconds.toFixed(2) + " efeitos:" + tr[t].clips[c].components.numItems); } } } return o; } }
+      return null;
+    },
     escolhe: function (a) {
       var s = app.project.activeSequence, k, t, i, tr;
       for (k = 0; k < 2; k++) { tr = k ? s.audioTracks : s.videoTracks; for (t = 0; t < tr.numTracks; t++) { for (i = 0; i < tr[t].clips.numItems; i++) { tr[t].clips[i].setSelected((k ? a.audio : a.video).join(",").indexOf(String(t)) >= 0, true); } } }

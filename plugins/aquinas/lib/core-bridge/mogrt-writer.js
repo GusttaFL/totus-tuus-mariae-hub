@@ -710,16 +710,60 @@ function trackRefs(tracks, tag, indent) {
   }).join("");
 }
 
-/** Deixa na trilha só os itens escolhidos e a renumera. */
-function keepTrackItems(xml, n, items, mediaType) {
-  var tail = "\n\t\t\t\t<MediaType>" + mediaType + "</MediaType>\n\t\t\t\t<Index>" + n + "</Index>\n\t\t\t";
-  var list = items.length === 0 ? "" : "\n\t\t\t\t<TrackItems Version=\"1\">" + items.map(function (l, k) {
-    return "\n\t\t\t\t\t<TrackItem Index=\"" + k + "\" ObjectRef=\"" + l.vti.objectId + "\"/>";
+function itemRefs(ids) {
+  return ids.length === 0 ? "" : "\n\t\t\t\t<TrackItems Version=\"1\">" + ids.map(function (id, k) {
+    return "\n\t\t\t\t\t<TrackItem Index=\"" + k + "\" ObjectRef=\"" + id + "\"/>";
   }).join("") + "\n\t\t\t\t</TrackItems>";
+}
+
+/**
+ * Transições que podem ir junto: só as que têm todos os clipes delas entre os escolhidos.
+ * As outras saem do clipe; se ficassem apontadas sem estar na trilha, o Premiere recusaria o arquivo.
+ */
+function keepTransitions(parsed, editedXml, items, firstTicks) {
+  var users = Object.create(null);
+  items.forEach(function (l) {
+    ["HeadTransition", "TailTransition"].forEach(function (tag) {
+      collectAllRefsFromTag(l.vti.xml, tag).forEach(function (id) { users[id] = (users[id] || 0) + 1; });
+    });
+  });
+  var kept = Object.keys(users).filter(function (id) {
+    var tr = parsed.byId[id];
+    if (!tr) return false;
+    var clips = ["HasOutgoingClip", "HasIncomingClip"].filter(function (tag) { return parseSimpleTagValue(tr.xml, tag) === "true"; }).length;
+    return clips > 0 && clips === users[id];
+  });
+  items.forEach(function (l) {
+    ["HeadTransition", "TailTransition"].forEach(function (tag) {
+      collectAllRefsFromTag(l.vti.xml, tag).forEach(function (id) {
+        if (kept.indexOf(id) === -1) editedXml[l.vti.index] = removeSelfClosingTagPrefix(editedXml[l.vti.index], tag);
+      });
+    });
+  });
+  function startOf(id) { return toBigIntSafe(parseSimpleTagValue(parsed.byId[id].xml, "Start"), 0n); }
+  kept.sort(function (a, b) { return startOf(a) < startOf(b) ? -1 : 1; });
+  kept.forEach(function (id) {
+    var tr = parsed.byId[id];
+    var end = toBigIntSafe(parseSimpleTagValue(tr.xml, "End"), 0n);
+    editedXml[tr.index] = shiftTrackItem(editedXml[tr.index], startOf(id) - firstTicks, end - firstTicks);
+  });
+  return kept;
+}
+
+/** Sem <Start> o Premiere entende 0; quem começa depois sempre tem a etiqueta no original. */
+function shiftTrackItem(xml, start, end) {
+  var out = start <= 0n ? removeSimpleTag(xml, "Start") : replaceSimpleTagValue(xml, "Start", start.toString());
+  if (out.indexOf("<End>") !== -1) return replaceSimpleTagValue(out, "End", end.toString());
+  return out.replace("</TrackItem>", "\t<End>" + end.toString() + "</End>\n\t\t\t</TrackItem>");
+}
+
+/** Deixa na trilha só os itens e as transições escolhidos e a renumera. */
+function keepTrackItems(xml, n, items, transitions, mediaType) {
+  var tail = "\n\t\t\t\t<MediaType>" + mediaType + "</MediaType>\n\t\t\t\t<Index>" + n + "</Index>\n\t\t\t";
   var out = replaceSimpleTagValue(xml, "Index", String(n));
   out = replaceSimpleTagValue(out, "ID", String(n + 2));
-  out = cleanSectionBlock(out, "ClipItems", list + tail);
-  return cleanSectionBlock(out, "TransitionItems", tail);
+  out = cleanSectionBlock(out, "ClipItems", itemRefs(items.map(function (l) { return l.vti.objectId; })) + tail);
+  return cleanSectionBlock(out, "TransitionItems", itemRefs(transitions) + tail);
 }
 
 function extractIsolatedLayerPrproj(prprojInput, opts) {
@@ -891,6 +935,8 @@ function extractIsolatedLayerPrproj(prprojInput, opts) {
   var sXml = editedXml[targetSeq.index];
   sXml = replaceSimpleTagValue(sXml, "Name", escapeXml(targetName));
   sXml = cleanSectionBlock(sXml, "LinkContainer", "\n\t\t\t");
+  // Grupos feitos pelo usuário (Group) puxariam para o arquivo clipes que não foram escolhidos
+  sXml = removeSectionTagBlock(sXml, "Groups");
   sXml = removeSelfClosingTagPrefix(sXml, "Markers");
   sXml = cleanSequenceProperties(sXml);
   editedXml[targetSeq.index] = sXml;
@@ -908,7 +954,8 @@ function extractIsolatedLayerPrproj(prprojInput, opts) {
   keptTracks.forEach(function (kept, n) {
     var keptVideoTrack = parsed.byUid[kept.uid];
     if (!keptVideoTrack) return;
-    editedXml[keptVideoTrack.index] = keepTrackItems(editedXml[keptVideoTrack.index], n, kept.items, VIDEO_MEDIA_TYPE);
+    editedXml[keptVideoTrack.index] = keepTrackItems(editedXml[keptVideoTrack.index], n, kept.items,
+      keepTransitions(parsed, editedXml, kept.items, firstTicks), VIDEO_MEDIA_TYPE);
   });
 
   // 6) Keep the AudioClipTracks with selected audio, or 1 empty one (zero audio clips/transitions)
@@ -927,7 +974,10 @@ function extractIsolatedLayerPrproj(prprojInput, opts) {
 
       keptAudio.forEach(function (kept, n) {
         var keptAudioTrack = parsed.byUid[kept.uid];
-        if (keptAudioTrack) editedXml[keptAudioTrack.index] = keepTrackItems(editedXml[keptAudioTrack.index], n, kept.items, AUDIO_MEDIA_TYPE);
+        if (keptAudioTrack) {
+          editedXml[keptAudioTrack.index] = keepTrackItems(editedXml[keptAudioTrack.index], n, kept.items,
+            keepTransitions(parsed, editedXml, kept.items, firstTicks), AUDIO_MEDIA_TYPE);
+        }
       });
 
       // Prune AudioTrackInlet.Sources to ONLY the kept audio tracks (otherwise MasterTrack keeps all deleted audio tracks alive!)
@@ -959,14 +1009,7 @@ function extractIsolatedLayerPrproj(prprojInput, opts) {
     var newStart = l.startTicks - firstTicks;
     var newEnd = l.endTicks - firstTicks;
     if (newEnd <= newStart) newEnd = newStart + frameRateTicks;
-    // Sem <Start> o Premiere entende 0; quem começa depois sempre tem a etiqueta no original
-    if (newStart === 0n) vtiXml = removeSimpleTag(vtiXml, "Start");
-    else vtiXml = replaceSimpleTagValue(vtiXml, "Start", newStart.toString());
-    if (vtiXml.indexOf("<End>") !== -1) {
-      vtiXml = replaceSimpleTagValue(vtiXml, "End", newEnd.toString());
-    } else {
-      vtiXml = vtiXml.replace("</TrackItem>", "\t<End>" + newEnd.toString() + "</End>\n\t\t\t</TrackItem>");
-    }
+    vtiXml = shiftTrackItem(vtiXml, newStart, newEnd);
     vtiXml = removeSectionTagBlock(vtiXml, "Markers");
     editedXml[l.vti.index] = vtiXml;
   });
@@ -992,6 +1035,15 @@ function extractIsolatedLayerPrproj(prprojInput, opts) {
     }
   }
 
+  // Um clipe fora das trilhas deixa o arquivo inválido: melhor avisar agora do que na hora de usar
+  var chosen = Object.create(null);
+  layers.forEach(function (l) { chosen[l.vti.objectId] = true; });
+  parsed.blocks.forEach(function (b, i) {
+    if (reachable[i] && /^(Video|Audio)ClipTrackItem$/.test(b.tag) && !chosen[b.objectId]) {
+      throw new Error("Não consegui separar a seleção do resto da timeline. Nada foi salvo.");
+    }
+  });
+
   var outParts = [
     "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>",
     "<PremiereData Version=\"3\">",
@@ -1004,7 +1056,7 @@ function extractIsolatedLayerPrproj(prprojInput, opts) {
     if (reachable[oi]) outParts.push(editedXml[oi]);
   }
   outParts.push("</PremiereData>");
-  var finalXml = outParts.join("\n") + "\n";
+  var finalXml = restoreSharedBinaries(outParts.join("\n") + "\n", parsed.blocks);
 
   return {
     xml: finalXml,
@@ -1023,6 +1075,33 @@ function extractIsolatedLayerPrproj(prprojInput, opts) {
     usedEffects: info.usedEffects,
     usedFonts: info.usedFonts
   };
+}
+
+var BINARY_TAG = /<([A-Za-z_][\w.]*)([^<>]*\sBinaryHash="([^"]+)"[^<>]*?)(?:\/>|>([^<]*)<\/\1>)/g;
+
+/**
+ * O Premiere grava um dado binário repetido uma vez só: nas outras vezes fica <Tag BinaryHash="..."/>.
+ * Se o clipe que trazia o dado não vai junto, a primeira referência que sobra recebe o dado;
+ * sem isso o Premiere diz que o arquivo está danificado.
+ */
+function restoreSharedBinaries(xml, sourceBlocks) {
+  if (xml.indexOf("BinaryHash=") === -1) return xml;
+  var data = Object.create(null);
+  sourceBlocks.forEach(function (b) {
+    if (b.xml.indexOf("BinaryHash=") === -1) return;
+    b.xml.replace(BINARY_TAG, function (all, tag, attrs, hash, body) {
+      if (body && body.trim() && !data[hash]) data[hash] = body;
+      return all;
+    });
+  });
+  var written = Object.create(null);
+  return xml.replace(BINARY_TAG, function (all, tag, attrs, hash, body) {
+    if (body && body.trim()) { written[hash] = true; return all; }
+    if (written[hash]) return all;
+    if (!data[hash]) throw new Error("O projeto exportado pelo Premiere veio sem parte dos dados de um efeito. Nada foi salvo; tente gravar de novo.");
+    written[hash] = true;
+    return "<" + tag + attrs + ">" + data[hash] + "</" + tag + ">";
+  });
 }
 
 function escapeXml(str) {

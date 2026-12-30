@@ -149,6 +149,70 @@ test("gravar seleção: os áudios escolhidos vão junto, em sincronia, e os out
   assert.deepEqual(content(mudo.xml, "Audio"), [[]], "sem áudio escolhido fica uma trilha vazia, como antes");
 });
 
+/** Põe no projeto grupos e transições como o Premiere 26.5.4 grava. trs: [id, inicio, fim, saindo, entrando]. */
+function withExtras(file, groups, trs) {
+  let xml = zlib.gunzipSync(file).toString();
+  const refs = (ids) => `<TrackItems Version="1">${ids.map((id, n) => `<TrackItem Index="${n}" ObjectRef="${id}"/>`).join("")}</TrackItems>`;
+  xml = xml.replace("		<TrackGroups Version", () => `		<PersistentGroupContainer Version="1">
+			<LinkContainer Version="1">
+			</LinkContainer>
+			<Groups Version="1">${groups.map((_, n) => `<Group Index="${n}" ObjectRef="${900 + n}"/>`).join("")}</Groups>
+		</PersistentGroupContainer>
+		<TrackGroups Version`);
+  for (const [id, a, b, out, into] of trs) {
+    if (out) xml = xml.replace(`<SubClip ObjectRef="${out + 500}"/>`, (m) => m + `
+			<TailTransition ObjectRef="${id}"/>`);
+    if (into) xml = xml.replace(`<SubClip ObjectRef="${into + 500}"/>`, (m) => m + `
+			<HeadTransition ObjectRef="${id}"/>`);
+    xml = xml.replace("</PremiereData>", () => `	<VideoTransitionTrackItem ObjectID="${id}" ClassID="z" Version="4">
+		<TrackItem Version="4">
+			<Start>${at(a)}</Start>
+			<End>${at(b)}</End>
+		</TrackItem>
+		<HasOutgoingClip>${Boolean(out)}</HasOutgoingClip>
+		<HasIncomingClip>${Boolean(into)}</HasIncomingClip>
+	</VideoTransitionTrackItem>
+</PremiereData>`);
+  }
+  return zlib.gzipSync(Buffer.from(xml.replace("</PremiereData>", () => groups.map((ids, n) => `	<PersistentGroup ObjectID="${900 + n}" ClassID="w" Version="1">
+		${refs(ids)}
+	</PersistentGroup>
+`).join("") + "</PremiereData>")));
+}
+test("issue 1: clipes agrupados em outro ponto da timeline não vão junto", () => {
+  const file = withExtras(project([[[101, "A", 5, 7], [102, "outro", 20, 22]], [[103, "B", 5, 7], [104, "outro 2", 20, 22]]]), [[102, 104], [101, 102]], []);
+  const iso = core.buildIsolatedPrprojFromExport(file, { sequenceId: "seq", layers: [layer(0, 5, 7, "A"), layer(1, 5, 7, "B")] });
+  assert.deepEqual(content(iso.xml), [[["A", 0, 2]], [["B", 0, 2]]]);
+  assert.ok(!/outro|<Groups|<PersistentGroup /.test(iso.xml));
+  assert.equal((iso.xml.match(/<VideoClipTrackItem /g) || []).length, 2);
+});
+/** O Premiere grava o dado binário no primeiro uso; nos seguintes, só a etiqueta com o mesmo BinaryHash. */
+function withBinaries(file, uses) {
+  let xml = zlib.gunzipSync(file).toString();
+  for (const [clip, hash, data] of uses) {
+    const tag = `<ModificationState Encoding="base64" BinaryHash="${hash}"`;
+    xml = xml.replace(`<SubClip ObjectRef="${clip + 500}"/>`, (m) => m + "\n\t\t\t" + tag + (data ? `>${data}\n\t\t\t</ModificationState>` : "/>"));
+  }
+  return zlib.gzipSync(Buffer.from(xml));
+}
+const binaries = (xml) => [...xml.matchAll(/BinaryHash="([^"]+)"(?:\/>|>([^<]*)<)/g)].map((m) => [m[1], (m[2] || "").trim()]);
+test("efeito repetido na timeline: o dado que estava só no clipe de fora vai para o primeiro clipe escolhido (arquivo danificado)", () => {
+  const base = project([[[101, "de fora", 0, 3], [102, "A", 5, 7]], [[103, "B", 5, 7]]]), only = { sequenceId: "seq", layers: [layer(0, 5, 7, "A"), layer(1, 5, 7, "B")] };
+  const iso = core.buildIsolatedPrprojFromExport(withBinaries(base, [[101, "h1", "AR8=$&$1"], [102, "h1"], [103, "h1"]]), only);
+  assert.deepEqual(binaries(iso.xml), [["h1", "AR8=$&$1"], ["h1", ""]]);
+  assert.deepEqual(binaries(core.buildIsolatedPrprojFromExport(withBinaries(base, [[102, "h2", "QUJD"], [103, "h2"]]), only).xml), [["h2", "QUJD"], ["h2", ""]], "o que já estava certo não muda");
+  assert.throws(() => core.buildIsolatedPrprojFromExport(withBinaries(base, [[102, "h3"]]), only), /Nada foi salvo/);
+});
+test("transições: vai a que tem todos os clipes escolhidos; a que depende de um clipe de fora sai do clipe também", () => {
+  const file = withExtras(project([[[101, "A", 5, 7], [102, "B", 7, 9], [103, "fora", 9, 12]]]), [], [[701, 5, 5.5, 0, 101], [702, 6.5, 7.5, 101, 102], [703, 8.5, 9.5, 102, 103]]);
+  const iso = core.buildIsolatedPrprojFromExport(file, { sequenceId: "seq", layers: [layer(0, 5, 7, "A"), layer(0, 7, 9, "B")] });
+  const inTrack = /<TransitionItems[\s\S]*?<\/TransitionItems>/.exec(iso.xml)[0];
+  assert.deepEqual([...inTrack.matchAll(/ObjectRef="(\d+)"/g)].map((m) => m[1]), ["701", "702"]);
+  assert.ok(!iso.xml.includes('"703"'));
+  const times = (id) => { const b = new RegExp(`ObjectID="${id}"[\\s\\S]*?</VideoTransitionTrackItem>`).exec(iso.xml)[0]; return ["Start", "End"].map((k) => Number((new RegExp(`<${k}>(\\d+)<`).exec(b) || [0, 0])[1]) / Number(SEC)); };
+  assert.deepEqual([times(701), times(702)], [[0, 0.5], [1.5, 2.5]]);
+});
+
 test("issue 1: o Premiere entrega todas as camadas e áudios selecionados e a duração do conjunto", () => {
   const host = read("plugins/augustinus/host/PPRO.jsx");
   const body = host.slice(host.indexOf("function captureLayerTemplate"), host.indexOf("function placeLayerTemplateItem"));
