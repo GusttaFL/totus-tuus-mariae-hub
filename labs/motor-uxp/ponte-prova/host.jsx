@@ -125,7 +125,12 @@ var TTMPROVA = {
     ajusta: function (a) {
       var s = app.project.activeSequence, c = s.videoTracks[a.trilha].clips[0], q = qe.project.getActiveSequence().getVideoTrackAt(a.trilha), i;
       if (a.desliga) { c.disabled = true; }
-      if (a.vel) { for (i = 0; i < q.numItems; i++) { if (String(q.getItemAt(i).type) !== "Empty") { q.getItemAt(i).setSpeed(a.vel, "", false, false, false); break; } } }
+      if (a.vel) { for (i = 0; i < q.numItems; i++) { if (String(q.getItemAt(i).type) !== "Empty") {
+        try { q.getItemAt(i).setSpeed(a.vel, "", false, false, false); } catch (e) {}
+        if (c.getSpeed() === 1) { try { q.getItemAt(i).setSpeed(a.vel * 100, "", false, false, false); } catch (e2) {} }
+        if (c.getSpeed() === 1) { try { q.getItemAt(i).setSpeed(a.vel, String(q.getItemAt(i).duration.timecode || ""), false, false, false); } catch (e3) {} }
+        break;
+      } } }
       return [c.disabled, c.getSpeed(), c.start.seconds, c.end.seconds];
     },
     abreSeq: function (a) { for (var i = 0; i < app.project.sequences.numSequences; i++) { if (String(app.project.sequences[i].name) === a.nome) { app.project.openSequence(app.project.sequences[i].sequenceID); } } return String(app.project.activeSequence.name); },

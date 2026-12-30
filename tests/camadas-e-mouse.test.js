@@ -131,7 +131,7 @@ async function rig(t, o) {
   };
   const tpl = new F.Sequence(name, "tpl", opts.video ? opts.video(clip) : [[clip(0, 4)], [clip(1, 3)]], opts.video ? [] : [[clip(0, 2)]]);
   if (!opts.noMotor) {
-    world = F.createFake({ dir, sequences: [new F.Sequence("Seq", "seq-1", [], []), tpl], noClone: opts.noClone, dropClone: opts.dropClone, frame: opts.frame, refuse: opts.refuse });
+    world = F.createFake({ dir, sequences: [new F.Sequence("Seq", "seq-1", [], []), tpl], noClone: opts.noClone, dropClone: opts.dropClone, frame: opts.frame, refuse: opts.refuse, track51: opts.track51, stale: opts.stale });
     while (!fs.existsSync(path.join(dir, "alive.json"))) await new Promise((k) => setTimeout(k, 5));
   }
   t.after(() => { if (world) world.stop(); setTimeout(() => fs.rmSync(dir, { recursive: true, force: true }), 50); });
@@ -167,6 +167,30 @@ test("camadas soltas: clipes de 1 quadro colados (flash) entram e saem todos", a
   assert.equal(new Set(w.sim.raw.video.flatMap((x) => x.clips.map((c) => c.start))).size, 4, "nenhum clipe anotado duas vezes");
   assert.equal(w.run("undoLastApply").data.removedLayers, 4);
   assert.equal(w.sim.raw.video.reduce((n, x) => n + x.clips.length, 0), 0);
+});
+test("camadas soltas: trilha 5.1 no caminho desvia o som; vale se nada foi cortado", async (t) => {
+  const w = await rig(t, { track51: 0, busy: (sim) => { sim.addTrack("audio"); } }), r = await w.go();
+  assert.deepEqual([r.ok, r.data.warnings, r.data.placedLayerTemplates], [true, [], 3]);
+  assert.deepEqual(w.seq().audio.map((x) => x.length), [0, 1], "nenhuma trilha a mais");
+  assert.equal(w.world.history.length, 1);
+  assert.equal(w.calls.includes("runMacro"), false);
+  assert.equal(w.run("undoLastApply").data.removedLayers, 3);
+});
+test("camadas soltas: objeto invalidado pelo Premiere no meio é lido de novo, sem deixar nada pela metade", async (t) => {
+  let n = 0;
+  const w = await rig(t, { stale: () => ++n === 2 || n === 5 }), r = await w.go();
+  assert.deepEqual([r.ok, r.data.warnings, r.data.placedLayerTemplates], [true, [], 3]);
+  assert.equal(w.seq().tracks.flat().length + w.seq().audio.flat().length, 3);
+  const z = await rig(t, { stale: () => true }), q = await z.go();
+  assert.match(q.data.warnings.join(), /recusou as camadas/, "sempre inválido: vira Nest, sem insistir para sempre");
+});
+test("camadas soltas: som desviado em cima de um clipe é desfeito e vai para depois dele", async (t) => {
+  const w = await rig(t, { track51: 0, busy: (sim) => { sim.addTrack("audio"); sim.put("audio", 1, sim.Item("fala"), 0, 60); } }), r = await w.go();
+  assert.deepEqual([r.ok, r.data.warnings, r.data.placedLayerTemplates], [true, [], 3]);
+  assert.deepEqual(spans(w.seq().audio), [[], [[0, 60]], [[20, 22]]]);
+  assert.equal(w.calls.filter((c) => c === "motorUndoStep").length, 1);
+  assert.equal(w.run("undoLastApply").data.removedLayers, 3);
+  assert.deepEqual(w.sim.raw.audio[1].clips.map((c) => c.end - c.start), [60 * S.TICKS], "a fala continua inteira");
 });
 test("camadas soltas: um clipe de 1 quadro no lugar também conta como ocupado", async (t) => {
   const w = await rig(t, { video: (clip) => [[clip(0, 0.033)]], late: (seq, clip) => { seq.tracks[0] = [clip(20, 20.033)]; } }), r = await w.go();

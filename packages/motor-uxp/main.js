@@ -5,7 +5,7 @@ const ppro = require("premierepro");
 const fs = require("fs");
 const uxp = require("uxp");
 
-const VERSION = "1.1.1";
+const VERSION = "1.1.7";
 const PROTOCOL = 2;
 const DATA = "plugin-data:/";
 const LIBRARY_FILE = "library.prproj";
@@ -140,20 +140,26 @@ async function findLibrarySequence(project, name) {
 
 const TEMPLATE_NAME = /^_AugLayer_tpl-[0-9]{10,16}$/;
 const MAX_CLONES = 100;
+const PLACE_TRIES = 5, STALE_TRIES = 20;
 const SNAP_TICKS = 12700800000n; // 1/20 s: o Premiere encosta o clipe copiado no quadro (ou na amostra) mais próximo
 const gap = (a, b) => (a > b ? a - b : b - a);
 /** Quanto dois clipes podem se encostar sem contar como ocupado: nunca mais que meio clipe, senão um clipe de 1 quadro passaria despercebido. */
 const touch = (a, b) => [SNAP_TICKS, (a.end - a.start) / 2n, (b.end - b.start) / 2n].reduce((x, y) => (y < x ? y : x));
-/** Clipe que nasceu de cada pedido: o mais próximo, sem repetir. Clipes de 1 quadro colados cabem todos na mesma folga. */
-function matchPlaced(want, now) {
-  const used = new Set();
-  return want.map((w) => {
+const placeKey = (b) => [b.isAudio, b.track, b.start, b.end].join();
+/**
+ * Clipe que nasceu de cada pedido: o mais próximo, sem repetir. Clipes de 1 quadro colados cabem todos na mesma folga.
+ * O som pode estar em outra trilha: o Premiere só põe 5.1 em trilha 5.1, e som comum fora dela.
+ */
+function matchPlaced(want, fresh) {
+  const used = new Set(), found = want.map(() => null);
+  for (const anyTrack of [false, true]) want.forEach((w, n) => {
+    if (found[n] || (anyTrack && !w.isAudio)) return;
     const off = (b) => gap(b.start, w.start) + gap(b.end, w.end);
-    const hit = now.filter((b) => !used.has(b) && b.isAudio === w.isAudio && b.track === w.trackIndex && gap(b.start, w.start) <= SNAP_TICKS && gap(b.end, w.end) <= SNAP_TICKS)
+    const hit = fresh.filter((b) => !used.has(b) && b.isAudio === w.isAudio && (anyTrack || b.track === w.trackIndex) && gap(b.start, w.start) <= SNAP_TICKS && gap(b.end, w.end) <= SNAP_TICKS)
       .reduce((best, b) => (!best || off(b) < off(best) ? b : best), null);
-    if (hit) used.add(hit);
-    return hit;
+    if (hit) { used.add(hit); found[n] = hit; }
   });
+  return found;
 }
 /** Clipes de uma sequência, com tipo, trilha e tempos. */
 async function sequenceItems(seq, isAudio) {
@@ -305,10 +311,14 @@ const COMMANDS = {
   async placeLayers({ sequenceId, templateName, startTicks, videoTrack, audioTrack, label }) {
     if (!isText(templateName, 80) || !TEMPLATE_NAME.test(templateName) || !isTicks(startTicks) || BigInt(startTicks) < 0n || !isIndex(videoTrack) || !isIndex(audioTrack)) fail("BAD_REQUEST", "Pedido inválido.");
     if (!canPlaceLayers()) fail("NO_CLONE", "Esta versão do Premiere não copia camadas entre sequências.");
-    const project = await activeProject(), seq = await activeSequence(project, sequenceId);
-    const template = await findLibrarySequence(project, templateName);
-    if (!template || guidKey(template.guid) === guidKey(seq.guid)) fail("NO_TEMPLATE", "O modelo da macro não está no projeto.");
-    const source = (await sequenceItems(template, false)).concat(await sequenceItems(template, true));
+    let project, seq, source;
+    const load = async () => {
+      project = await activeProject(); seq = await activeSequence(project, sequenceId);
+      const template = await findLibrarySequence(project, templateName);
+      if (!template || guidKey(template.guid) === guidKey(seq.guid)) fail("NO_TEMPLATE", "O modelo da macro não está no projeto.");
+      source = (await sequenceItems(template, false)).concat(await sequenceItems(template, true));
+    };
+    await load();
     if (!source.length || source.length > MAX_CLONES) fail("BAD_TEMPLATE", "O modelo da macro está vazio ou grande demais.");
     const counts = { false: await seq.getVideoTrackCount(), true: await seq.getAudioTrackCount() };
     const at = BigInt(startTicks), want = source.map((s) => ({ isAudio: s.isAudio, trackIndex: s.track + (s.isAudio ? audioTrack : videoTrack), start: s.start + at, end: s.end + at }));
@@ -318,16 +328,33 @@ const COMMANDS = {
       if (w.trackIndex >= counts[w.isAudio]) fail("NO_TRACK", "Faltam trilhas para as camadas.");
       if (busy.some((b) => b.isAudio === w.isAudio && b.track === w.trackIndex && b.start + touch(b, w) < w.end && b.end > w.start + touch(b, w))) fail("OCCUPIED", "Há um clipe no lugar onde as camadas entrariam.");
     }
-    const editor = ppro.SequenceEditor.getEditor(seq), offset = tick(startTicks);
-    const done = transact(project, cleanLabel(label), (add) => {
-      for (const s of source) add(editor.createCloneTrackItemAction(s.item, offset, videoTrack, audioTrack, false, false));
-    });
-    if (done.partial) return { wrote: true, missing: want.length, error: message(done.error) };
+    // De vez em quando o Premiere invalida um objeto recém-criado ("no longer valid"). Medido no 26.5.4, com 21 clipes: criar e entregar
+    // um por vez falha em 3% das vezes; preparar todos antes, em 11%; recriar na hora e reler tudo, 0 em 300.
+    // Se mesmo assim entrou pela metade, quem chamou desfaz e repete.
+    let stale = 0;
+    const addClone = (add, item) => {
+      for (let n = 0; ; n++) {
+        try { return add(ppro.SequenceEditor.getEditor(seq).createCloneTrackItemAction(item, tick(startTicks), videoTrack, audioTrack, false, false)); }
+        catch (e) { stale++; if (n >= STALE_TRIES) throw e; }
+      }
+    };
+    let done = null;
+    for (let tries = 0; tries < PLACE_TRIES && !(done && (done.ok || done.partial)); tries++) {
+      if (tries) { await new Promise((r) => setTimeout(r, 60 * tries)); await load(); }
+      if (source.length !== want.length) fail("BAD_TEMPLATE", "O modelo da macro mudou no meio do caminho. Tente de novo.");
+      done = transact(project, cleanLabel(label), (add) => {
+        for (const s of source) addClone(add, s.item);
+      });
+    }
+    if (done.partial) return { wrote: true, missing: want.length, again: true, error: message(done.error) };
     if (!done.ok) fail("REFUSED", "O Premiere recusou as camadas. Nada mudou." + (done.error ? " (" + message(done.error) + ")" : ""));
-    const now = await read();
-    const found = matchPlaced(want, now);
+    // O que já existia tem de continuar igual: um som desviado para outra trilha pode ter cortado um clipe
+    const now = await read(), before = new Set(busy.map(placeKey)), kept = now.filter((b) => before.has(placeKey(b))).length;
+    const found = matchPlaced(want, now.filter((b) => !before.has(placeKey(b))));
+    const off = want.filter((w, n) => w.isAudio && (!found[n] || found[n].track !== w.trackIndex)).map((w) => w.trackIndex);
     return {
-      wrote: true, missing: found.filter((f) => !f).length, extra: now.length - busy.length - want.length,
+      wrote: true, stale, missing: found.filter((f) => !f).length, extra: now.length - busy.length - want.length, damaged: busy.length - kept,
+      nextAudioTrack: off.length ? Math.max(...off) + 1 : null,
       placed: found.filter(Boolean).map((f) => ({ isAudio: f.isAudio, trackIndex: f.track, startTicks: String(f.start), endTicks: String(f.end) })),
     };
   },

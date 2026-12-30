@@ -21,8 +21,12 @@ function createLayerMacro(options) {
     });
   }
 
-  function place(macro) {
-    return hostCall("prepareLayerMacro", macro).then(function (spot) {
+  /**
+   * audioFrom: primeira trilha de áudio que pode ser usada. Numa trilha 5.1, o Premiere desvia o som comum para a seguinte;
+   * se ele cair em cima de outro clipe, desfaz e tenta depois dela.
+   */
+  function place(macro, audioFrom, tries) {
+    return hostCall("prepareLayerMacro", Object.assign({}, macro, { audioFrom: audioFrom || 0 })).then(function (spot) {
       return motor.request("placeLayers", {
         sequenceId: spot.sequenceId, templateName: spot.templateName, startTicks: spot.startTicks,
         videoTrack: spot.videoTrack, audioTrack: spot.audioTrack, label: "Augustinus: " + String(macro.name || "Macro").slice(0, 60)
@@ -33,8 +37,9 @@ function createLayerMacro(options) {
       });
     }).then(function (r) {
       if (r.refused) return asNest(macro, r.refused);
-      if (r.missing || r.extra) {
+      if (r.missing || r.extra || r.damaged) {
         return hostCall("motorUndoStep").then(function () {
+          if ((r.again || r.nextAudioTrack > (audioFrom || 0)) && (tries || 0) < 3) return place(macro, r.nextAudioTrack || audioFrom, (tries || 0) + 1);
           return asNest(macro, "o Premiere não copiou todas separadas.");
         }, function () {
           throw new Error("As camadas entraram pela metade. Aperte Ctrl+Z uma vez e tente de novo.");
@@ -43,7 +48,7 @@ function createLayerMacro(options) {
       return evalHost("finishLayerMacro", { name: macro.name, placed: r.placed }).then(function (f) {
         var noted = f && f.ok && f.data.recorded === r.placed.length;
         return { ok: true, data: {
-          name: macro.name || "Macro", executedSteps: 1, placedLayerTemplates: r.placed.length,
+          name: macro.name || "Macro", executedSteps: 1, placedLayerTemplates: r.placed.length, retries: tries || 0, stale: r.stale || 0,
           warnings: noted ? [] : ["Para desfazer esta macro, use o Ctrl+Z do Premiere: o botão Desfazer pode não tirar todas as camadas."]
         } };
       });

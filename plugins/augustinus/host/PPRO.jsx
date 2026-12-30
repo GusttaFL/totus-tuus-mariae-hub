@@ -2676,7 +2676,7 @@ $._TTM_AUGUSTINUS = (function () {
             var top = getTrackCount(seq.videoTracks) - 1;
             while (top >= 0 && !trackHasOverlap(seq.videoTracks[top], start, start + dur)) top--;
             var video = findFreeBlock(seq.videoTracks, top + 1, nv, start, start + dur);
-            var audio = na ? findFreeBlock(seq.audioTracks, 0, na, start, start + dur) : 0;
+            var audio = na ? findFreeBlock(seq.audioTracks, Math.max(0, Number(macro.audioFrom) || 0), na, start, start + dur) : 0;
             var needV = Math.max(0, video + nv - getTrackCount(seq.videoTracks));
             var needA = na ? Math.max(0, audio + na - getTrackCount(seq.audioTracks)) : 0;
             if (needV || needA) {
@@ -2727,7 +2727,7 @@ $._TTM_AUGUSTINUS = (function () {
                     endTicks: String(clip.end.ticks)
                 });
             }
-            pushApplyUndoEntry({ kind: "macro", name: payload.name || "Macro", clipRecords: [], placedAdjRecords: records });
+            pushApplyUndoEntry({ kind: "macro", name: payload.name || "Macro", clipRecords: [], placedAdjRecords: records, nativeStepAt: readUndoIndex() });
             return ok({ recorded: records.length });
         } catch (e) {
             return fail(e.message);
@@ -3495,6 +3495,39 @@ $._TTM_AUGUSTINUS = (function () {
         return ok({ remainingUndoCount: applyUndoStack.length });
     }
 
+    /** Posição no histórico do Premiere. Só a igualdade é confiável; null quando não dá para ler. */
+    function readUndoIndex() {
+        try {
+            app.enableQE();
+            var index = Number(qe.project.undoStackIndex());
+            return isFinite(index) ? index : null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    /** Camadas que o motor pôs em um passo só: se nada mudou depois, o Desfazer do Premiere tira todas de uma vez. */
+    function undoPlacedNatively(seq, entry) {
+        if (entry.nativeStepAt === undefined || entry.nativeStepAt === null || readUndoIndex() !== entry.nativeStepAt) return 0;
+        var recs = entry.placedAdjRecords || [];
+        qe.project.undo();
+        for (var i = 0; i < recs.length; i++) {
+            if (findClipFromUndoRecord(seq, recs[i])) return 0;
+        }
+        return recs.length;
+    }
+
+    /** Medido no 26.5.4: remover um clipe com o Warp Stabilizer analisando trava o Premiere. O efeito sai antes. */
+    function removeStabilizer(seq, clip, trackIndex) {
+        var count = clip.components ? getCollectionCount(clip.components) : 0;
+        var qeClip = null;
+        for (var i = count - 1; i >= 0; i--) {
+            if (String(clip.components[i].matchName || "") !== "AE.ADBE SubspaceStabilizer") continue;
+            if (!qeClip) qeClip = findMatchingQeClip(clip, seq, trackIndex);
+            if (qeClip) qeClip.getComponentAt(i).remove();
+        }
+    }
+
     function undoLastApply() {
         try {
             var seq = getActiveSequence();
@@ -3523,11 +3556,13 @@ $._TTM_AUGUSTINUS = (function () {
             try {
                 // Step A: Remove Adjustment Layers placed by macro
                 var adjRecs = entry.placedAdjRecords || [];
-                for (var ai = 0; ai < adjRecs.length; ai++) {
+                removedLayers = undoPlacedNatively(seq, entry);
+                for (var ai = 0; removedLayers < adjRecs.length && ai < adjRecs.length; ai++) {
                     var aRec = adjRecs[ai];
                     var adjClip = findClipFromUndoRecord(seq, aRec);
                     if (adjClip && typeof adjClip.remove === "function") {
                         try {
+                            if (!aRec.isAudio) removeStabilizer(seq, adjClip, aRec.trackIndex);
                             adjClip.remove(false, false);
                             removedLayers++;
                         } catch (eRemAdj) {}
