@@ -26,7 +26,7 @@ $Pacotes = @{
     Sha256 = "16b1490059455aafd1146aeea4c8702764b7b77dd2492879d59af49166f7fdef"
     Url = "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/caecilia/com.totustuusmariae.caecilia-1.2.0.zip" }
   acutis = @{ Id = "com.totustuusmariae.acutis"; Nome = "Acutis"; Versao = "1.0.0"; Arquivo = "com.totustuusmariae.acutis-1.0.0.zip"; Mb = 6
-    Sha256 = "8dd29780848ba2acbbf6c7e92f42a2a68b846a517ed59727b6086c6c9abd4826"
+    Sha256 = "3929c6a12c8242f77302db2caf10c434d8ea80abf60b23730f58d721538b3dc3"
     Url = "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/acutis/com.totustuusmariae.acutis-1.0.0.zip" }
   motor = @{ Id = "com.totustuusmariae.motor"; Nome = "Motor TTM"; Versao = "1.0.1"; Arquivo = "com.totustuusmariae.motor-1.0.1.ccx"; Mb = 1
     Sha256 = "503b142e6b5ff55a0f3598ceb0b37dcea389266af51166db0dfa98ea795d52e6"

@@ -1,7 +1,7 @@
 {
   "hub": "Totus Tuus Mariae",
   "schemaVersion": 1,
-  "updatedAt": "2027-01-01T18:13:18Z",
+  "updatedAt": "2027-01-01T18:44:10Z",
   "plugins": [
     {
       "id": "com.totustuusmariae.augustinus",
@@ -72,8 +72,8 @@
       "fileName": "com.totustuusmariae.acutis-1.0.0.zip",
       "description": "Muda o anchor point de vários clipes sem tirar a imagem do lugar nem mexer nas animações, no Motion e no Transform. Traz também atalhos para alinhar, distribuir, preencher, girar e zerar.",
       "downloadUrl": "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/acutis/com.totustuusmariae.acutis-1.0.0.zip",
-      "sizeBytes": 5853109,
-      "sha256": "8dd29780848ba2acbbf6c7e92f42a2a68b846a517ed59727b6086c6c9abd4826",
+      "sizeBytes": 5854966,
+      "sha256": "3929c6a12c8242f77302db2caf10c434d8ea80abf60b23730f58d721538b3dc3",
       "changelog": [
         "Primeira versão. Muda o anchor point de vários clipes de uma vez, no Motion e no Transform, sem tirar a imagem do lugar nem mexer na animação.",
         "Grade de 9 pontos em volta de cada imagem, do grupo ou da tela. Em nests, o centro é o da imagem de dentro, não o da composição.",
