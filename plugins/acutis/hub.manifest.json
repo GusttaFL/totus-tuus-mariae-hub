@@ -1,0 +1,20 @@
+{
+  "id": "com.totustuusmariae.acutis",
+  "hub": "Totus Tuus Mariae",
+  "name": "Acutis",
+  "version": "1.0.0",
+  "kind": "cep-panel",
+  "minPremiere": "24.0",
+  "hostApps": [
+    "PPRO"
+  ],
+  "description": "Muda o anchor point de vários clipes sem tirar a imagem do lugar nem mexer nas animações, no Motion e no Transform. Traz também atalhos para alinhar, distribuir, preencher, girar e zerar.",
+  "entry": {
+    "cepManifest": "CSXS/manifest.xml",
+    "backgroundExt": "com.totustuusmariae.acutis.bg",
+    "panelExt": "com.totustuusmariae.acutis.panel"
+  },
+  "dataNamespace": "com.totustuusmariae.acutis",
+  "supportsHubBus": true,
+  "supportsTheming": true
+}

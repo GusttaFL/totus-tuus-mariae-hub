@@ -1,0 +1,14 @@
+/* Caecilia Rubric — restrained flat Catholic Gothic overrides (GPU-safe) */
+.ttm-panel-shell::after {
+  background: linear-gradient(90deg, rgba(9, 7, 10, 0.94) 0%, rgba(9, 7, 10, 0.78) 54%, rgba(9, 7, 10, 0.34) 100%);
+}
+.ttm-card {
+  background: rgba(18, 13, 16, 0.94);
+}
+.ttm-btn {
+  background: #171115;
+}
+.ttm-btn-primary,
+.ttm-btn-active {
+  background: #9f2f40;
+}

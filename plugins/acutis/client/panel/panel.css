@@ -1,0 +1,155 @@
+/* Acutis (Totus Tuus Mariae) — o painel se arruma sozinho em qualquer espaço. Cores e fontes vêm do tema do HUB (--ttm-*).
+ * O app.js escolhe a disposição, já descontada a lupa:
+ *   (nenhuma) . seleção, grade, ferramentas e aviso, um embaixo do outro
+ *   is-side ... grade e aviso à esquerda, ferramentas à direita
+ *   is-strip .. painel muito baixo: grade, ferramentas e aviso lado a lado
+ *   is-low .... estreito e baixo: rola tudo junto, e só o aviso fica parado */
+html { overflow: hidden; } /* no body, cortaria a tela com a lupa acima de 100% */
+/* A lupa escala a tela inteira; --w e --h compensam, para ocupar sempre o painel todo */
+.ac-shell {
+  --zoom: 1; --w: 100vw; --h: 100vh; --gh: clamp(92px, calc(var(--h) * 0.22), 190px);
+  width: var(--w); height: var(--h); min-height: 0; transform: scale(var(--zoom)); transform-origin: 0 0; overflow: hidden; font-size: 11px;
+  display: grid; grid-template: "head" auto "anchor" auto "tools" minmax(0, 1fr) "msg" auto / minmax(0, 1fr);
+}
+.ac-shell ::-webkit-scrollbar, .ac-shell::-webkit-scrollbar { width: 5px; }
+.ac-shell ::-webkit-scrollbar-track, .ac-shell::-webkit-scrollbar-track { background: transparent; }
+.ac-shell ::-webkit-scrollbar-thumb, .ac-shell::-webkit-scrollbar-thumb { background: var(--ttm-border); border-radius: 4px; }
+.ac-shell [hidden] { display: none; }
+.ac-shell :focus-visible { outline: 2px solid var(--ttm-accent); outline-offset: 1px; }
+.ac-shell svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+.ac-shell h2, .ac-shell h3, .ac-shell p { margin: 0; }
+.ac-shell h2 { font-size: 11.5px; font-weight: 600; text-align: center; }
+.ac-shell h3 { font-size: 11px; font-weight: 600; white-space: nowrap; }
+.ac-shell button { font-family: inherit; color: inherit; cursor: pointer; }
+.ac-shell button:disabled, .ac-shell [aria-disabled="true"] { opacity: 0.4; cursor: default; }
+
+/* ---- seleção e desfazer */
+.ac-head { grid-area: head; display: flex; align-items: center; gap: 4px; padding: 8px 10px 0; min-width: 0; }
+.ac-status { flex: 1; min-width: 0; color: var(--ttm-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---- botões: sobem um pouco com o cursor, afundam no clique e piscam quando dá certo */
+.ac-icon, .ac-text, .ac-adjust, .ac-more, .ac-tool > [data-tool] {
+  border: 1px solid var(--ttm-border); border-radius: 5px; background: var(--ttm-btn-bg);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 1px 2px rgba(0, 0, 0, 0.3);
+  transition: transform 0.13s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.15s, box-shadow 0.15s;
+}
+.ac-icon { width: 28px; height: 26px; padding: 0; display: flex; align-items: center; justify-content: center; }
+.ac-icon svg { width: 16px; height: 16px; }
+.ac-text { padding: 5px 12px; font-size: 11px; font-weight: 500; }
+.ac-tool > [data-tool] {
+  width: 100%; height: 48px; padding: 0 1px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  font-size: 10px; line-height: 1.15; white-space: nowrap; overflow: hidden;
+}
+.ac-tool > [data-tool] svg { width: 19px; height: 19px; color: var(--ttm-muted); transition: color 0.15s; }
+.ac-icon:not(:disabled):hover, .ac-text:hover, .ac-more:hover, .ac-adjust:hover, .ac-tool > [data-tool]:not([aria-disabled="true"]):hover {
+  border-color: var(--ttm-border-strong); transform: translateY(-1px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 4px 10px rgba(0, 0, 0, 0.35), 0 0 10px var(--ttm-accent-soft);
+}
+.ac-tool > [data-tool]:not([aria-disabled="true"]):hover svg { color: var(--ttm-accent); }
+.ac-icon:not(:disabled):active, .ac-text:active, .ac-more:active, .ac-adjust:active, .ac-tool > [data-tool]:not([aria-disabled="true"]):active {
+  transform: translateY(1px) scale(0.96); box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.45);
+}
+.ac-tool > [data-tool].is-asking { border-color: var(--ttm-error); color: var(--ttm-error); }
+.ac-tool > [data-tool].is-asking svg { color: inherit; }
+.ac-shell .is-done { animation: ac-done 0.5s ease-out; }
+.ac-shell .is-failed { animation: ac-failed 0.5s ease-out; }
+@keyframes ac-done { 0% { box-shadow: 0 0 0 0 var(--ttm-accent); border-color: var(--ttm-accent); } 100% { box-shadow: 0 0 0 9px transparent; } }
+@keyframes ac-failed { 0% { box-shadow: 0 0 0 0 var(--ttm-error); border-color: var(--ttm-error); } 100% { box-shadow: 0 0 0 9px transparent; } }
+
+/* ---- grade do anchor: tem a proporção da imagem selecionada (--r vem do app.js) */
+.ac-anchor { grid-area: anchor; display: flex; flex-direction: column; align-items: center; gap: 7px; padding: 8px; min-width: 0; }
+.ac-grid {
+  position: relative; width: min(100%, calc(var(--gh) * var(--r, 1.78))); aspect-ratio: var(--r, 1.78);
+  display: grid; grid-template: repeat(3, minmax(0, 1fr)) / repeat(3, minmax(0, 1fr)); gap: 3px; padding: 3px;
+  border: 1px solid var(--ttm-border); border-radius: 6px; background: var(--ttm-surface);
+}
+.ac-cell { border: 0; border-radius: 4px; padding: 0; background: var(--ttm-slot-bg); display: flex; align-items: center; justify-content: center; transition: background-color 0.15s, transform 0.13s cubic-bezier(0.22, 1, 0.36, 1); }
+.ac-cell svg { width: 18px; height: 18px; color: var(--ttm-muted); transition: color 0.15s; }
+.ac-cell:hover { background: var(--ttm-slot-hover); }
+.ac-cell:hover svg { color: var(--ttm-text); }
+.ac-cell:active { transform: scale(0.93); }
+.ac-cell.is-on { background: var(--ttm-accent-soft); }
+.ac-cell.is-on svg { color: var(--ttm-accent); }
+/* A bolinha desliza até o novo lugar */
+.ac-marker { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; border: 2px solid var(--ttm-bg); background: var(--ttm-accent); box-shadow: 0 0 8px var(--ttm-accent); pointer-events: none; transition: left 0.28s cubic-bezier(0.22, 1, 0.36, 1), top 0.28s cubic-bezier(0.22, 1, 0.36, 1); }
+.ac-marker.is-out { background: var(--ttm-bg); border-color: var(--ttm-accent); }
+.ac-adjust { max-width: 100%; display: flex; align-items: center; gap: 6px; padding: 4px 9px; font-size: 10.5px; }
+.ac-adjust svg { width: 14px; height: 14px; color: var(--ttm-accent); }
+.ac-adjust span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-adjust[aria-expanded="true"] { border-color: var(--ttm-accent); background: var(--ttm-accent-soft); }
+
+/* ---- grupos de botões: cada um pede o espaço dos seus botões, e os que cabem ficam na mesma linha */
+.ac-area { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; margin-right: -6px; padding: 2px 6px 2px 0; display: flex; flex-wrap: wrap; align-content: flex-start; gap: 10px 14px; }
+.ac-group { --k: var(--c); flex: var(--k) 1 max(calc(var(--k) * 62px), var(--min, 0px)); max-width: calc(var(--k) * 112px); min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.ac-group:first-child { --min: 252px; } /* o título com as opções cabe em uma linha */
+.ac-group header { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-height: 20px; }
+.ac-btns { display: grid; grid-template-columns: repeat(var(--k), minmax(0, 1fr)); gap: 4px; }
+.ac-num { display: inline-flex; align-items: center; gap: 4px; color: var(--ttm-muted); font-size: 10.5px; white-space: nowrap; }
+.ac-shell .ttm-input { width: 38px; height: 20px; padding: 0 4px; font-size: 10.5px; text-align: center; border-radius: 4px; -moz-appearance: textfield; }
+.ac-shell .ttm-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+
+.ac-seg { display: inline-flex; border: 1px solid var(--ttm-border); border-radius: 4px; overflow: hidden; }
+.ac-seg button { flex: 1 1 auto; padding: 2px 7px; border: 0; background: var(--ttm-surface); color: var(--ttm-muted); font-size: 10.5px; white-space: nowrap; transition: background-color 0.15s, color 0.15s; }
+.ac-seg button + button { border-left: 1px solid var(--ttm-border-soft); }
+.ac-seg button:hover { color: var(--ttm-text); }
+.ac-seg button[aria-checked="true"] { background: var(--ttm-accent-soft); color: var(--ttm-text); font-weight: 600; }
+
+/* ---- ajustes: ocupam o lugar dos botões enquanto estão abertos */
+#settings { gap: 14px 18px; }
+.ac-choice { flex: 1 1 200px; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.ac-choice .ac-seg button { padding: 5px; }
+.ac-pictures button { display: flex; flex-direction: column; align-items: center; gap: 2px; flex-basis: 0; }
+.ac-pictures svg { width: 44px; height: 26px; stroke-width: 1.2; }
+.ac-pictures .ac-dots { stroke: var(--ttm-accent); stroke-width: 4; }
+.ac-row { display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap; }
+.ac-note { color: var(--ttm-muted); font-size: 10.5px; line-height: 1.4; }
+.ac-check { display: flex; align-items: flex-start; gap: 7px; cursor: pointer; }
+.ac-check input { margin: 1px 0 0; accent-color: var(--ttm-accent); }
+.ac-check small { display: block; color: var(--ttm-muted); font-size: 10px; }
+
+/* ---- aviso: explica o botão sob o cursor e mostra o resultado, sempre no mesmo lugar */
+.ac-message { grid-area: msg; height: 58px; padding: 6px 10px; overflow-y: auto; line-height: 1.4; overflow-wrap: anywhere; white-space: pre-line; background: var(--ttm-surface); border-top: 1px solid var(--ttm-border); }
+.ac-message.is-hint { color: var(--ttm-muted); }
+.ac-message.is-error { color: var(--ttm-error); }
+.ac-message.is-warn { color: var(--ttm-warning); }
+
+/* ---- ferramentas */
+.ac-tools { grid-area: tools; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 8px 10px; border-top: 1px solid var(--ttm-border-soft); }
+.ac-bar { display: flex; align-items: center; gap: 8px; }
+.ac-shell .ac-search { flex: 1; width: auto; min-width: 0; height: 26px; padding: 0 9px; font-size: 11px; text-align: left; }
+.ac-zoom { display: flex; gap: 3px; }
+.ac-auto { width: 42px; font-size: 10.5px; }
+.ac-auto.is-on { color: var(--ttm-accent); }
+.ac-more { min-height: 28px; font-size: 11px; font-weight: 500; flex-shrink: 0; }
+/* Favoritos: poucos botões, grandes, que crescem com o espaço. --cols vem do app.js */
+.ac-tiles { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; display: grid; grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr)); grid-auto-rows: minmax(52px, 168px); gap: 6px; align-content: start; padding: 2px 0; }
+.ac-tool { position: relative; min-width: 0; }
+.ac-tiles .ac-tool > [data-tool] { height: 100%; gap: 6px; padding: 4px; font-size: 11px; white-space: normal; }
+.ac-tiles .ac-tool > [data-tool] svg { width: 22px; height: 22px; }
+.ac-star { position: absolute; top: 1px; right: 1px; width: 20px; height: 20px; padding: 3px; border: 0; background: none; color: var(--ttm-muted); opacity: 0.45; transition: opacity 0.15s, transform 0.13s; }
+.ac-star svg { display: block; width: 14px; height: 14px; }
+.ac-star:hover, .ac-star:focus-visible { opacity: 1; transform: scale(1.2); }
+.ac-star[aria-pressed="true"] { opacity: 1; color: var(--ttm-accent); }
+.ac-star[aria-pressed="true"] svg { fill: currentColor; }
+
+/* No grupo Alinhar estreito, Centro ocupa as duas linhas, ao lado das três colunas */
+#align .ac-tool:nth-child(7) { grid-area: 1 / 4 / 3 / 5; }
+#align .ac-tool:nth-child(7) > [data-tool] { height: 100%; }
+
+/* ---- disposições */
+.is-low { overflow-y: auto; grid-template-rows: auto auto auto auto; }
+.is-low .ac-tiles, .is-low .ac-area { flex: none; overflow: visible; }
+.is-low .ac-tiles { grid-auto-rows: 52px; }
+.is-low > .ac-message { position: sticky; bottom: 0; z-index: 2; height: 46px; }
+
+.is-side { --gh: clamp(80px, calc(var(--h) - 232px), 230px); grid-template: "head tools" auto "anchor tools" auto "msg tools" minmax(0, 1fr) / clamp(184px, calc(var(--w) * 0.27), 300px) minmax(0, 1fr); }
+.is-side .ac-tools { border-top: 0; border-left: 1px solid var(--ttm-border-soft); }
+.is-side .ac-message { height: auto; background: none; border-top-color: var(--ttm-border-soft); }
+
+.is-strip { --gh: calc(var(--h) - 74px); grid-template: "anchor tools head" auto "anchor tools msg" minmax(0, 1fr) / clamp(150px, calc(var(--w) * 0.2), 240px) minmax(0, 1fr) clamp(130px, calc(var(--w) * 0.18), 230px); }
+.is-strip .ac-tools { border-top: 0; border-left: 1px solid var(--ttm-border-soft); border-right: 1px solid var(--ttm-border-soft); }
+.is-strip .ac-message { height: auto; background: none; border-top: 0; }
+
+.is-wide .ac-group { --k: var(--n); }
+.is-wide #align .ac-tool:nth-child(7) { grid-area: auto; }
+@media (prefers-reduced-motion: reduce) { .ac-shell * { transition: none !important; animation: none !important; } }

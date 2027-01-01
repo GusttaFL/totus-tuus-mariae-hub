@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-ttm-ornaments="on" data-ttm-animations="on">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <!-- Só roda script que veio com o plugin -->
+  <meta http-equiv="Content-Security-Policy" content="script-src 'self' file:; object-src 'none'; base-uri 'none'" />
+  <title>Acutis — Totus Tuus Mariae</title>
+  <link rel="stylesheet" href="../shared/theme-engine/base.css" />
+  <link rel="stylesheet" href="panel.css" />
+</head>
+<body>
+  <main id="shell" class="ttm-panel-shell ac-shell">
+    <header class="ac-head">
+      <span id="status" class="ac-status"></span>
+      <button id="undo" type="button" class="ac-icon" aria-label="Desfazer" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5L4 9l4 4M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+      <button id="redo" type="button" class="ac-icon" aria-label="Refazer" data-hint="Refaz o que você acabou de desfazer." disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 5l4 4-4 4M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
+    </header>
+
+    <section class="ac-anchor" aria-labelledby="l-grid">
+      <h2 id="l-grid">Clique para mover o anchor</h2>
+      <div id="grid" class="ac-grid" role="group" aria-labelledby="l-grid"><span id="marker" class="ac-marker" hidden></span></div>
+      <button id="adjust" type="button" class="ac-adjust" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg><span id="adjust-label"></span></button>
+    </section>
+
+    <div class="ac-tools">
+      <div class="ac-bar">
+        <input id="search" class="ttm-input ac-search" type="search" placeholder="Buscar: girar, dividir…" aria-label="Buscar ferramenta" autocomplete="off" spellcheck="false" />
+        <div class="ac-zoom" role="group" aria-label="Tamanho da tela">
+          <button id="zoom-out" type="button" class="ac-icon" aria-label="Diminuir a tela" data-hint="Diminui a tela: cabe mais coisa."><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21M7.5 10.5h6"/></svg></button>
+          <button id="zoom-auto" type="button" class="ac-icon ac-auto" data-hint="Ajuste automático: usa o maior tamanho em que os favoritos cabem.">Auto</button>
+          <button id="zoom-in" type="button" class="ac-icon" aria-label="Aumentar a tela" data-hint="Aumenta a tela."><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21M7.5 10.5h6M10.5 7.5v6"/></svg></button>
+        </div>
+      </div>
+      <h3 id="title" class="ac-title"></h3>
+      <div id="tiles" class="ac-tiles"></div>
+      <!-- --n: botões por linha no painel largo. --c: no estreito -->
+      <div id="all" class="ac-area" hidden>
+        <section class="ac-group" style="--n:7;--c:4">
+          <header><h3 id="l-alignTo">Alinhar</h3>
+            <span class="ac-seg" data-key="alignTo" role="radiogroup" aria-labelledby="l-alignTo"><button type="button" data-value="frame" data-hint="Os botões abaixo encostam os clipes nas bordas da tela.">na tela</button><button type="button" data-value="group" data-hint="Os botões abaixo alinham os clipes selecionados entre si.">entre si</button></span>
+            <label class="ac-num" data-hint="Quanto deixar livre nas bordas da tela ao alinhar, caber e preencher.">margem <input id="margin" class="ttm-input" type="number" min="0" max="45" /> %</label>
+          </header>
+          <div id="align" class="ac-btns"></div>
+        </section>
+        <section class="ac-group" style="--n:6;--c:3">
+          <header><h3>Tamanho, giro e espelho</h3></header>
+          <div id="size" class="ac-btns"></div>
+        </section>
+        <section class="ac-group" style="--n:2;--c:2">
+          <header><h3>Distribuir</h3><label class="ac-num" data-hint="Vazio, o espaço entre os clipes fica igual e os das pontas não se movem. Com um número, usa esse espaço."><input id="gap" aria-label="Espaço ao distribuir" class="ttm-input" type="number" placeholder="igual" /> px</label></header>
+          <div id="distribute" class="ac-btns"></div>
+        </section>
+        <section class="ac-group" style="--n:6;--c:3">
+          <header><h3>Tela dividida</h3><label class="ac-num" data-hint="Espaço vazio entre as partes da tela.">espaço <input id="splitGap" class="ttm-input" type="number" min="0" max="400" /> px</label></header>
+          <div id="split" class="ac-btns"></div>
+        </section>
+        <section class="ac-group" style="--n:2;--c:2">
+          <header><h3>Copiar anchor</h3></header>
+          <div id="copy-anchor" class="ac-btns"></div>
+        </section>
+        <section class="ac-group" style="--n:2;--c:2">
+          <header><h3>Copiar movimento</h3></header>
+          <div id="copy-motion" class="ac-btns"></div>
+        </section>
+        <section class="ac-group" style="--n:3;--c:3">
+          <header><h3>Entrar um a um</h3><label class="ac-num" data-hint="Quantos quadros cada clipe espera depois que o anterior começa.">a cada <input id="frames" class="ttm-input" type="number" min="0" max="3000" /> quadros</label></header>
+          <div id="stagger" class="ac-btns"></div>
+        </section>
+        <section class="ac-group" style="--n:4;--c:4">
+          <header><h3>Voltar ao padrão</h3></header>
+          <div id="reset" class="ac-btns"></div>
+        </section>
+      </div>
+
+      <div id="settings" class="ac-area" hidden>
+        <div class="ac-choice"><h3 id="l-reference">Os 9 pontos ficam em volta de</h3><div class="ac-seg ac-pictures" data-key="reference" role="radiogroup" aria-labelledby="l-reference">
+          <button type="button" data-value="clip"><svg viewBox="0 0 44 26" aria-hidden="true"><path d="M4 7h14v12H4zM26 7h14v12H26z"/><path class="ac-dots" d="M4 7h0M18 7h0M4 19h0M18 19h0M26 7h0M40 7h0M26 19h0M40 19h0"/></svg>Cada imagem</button>
+          <button type="button" data-value="group"><svg viewBox="0 0 44 26" aria-hidden="true"><path d="M8 7h12v8H8zM25 12h11v8H25z"/><path stroke-dasharray="2 2" d="M4 3h36v20H4z"/><path class="ac-dots" d="M4 3h0M40 3h0M4 23h0M40 23h0"/></svg>O grupo</button>
+          <button type="button" data-value="frame"><svg viewBox="0 0 44 26" aria-hidden="true"><path d="M2 2h40v22H2zM16 9h12v8H16z"/><path class="ac-dots" d="M2 2h0M42 2h0M2 24h0M42 24h0"/></svg>A tela</button>
+        </div><p class="ac-note" data-explains="reference"></p></div>
+        <div class="ac-choice"><h3 id="l-mode">O zoom e o giro que já existem</h3><div class="ac-seg" data-key="mode" role="radiogroup" aria-labelledby="l-mode">
+          <button type="button" data-value="keep">Não mudam</button>
+          <button type="button" data-value="pivot">Saem do novo ponto</button>
+        </div><p class="ac-note" data-explains="mode"></p></div>
+        <div class="ac-choice"><h3 id="l-target">Qual anchor mudar</h3><div class="ac-seg" data-key="target" role="radiogroup" aria-labelledby="l-target">
+          <button type="button" data-value="both">Os dois</button>
+          <button type="button" data-value="motion">Motion</button>
+          <button type="button" data-value="transform">Transform</button>
+        </div><p class="ac-note" data-explains="target"></p></div>
+        <div class="ac-choice"><h3>Ponto exato</h3><div class="ac-row">
+          <label class="ac-num">X <input id="x" class="ttm-input" type="number" step="1" value="50" /> %</label>
+          <label class="ac-num">Y <input id="y" class="ttm-input" type="number" step="1" value="50" /> %</label>
+          <button id="apply-xy" type="button" class="ac-text">Aplicar</button>
+        </div><p class="ac-note">0 e 0 é o canto de cima à esquerda. 100 e 100 é o de baixo à direita.</p></div>
+        <div class="ac-choice ac-wide"><h3>O que conta como imagem</h3>
+          <label class="ac-check"><input id="nest" type="checkbox" /><span>Na nest, usar a imagem de dentro<small>Desligado, vale a composição inteira.</small></span></label>
+          <label class="ac-check"><input id="useCrop" type="checkbox" /><span>Descontar o que o Crop escondeu<small>O canto é o da parte que aparece.</small></span></label>
+          <label class="ac-check"><input id="trimPng" type="checkbox" /><span>Descontar o fundo transparente do PNG<small>O canto é o do desenho.</small></span></label>
+        </div>
+      </div>
+      <button id="more" type="button" class="ac-more"></button>
+    </div>
+
+    <p id="message" class="ac-message" role="status" aria-live="polite"></p>
+  </main>
+  <script src="../shared/boot.js"></script>
+  <script src="../shared/png-box.js"></script>
+  <script src="../shared/theme-engine/theme-engine.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
