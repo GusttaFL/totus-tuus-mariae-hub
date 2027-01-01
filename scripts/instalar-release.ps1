@@ -1,5 +1,5 @@
 ﻿param(
-  [string[]]$Somente = @("augustinus", "aquinas", "caecilia"),
+  [string[]]$Somente = @("augustinus", "aquinas", "caecilia", "acutis"),
   [switch]$SemHub,
   [switch]$SemMotor,
   [switch]$ComSons,
@@ -25,6 +25,9 @@ $Pacotes = @{
   caecilia = @{ Id = "com.totustuusmariae.caecilia"; Nome = "Caecilia"; Versao = "1.2.0"; Arquivo = "com.totustuusmariae.caecilia-1.2.0.zip"; Mb = 6
     Sha256 = "16b1490059455aafd1146aeea4c8702764b7b77dd2492879d59af49166f7fdef"
     Url = "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/caecilia/com.totustuusmariae.caecilia-1.2.0.zip" }
+  acutis = @{ Id = "com.totustuusmariae.acutis"; Nome = "Acutis"; Versao = "1.0.0"; Arquivo = "com.totustuusmariae.acutis-1.0.0.zip"; Mb = 6
+    Sha256 = "8dd29780848ba2acbbf6c7e92f42a2a68b846a517ed59727b6086c6c9abd4826"
+    Url = "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/acutis/com.totustuusmariae.acutis-1.0.0.zip" }
   motor = @{ Id = "com.totustuusmariae.motor"; Nome = "Motor TTM"; Versao = "1.0.1"; Arquivo = "com.totustuusmariae.motor-1.0.1.ccx"; Mb = 1
     Sha256 = "503b142e6b5ff55a0f3598ceb0b37dcea389266af51166db0dfa98ea795d52e6"
     Url = "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/hub/com.totustuusmariae.motor-1.0.1.ccx" }
@@ -272,7 +275,7 @@ try {
   [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
   if (-not [Environment]::Is64BitOperatingSystem) { throw "É preciso Windows de 64 bits." }
   $Somente = @($Somente | ForEach-Object { $_ -split "," } | ForEach-Object { $_.Trim().ToLowerInvariant() } | Where-Object { $_ })
-  foreach ($s in $Somente) { if (@("augustinus", "aquinas", "caecilia") -notcontains $s) { throw "Plugin desconhecido: $s" } }
+  foreach ($s in $Somente) { if (@("augustinus", "aquinas", "caecilia", "acutis") -notcontains $s) { throw "Plugin desconhecido: $s" } }
 
   $AppData = if ($PastaAppData) { $PastaAppData } else { $env:APPDATA }
   if (-not $AppData) { throw "A pasta de dados do Windows (APPDATA) não foi encontrada." }
@@ -313,7 +316,7 @@ try {
 
   # Daqui em diante, uma falha vira aviso: os plugins já estão instalados e funcionam
   $partes = New-Object System.Collections.ArrayList
-  $usaMotor = $Somente -contains "augustinus" -or $Somente -contains "aquinas"
+  $usaMotor = $Somente -contains "augustinus" -or $Somente -contains "aquinas" -or $Somente -contains "acutis"
   if ($Somente -contains "augustinus" -and -not $Teste) { [void]$partes.Add(@{ Nome = "Barra do Augustinus"; Fazer = { Garantir-WebView2 } }) }
   if ($usaMotor -and -not $SemMotor -and -not $Teste) { [void]$partes.Add(@{ Nome = "Motor das curvas"; Fazer = { Instalar-Motor $Pacotes.motor } }) }
   if (-not $SemHub) { [void]$partes.Add(@{ Nome = "HUB"; Fazer = { Instalar-Hub $Pacotes.hub } }) }
@@ -331,7 +334,7 @@ try {
   Write-Host ""
   Write-Host "Agora abra o Premiere Pro:"
   if ($Somente -contains "augustinus") { Write-Host "  Augustinus: selecione um clipe e aperte Ctrl + Espaço." }
-  if ($Somente -contains "aquinas" -or $Somente -contains "caecilia") { Write-Host "  Painéis: menu Janela > Extensões." }
+  if ($Somente -contains "aquinas" -or $Somente -contains "caecilia" -or $Somente -contains "acutis") { Write-Host "  Painéis: menu Janela > Extensões." }
   if (-not $SemHub) { Write-Host "  Atualizações e temas: atalho Totus Tuus Mariae HUB na área de trabalho." }
   if ($Teste -and $Avisos.Count) { exit 2 }
   exit 0

@@ -41,9 +41,12 @@ Windows 10 ou 11 de 64 bits, Premiere Pro 24 ou mais novo e internet durante a i
 | **Augustinus** | `v1.2.1` | [Augustinus](https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/tag/augustinus) |
 | **Aquinas** | `v1.1.1` | [Aquinas](https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/tag/aquinas) |
 | **Caecilia** | `v1.2.0` | [Caecilia](https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/tag/caecilia) |
+| **Acutis** | `v1.0.0` | [Acutis](https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/tag/acutis) |
 | **HUB + Motor TTM** | `v1.1.1` / `v1.0.1` | [HUB](https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/tag/hub) |
 
 Só quer o Augustinus? Na Release dele, use **`Instalar-Augustinus-Windows.zip`**.
+
+**Acutis:** instale pelo HUB (atalho na área de trabalho → Acutis → Instalar). Ele entra no instalador único na próxima versão do HUB.
 
 ---
 
@@ -88,6 +91,13 @@ Só quer o Augustinus? Na Release dele, use **`Instalar-Augustinus-Windows.zip`*
 - **Análise de som no próprio PC:** reconhece o que toca em cada arquivo, sem enviar o áudio para lugar nenhum.
 - **Bússola de clima, pasta ao vivo e créditos prontos** quando a licença pede atribuição.
 - **IA opcional (Gemini):** usa a sua chave, guardada criptografada no seu Windows.
+
+## Acutis v1.0.0
+
+- **Anchor point sem susto:** muda o anchor de vários clipes de uma vez, no Motion e no Transform. A imagem fica onde está e a animação não muda.
+- **Tamanho real:** conta Crop, Scale Height/Width, Transform e Scale to Frame Size. Em nests, o centro é o da imagem de dentro.
+- **Atalhos:** alinhar, distribuir, caber, preencher, girar, espelhar, zerar, tela dividida, entrar um depois do outro e copiar o movimento.
+- **Limites:** texto, gráfico e MOGRT não informam o tamanho, então vale o quadro inteiro, com aviso. Giro junto com zoom pode criar muitos keyframes.
 
 ## HUB v1.1.1
 

@@ -14,7 +14,7 @@ var core = require("../packages/core-bridge");
 
 var ROOT = path.resolve(__dirname, "..");
 var DIST = path.join(ROOT, "dist");
-var PLUGINS = ["augustinus", "aquinas", "caecilia"];
+var PLUGINS = ["augustinus", "aquinas", "caecilia", "acutis"];
 var RELEASE_BASE = "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/";
 var HUB_FOLDERS = ["hub", "packages/core-bridge", "packages/theme-engine"];
 var INSTALLER = "scripts/instalar-release.ps1";

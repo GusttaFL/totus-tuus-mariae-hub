@@ -1,7 +1,7 @@
 {
   "hub": "Totus Tuus Mariae",
   "schemaVersion": 1,
-  "updatedAt": "2026-12-29T14:14:12Z",
+  "updatedAt": "2027-01-01T18:13:18Z",
   "plugins": [
     {
       "id": "com.totustuusmariae.augustinus",
@@ -81,6 +81,27 @@
         "Fonte em quarentena só volta depois de uma verificação íntegra; prévia do Jamendo e direitos da Library of Congress corrigidos.",
         "Backup automático de configurações, favoritos e biblioteca, e fonte Poppins incluída.",
         "Busca PT-BR ↔ EN reformulada com léxico curado (~150+ termos), morfologia PT-BR e consenso ponderado multi-dicionário (Wiktionary PT/EN + MyMemory + confirmação DictionaryAPI/Datamuse em cache de 30 dias)."
+      ]
+    },
+    {
+      "id": "com.totustuusmariae.acutis",
+      "name": "Acutis",
+      "version": "1.0.0",
+      "kind": "cep-panel",
+      "minPremiere": "24.0",
+      "fileName": "com.totustuusmariae.acutis-1.0.0.zip",
+      "description": "Muda o anchor point de vários clipes sem tirar a imagem do lugar nem mexer nas animações, no Motion e no Transform. Traz também atalhos para alinhar, distribuir, preencher, girar e zerar.",
+      "downloadUrl": "https://github.com/GusttaFL/totus-tuus-mariae-hub/releases/download/acutis/com.totustuusmariae.acutis-1.0.0.zip",
+      "sizeBytes": 5853109,
+      "sha256": "8dd29780848ba2acbbf6c7e92f42a2a68b846a517ed59727b6086c6c9abd4826",
+      "changelog": [
+        "Primeira versão. Muda o anchor point de vários clipes de uma vez, no Motion e no Transform, sem tirar a imagem do lugar nem mexer na animação.",
+        "Grade de 9 pontos em volta de cada imagem, do grupo ou da tela. Em nests, o centro é o da imagem de dentro, não o da composição.",
+        "Conta o tamanho real: Crop, Scale Height e Width, Transform, Scale to Frame Size, pixel não quadrado e a parte transparente de PNG.",
+        "Atalhos: alinhar, distribuir, caber, preencher, girar 90°, espelhar, zerar, tela dividida e entrar um depois do outro.",
+        "Copia o anchor ou o movimento de um clipe para outros.",
+        "Tela simples: favoritos à vista, busca para o resto e lupa de 60% a 140%.",
+        "Com o Motor TTM, um zoom continua com poucos keyframes. Ctrl+Z no Premiere funciona junto com o Augustinus."
       ]
     }
   ],
