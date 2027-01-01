@@ -18,6 +18,8 @@ $._TTM_ACUTIS = (function () {
     var MAX_FRAMES = 8000;       // quadros medidos por clipe em uma animação
     var CURVE_TOLERANCE = 0.2;   // px: quanto a reta entre dois keyframes pode fugir da conta
     var MAX_NEST = 4;            // nest dentro de nest
+    var MAX_INNER = 400;         // clipes lidos dentro de uma nest, somando todos os níveis
+    var MAX_SIDE = 1000000;      // px: acima disso a medida do arquivo é lixo
     var CHECK_TOLERANCE = 0.25;  // px: conferência depois de gravar
     // $ é dividido entre o painel e o segundo plano: o histórico é um só
     var store = $._TTM_ACUTIS_STATE || ($._TTM_ACUTIS_STATE = { undo: [], redo: [], origin: {}, sizes: {} });
@@ -153,10 +155,11 @@ $._TTM_ACUTIS = (function () {
         return { w: Number(seq.frameSizeHorizontal) * par, h: Number(seq.frameSizeVertical), guess: false };
     }
 
-    // "3840 x 2160 (1,0)": a proporção do pixel vem com vírgula ou ponto, conforme o Windows
+    // "3840 x 2160 (1,0)": a proporção do pixel vem com vírgula ou ponto, conforme o Windows.
+    // O "<" da etiqueta é exigido porque uma anotação do usuário pode conter "VideoInfo>", mas nunca um "<" solto
     function parseSize(meta) {
-        var m = String(meta).match(/VideoInfo>\s*(\d+)\s*x\s*(\d+)\s*(?:\(\s*([\d.,]+)\s*\))?/);
-        if (!m || !(Number(m[1]) > 0) || !(Number(m[2]) > 0)) return null;
+        var m = String(meta).match(/<[\w.:]{0,80}Column\.Intrinsic\.VideoInfo>\s*(\d+)\s*x\s*(\d+)\s*(?:\(\s*([\d.,]+)\s*\))?/);
+        if (!m || !(Number(m[1]) > 0) || !(Number(m[2]) > 0) || Number(m[1]) > MAX_SIDE || Number(m[2]) > MAX_SIDE) return null;
         return { w: Number(m[1]) * pixelRatio(m[3]), h: Number(m[2]), guess: false };
     }
 
@@ -229,7 +232,7 @@ $._TTM_ACUTIS = (function () {
         return on && size.w > 0 && size.h > 0 ? Math.min(screen.w / size.w, screen.h / size.h) : 1;
     }
 
-    function readClip(item, seq, mayCache, at, depth) {
+    function readClip(item, seq, mayCache, at, depth, budget) {
         var type = "";
         try { type = String(item.mediaType || ""); } catch (e) {}
         if (type.toLowerCase() !== "video") return null;
@@ -240,7 +243,7 @@ $._TTM_ACUTIS = (function () {
         var clip = {
             item: item, uid: String(item.nodeId || ""), name: String(item.name || ""), w: size.w * zoom, h: size.h * zoom, zoom: zoom, guess: size.guess,
             seqW: screen.w, seqH: screen.h, motion: null, steps: [], transforms: [], warnings: [],
-            inner: inner, depth: depth || 0, mayCache: mayCache, opened: {}, opacity: null
+            inner: inner, depth: depth || 0, mayCache: mayCache, opened: {}, opacity: null, budget: budget || { left: MAX_INNER }
         };
         var comps = item.components;
         var n = count(comps);
@@ -322,7 +325,7 @@ $._TTM_ACUTIS = (function () {
         var xml = "";
         try { xml = String(item.projectItem.getProjectMetadata() || ""); } catch (e) {}
         function column(name) {
-            var m = new RegExp("Column\\.Intrinsic\\." + name + ">([^<]*)<").exec(xml);
+            var m = new RegExp("<[\\w.:]{0,80}Column\\.Intrinsic\\." + name + ">([^<]*)<").exec(xml);
             return m ? m[1] : "";
         }
         var fps = parseFloat(column("MediaTimebase").replace(",", ".")) || 0;
@@ -455,7 +458,8 @@ $._TTM_ACUTIS = (function () {
             for (var i = 0; i < tracks.length; i++) {
                 var k = lastStarting(tracks[i], when);
                 if (k < 0 || ticksOf(tracks[i][k].end) <= when || tracks[i][k].disabled === true) continue;
-                var c = readClip(tracks[i][k], seq, clip.mayCache, when, clip.depth + 1);
+                clip.budget.left--;
+                var c = readClip(tracks[i][k], seq, clip.mayCache, when, clip.depth + 1, clip.budget);
                 if (!c) continue;
                 try { c.adjustment = Boolean(tracks[i][k].isAdjustmentLayer()); } catch (eA) {}
                 out.push(c);
@@ -485,6 +489,8 @@ $._TTM_ACUTIS = (function () {
 
     /** Área que as imagens de dentro ocupam no quadro da nest. É ela que vale como tamanho, e não a composição inteira. */
     function nestBox(clip, ticks, o) {
+        // Nests cheias de nests multiplicam a conta a cada nível e travariam o Premiere
+        if (clip.budget.left <= 0) { warn(clip, "nest-big"); return null; }
         var z = clip.zoom;
         var frame = [0, 0, clip.w / z, clip.h / z];
         var list = nestClips(clip, ticks);
@@ -1868,7 +1874,7 @@ $._TTM_ACUTIS = (function () {
     /** PNGs da seleção, inclusive os que estão dentro de nests: o painel mede a parte transparente de cada um. */
     function addStill(clip, o, out) {
         if (clip.inner) {
-            if (o.nest === false || clip.depth >= MAX_NEST || !clip.motion) return;
+            if (o.nest === false || clip.depth >= MAX_NEST || !clip.motion || clip.budget.left <= 0) return;
             var list = nestClips(clip, referenceTicks(clip));
             for (var i = 0; i < list.length; i++) addStill(list[i], o, out);
             return;

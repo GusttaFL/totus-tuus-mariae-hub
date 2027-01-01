@@ -12,7 +12,7 @@
     var dir = ctx.path.join(ctx.root, "client", "shared", "theme-engine", "themes", id), base = "../shared/theme-engine/themes/" + encodeURIComponent(id);
     if (!ctx.fs.existsSync(ctx.path.join(dir, "theme.json"))) {
       dir = ctx.path.join(app.storage.userThemesDir || "", id);
-      base = "file:///" + dir.replace(/\\/g, "/").split("/").map(encodeURIComponent).join("/").replace("%3A", ":");
+      base = ctx.fileUrl(dir);
     }
     try {
       var theme = JSON.parse(ctx.fs.readFileSync(ctx.path.join(dir, "theme.json"), "utf8"));
@@ -59,9 +59,12 @@
     busy = true;
     say("Aplicando…");
     var full = app.argsFor(fn, args, cfg);
-    return (cfg.trimPng && app.needsImage(fn) ? window.AcutisPng.forSelection(app, ctx.fs, cfg.nest) : Promise.resolve(null)).then(function (boxes) {
-      if (boxes) full.boxes = boxes;
-      return app.act(fn, full);
+    return (cfg.trimPng && app.needsImage(fn) ? window.AcutisPng.forSelection(app, ctx.fs, cfg.nest) : Promise.resolve(null)).then(function (png) {
+      if (png) full.boxes = png.boxes;
+      return app.act(fn, full).then(function (r) {
+        if (r.ok && png && png.skipped) r.data.warnings = (r.data.warnings || []).concat("png-skip");
+        return r;
+      });
     }).then(function (r) { busy = false; report(r, done); flash(pressed, r.ok); refresh(); return r; }, function (e) { busy = false; say(e.message, "error"); flash(pressed, false); });
   }
   function move(fx, fy, raw) {

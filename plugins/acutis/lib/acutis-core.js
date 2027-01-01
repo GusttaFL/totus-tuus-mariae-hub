@@ -83,6 +83,8 @@ function describeWarnings(list) {
     if (w === "size") out.push("Texto e gráfico não informam o tamanho: usei o quadro inteiro.");
     else if (w === "scale-limit") out.push("O clipe chegou a 10000% de escala, o máximo do Premiere, e não alcança o tamanho pedido.");
     else if (w === "nest-size") out.push("Há texto ou gráfico dentro da nest, que não informa o tamanho: a área usada foi o quadro inteiro.");
+    else if (w === "nest-big") out.push("Há nests demais dentro desta nest: as mais fundas contaram como a composição inteira.");
+    else if (w === "png-skip") out.push("Uma imagem não pôde ser medida (grande demais ou fora deste computador): a área dela foi o arquivo inteiro.");
     else if (w === "nest-adjust") out.push("Uma camada de ajuste dentro da nest mexe na imagem e não entra na conta.");
     else if (w === "cell-anim") out.push("Há clipe com animação na tela dividida: ele pode sair da parte dele enquanto se move.");
     else if (w === "skew") out.push("O Transform tem inclinação (Skew): confira o resultado.");

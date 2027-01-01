@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <!-- Só roda script que veio com o plugin -->
-  <meta http-equiv="Content-Security-Policy" content="script-src 'self' file:; object-src 'none'; base-uri 'none'" />
+  <!-- Só roda script que veio com o plugin, e a página não fala com a internet -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data: blob:; font-src 'self' file:; base-uri 'none'; form-action 'none'" />
   <title>Acutis — Totus Tuus Mariae</title>
   <link rel="stylesheet" href="../shared/theme-engine/base.css" />
   <link rel="stylesheet" href="panel.css" />
